@@ -79,6 +79,9 @@ pub struct Opts {
     /// Serve the window also to a caller that has an agent among its parents (these tests run under an agent
     /// themselves). Tests of the refusal switch it off and give the chain of the caller.
     pub skip_agent_check: bool,
+    /// Whether the session of the daemon is the one of the user at the console (the daemon opens a browser and
+    /// shows notifications only then). `None`: yes, as for a screen.
+    pub console: Option<bool>,
 }
 
 impl Default for Opts {
@@ -88,6 +91,7 @@ impl Default for Opts {
             allowed_image: None,
             policy_json: None,
             skip_agent_check: true,
+            console: None,
         }
     }
 }
@@ -167,6 +171,7 @@ impl Env {
         c.endpoint = Some(self.endpoint());
         c.allowed_image = self.opts.allowed_image.clone();
         c.skip_agent_check = self.opts.skip_agent_check;
+        c.console = Some(self.opts.console.unwrap_or(true));
         c.opener = self.opener.clone();
         c.notifier = self.notifier.clone();
         c.clock = self.clock.clone();

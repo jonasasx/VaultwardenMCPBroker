@@ -84,10 +84,10 @@ pub mod code {
 pub const HUMAN_REQUIRED_TEXT: &str = "Это действие выполняет человек: откройте терминал сами (на этой машине по SSH или за клавиатурой) и запустите команду там. Из процесса агента или без терминала она не работает";
 
 /// What an agent is told when the vault is locked on a machine without a screen.
-pub const LOCKED_HEADLESS_TEXT: &str = "Хранилище заблокировано, а на этой машине нет экрана для окна. Попроси пользователя запустить `vaultwarden-mcp-broker watch` (запросы) или `vaultwarden-mcp-broker unlock` (пароль от хранилища) на этой машине";
+pub const LOCKED_HEADLESS_TEXT: &str = "Хранилище заблокировано, а брокер сам окно не показывает: на этой машине нет экрана или брокер работает не в сессии пользователя. Попроси пользователя открыть окно ярлыком «Vaultwarden MCP Broker» в меню «Пуск» или выполнить команды в терминале на этой машине: `vaultwarden-mcp-broker unlock` (пароль от хранилища) или `vaultwarden-mcp-broker watch` (запросы)";
 
 /// What an agent is told when a request waits and nobody watches the queue on a machine without a screen.
-pub const APPROVAL_HEADLESS_TEXT: &str = "Запрос ждёт ответа пользователя, а на этой машине нет экрана для окна и никто не следит за запросами. Попроси пользователя запустить `vaultwarden-mcp-broker watch` (запросы) или `vaultwarden-mcp-broker unlock` (пароль от хранилища) на этой машине";
+pub const APPROVAL_HEADLESS_TEXT: &str = "Запрос ждёт ответа пользователя, а брокер сам окно не показывает (на этой машине нет экрана или брокер работает не в сессии пользователя) и никто не следит за запросами. Попроси пользователя открыть окно ярлыком «Vaultwarden MCP Broker» в меню «Пуск» или выполнить команды в терминале на этой машине: `vaultwarden-mcp-broker watch` (запросы) или `vaultwarden-mcp-broker unlock` (пароль от хранилища)";
 
 /// What `vaultwarden-mcp-broker open` says on a machine without a screen.
 pub const HEADLESS_TEXT: &str = "На этой машине нет экрана, окно открыть нельзя. Работайте из терминала: `vaultwarden-mcp-broker unlock` (пароль от хранилища), `vaultwarden-mcp-broker watch` (запросы агентов), `vaultwarden-mcp-broker status` (состояние)";

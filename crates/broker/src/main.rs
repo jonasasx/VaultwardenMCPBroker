@@ -490,6 +490,17 @@ fn open_failed(have_console: bool, text: &str) {
     }
 }
 
+/// Starts the browser on the window address. A development build with `VW_MCP_BROKER_NO_BROWSER` starts nothing
+/// (tests must not open real browsers).
+fn launch_window_browser(url: &str) -> std::io::Result<()> {
+    if daemon::DEV_ENV
+        && std::env::var_os("VW_MCP_BROKER_NO_BROWSER").is_some_and(|v| !v.is_empty())
+    {
+        return Ok(());
+    }
+    daemon::window::launch_browser(url)
+}
+
 async fn run_open(args: &[String], have_console: bool) -> i32 {
     let Ok(m) = parse_flags(args, &[open_flags()]) else {
         eprintln!("{USAGE}");
@@ -515,12 +526,24 @@ async fn run_open(args: &[String], have_console: bool) -> i32 {
             }
         };
     }
-    // the daemon opens the browser itself and gives nothing back: neither the token nor an address with it
+    // The window opens in the session of the person who started this command: the daemon (which may run in
+    // another session) hands over the address, this process starts the browser, and the address is printed
+    // nowhere.
+    if !daemon::sys::graphical_session() {
+        open_failed(have_console, daemon::proto::HEADLESS_TEXT);
+        return 1;
+    }
     match c.open_window("status").await {
-        Ok(()) => {
-            println!("Окно брокера открыто в браузере");
-            0
-        }
+        Ok(url) => match launch_window_browser(&url) {
+            Ok(()) => {
+                println!("Окно брокера открыто в браузере");
+                0
+            }
+            Err(_) => {
+                open_failed(have_console, "Не удалось запустить браузер");
+                1
+            }
+        },
         Err(daemon::CallError::Daemon(code)) if code == daemon::proto::code::WINDOW_FORBIDDEN => {
             open_failed(have_console, daemon::proto::WINDOW_FORBIDDEN_TEXT);
             1

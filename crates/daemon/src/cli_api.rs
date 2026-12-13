@@ -241,7 +241,11 @@ pub fn status_json(app: &App) -> Value {
             "browser_open": app.window.is_open(),
             "terminals_watching": app.window.terminal_open(),
         },
-        "mode": {"headless": app.window.is_headless(), "setting": s.headless.as_str()},
+        "mode": {
+            "headless": app.window.is_headless(),
+            "setting": s.headless.as_str(),
+            "shows_ui": app.window.shows_ui(),
+        },
         "protection": {"ask_on_first_use": s.ask_on_first_use, "bind_host": s.bind_host},
         "default_retention_days": s.retention_days,
         "policy": {

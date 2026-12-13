@@ -536,7 +536,11 @@ fn status_json(app: &App, session: Option<&SessionInfo>) -> Value {
     let s = app.settings.get();
     json!({
         "window_opened_by_agent": session.and_then(|i| i.opened_by_agent.clone()),
-        "mode": {"headless": app.window.is_headless(), "setting": s.headless.as_str()},
+        "mode": {
+            "headless": app.window.is_headless(),
+            "setting": s.headless.as_str(),
+            "shows_ui": app.window.shows_ui(),
+        },
         "tamper_notice": app.tamper_notice(),
         "state": if v.unlocked { "unlocked" } else { "locked" },
         "lock_reason": v.lock_reason,

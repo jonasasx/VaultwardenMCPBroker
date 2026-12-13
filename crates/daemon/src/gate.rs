@@ -216,7 +216,9 @@ impl Gate {
     fn require_unlocked(&self) -> Result<(), GateError> {
         if self.vault.is_unlocked() {
             Ok(())
-        } else if self.window.is_headless() {
+        } else if self.window.unattended() && !self.window.is_open() {
+            // the daemon shows nothing itself here (no screen, or another session than the user's) and no window
+            // is open: the agent is told to ask the user to open it or to work in a terminal
             Err(GateError::LockedHeadless)
         } else {
             self.window.request_open("unlock");

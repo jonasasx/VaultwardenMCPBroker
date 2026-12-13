@@ -1,6 +1,12 @@
 //! The management window as seen by the daemon: one-time login tokens, window sessions, "is the window open",
 //! the throttled opening of the browser and the confirmation codes of changes that weaken the protection.
 //!
+//! The window is served over HTTP on 127.0.0.1, which any session of the machine reaches. The daemon itself puts
+//! something on a screen (a browser, a notification) only when its own session is the one of the user at the
+//! console ([`Window::shows_ui`]); a person who asks for the window (`open`) gets the address and starts the
+//! browser in the session where he sits ([`Window::url_for_user`]). In every other case the daemon only tells the
+//! agent what to ask the user and reports the state.
+//!
 //! Every token and every session is journalled with the agent that asked for it, when there is one. A session
 //! remembers whether an agent opened it (`opened_by_agent`) and when it was created: changes that weaken the
 //! protection need a session that is fresh and was not opened by an agent.
@@ -31,47 +37,57 @@ pub const OPEN_WINDOW: Duration = Duration::from_secs(20);
 /// Minimum interval between two automatic openings.
 pub const REOPEN_EVERY: Duration = Duration::from_secs(60);
 
+/// Starts the default browser on `url` in the session of the calling process. The address appears in no output
+/// and in no helper process: on Windows `ShellExecute` hands it to the registered handler.
+///
+/// # Errors
+/// When the system refuses to start a handler.
+pub fn launch_browser(url: &str) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        // ShellExecute with the default handler of the URL: no helper process (`rundll32`, `cmd`) that carries
+        // the address in its own command line
+        crate::sys::shell_open(url)
+    }
+    #[cfg(not(windows))]
+    {
+        let mut cmd;
+        #[cfg(target_os = "macos")]
+        {
+            cmd = std::process::Command::new("open");
+            cmd.arg(url);
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            cmd = std::process::Command::new("xdg-open");
+            cmd.arg(url);
+        }
+        cmd.stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        let mut child = cmd.spawn()?;
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+        Ok(())
+    }
+}
+
 /// Opens a URL in the default browser.
 pub trait Opener: Send + Sync {
     /// Opens `url`.
     fn open(&self, url: &str);
 }
 
-/// The system browser. The daemon starts it itself: the token goes only into the argument of that launch and
-/// is never given to the process that asked for the window.
+/// The system browser in the session of the daemon. Used only for what the daemon does on its own initiative
+/// while its session is the one of the user at the console (a pending approval, a click on a notification); the
+/// window that a person asks for is opened by the process that he started.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BrowserOpener;
 
 impl Opener for BrowserOpener {
     fn open(&self, url: &str) {
-        #[cfg(windows)]
-        {
-            // ShellExecute with the default handler of the URL: no helper process (`rundll32`, `cmd`) that carries
-            // the address in its own command line
-            let _ = crate::sys::shell_open(url);
-        }
-        #[cfg(not(windows))]
-        {
-            let mut cmd;
-            #[cfg(target_os = "macos")]
-            {
-                cmd = std::process::Command::new("open");
-                cmd.arg(url);
-            }
-            #[cfg(not(target_os = "macos"))]
-            {
-                cmd = std::process::Command::new("xdg-open");
-                cmd.arg(url);
-            }
-            cmd.stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null());
-            if let Ok(mut child) = cmd.spawn() {
-                std::thread::spawn(move || {
-                    let _ = child.wait();
-                });
-            }
-        }
+        let _ = launch_browser(url);
     }
 }
 
@@ -156,6 +172,8 @@ pub struct Window {
     audit: OnceLock<Arc<AuditLog>>,
     notifier: OnceLock<Arc<dyn Notifier>>,
     headless: OnceLock<Arc<dyn Fn() -> bool + Send + Sync>>,
+    console: OnceLock<Arc<dyn Fn() -> bool + Send + Sync>>,
+    caller_screen: OnceLock<CallerScreen>,
     terminal_seen: Mutex<Option<SystemTime>>,
     port: AtomicU16,
     tokens: Mutex<HashMap<String, TokenRec>>,
@@ -164,6 +182,9 @@ pub struct Window {
     last_seen: Mutex<Option<SystemTime>>,
     last_open: Mutex<Option<SystemTime>>,
 }
+
+/// Whether a caller in a given session (`None`: unknown) has a screen.
+type CallerScreen = Arc<dyn Fn(Option<u32>) -> bool + Send + Sync>;
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -179,6 +200,8 @@ impl Window {
             audit: OnceLock::new(),
             notifier: OnceLock::new(),
             headless: OnceLock::new(),
+            console: OnceLock::new(),
+            caller_screen: OnceLock::new(),
             terminal_seen: Mutex::new(None),
             port: AtomicU16::new(0),
             tokens: Mutex::new(HashMap::new()),
@@ -205,11 +228,52 @@ impl Window {
         let _ = self.headless.set(f);
     }
 
-    /// The machine has no screen: no browser is opened and nobody is notified; the agent is told to ask the
-    /// user to run `vaultwarden-mcp-broker watch` or `vaultwarden-mcp-broker unlock`.
+    /// Where "the session of the daemon is the one of the user at the console" comes from (set once, by the
+    /// daemon). Without it the daemon counts as being there.
+    pub fn set_console_source(&self, f: Arc<dyn Fn() -> bool + Send + Sync>) {
+        let _ = self.console.set(f);
+    }
+
+    /// Where "this caller of `open_window` has a screen" comes from, given the session of the caller (set once,
+    /// by the daemon: the `headless` setting, the session). Without it every caller has one.
+    pub fn set_caller_screen_source(&self, f: CallerScreen) {
+        let _ = self.caller_screen.set(f);
+    }
+
+    /// The daemon has no screen of its own to use: no browser is opened and nobody is notified; the agent is
+    /// told to ask the user to open the window with the Start menu shortcut or to run
+    /// `vaultwarden-mcp-broker watch` or `vaultwarden-mcp-broker unlock` in a terminal.
     #[must_use]
     pub fn is_headless(&self) -> bool {
         self.headless.get().is_some_and(|f| f())
+    }
+
+    /// The session of the daemon is the one of the user at the console.
+    #[must_use]
+    pub fn on_console(&self) -> bool {
+        self.console.get().is_none_or(|f| f())
+    }
+
+    /// The daemon may put something on the screen by itself (a browser, a notification): it has a screen and
+    /// shares the session of the user at the console. Otherwise a browser or a balloon would appear where nobody
+    /// looks, or nowhere.
+    #[must_use]
+    pub fn shows_ui(&self) -> bool {
+        !self.is_headless() && self.on_console()
+    }
+
+    /// Nobody is told on a screen that an agent waits: the daemon shows nothing itself ([`Window::shows_ui`] is
+    /// false). The user can still open the window with the Start menu shortcut or work in a terminal.
+    #[must_use]
+    pub fn unattended(&self) -> bool {
+        !self.shows_ui()
+    }
+
+    /// Whether a caller of `open_window` in `session` has a screen to open a browser on (the `headless` setting
+    /// decides when it is `true` or `false`; `auto` looks at the session of the caller).
+    #[must_use]
+    pub fn caller_has_screen(&self, session: Option<u32>) -> bool {
+        self.caller_screen.get().is_none_or(|f| f(session))
     }
 
     /// A terminal (`vaultwarden-mcp-broker watch`) asked the daemon for the queue just now.
@@ -230,7 +294,7 @@ impl Window {
     /// here. The text names the agent and the record, never a value or a command. Returns whether a
     /// notification was requested.
     pub fn notify_pending(self: &Arc<Self>, agent: &str, item: &str) -> bool {
-        if self.is_open() || self.port() == 0 || self.is_headless() {
+        if self.is_open() || self.port() == 0 || !self.shows_ui() {
             return false;
         }
         let Some(n) = self.notifier.get() else {
@@ -418,11 +482,12 @@ impl Window {
             .is_some_and(|t| now.duration_since(t).unwrap_or_default() < OPEN_WINDOW)
     }
 
-    /// Opens the window in the browser unless it is open already or was opened less than a minute ago.
+    /// Opens the window in the browser unless it is open already or was opened less than a minute ago, and only
+    /// when the daemon shows things on the screen of the user ([`Window::shows_ui`]).
     /// Returns true when the browser was started. This is the daemon's own initiative (a pending approval, a
     /// locked vault): the token is not attributed to any agent.
     pub fn request_open(&self, view: &str) -> bool {
-        if self.is_open() || self.port() == 0 || self.is_headless() {
+        if self.is_open() || self.port() == 0 || !self.shows_ui() {
             return false;
         }
         let now = self.clock.now();
@@ -438,16 +503,29 @@ impl Window {
         true
     }
 
-    /// Opens the window now, because the user asked for it (`vaultwarden-mcp-broker open`, the Start menu). The browser
-    /// is started by the daemon; the caller never sees the token. Returns false before the server runs.
+    /// Opens the window now, in the session of the daemon: the user clicked the notification that the daemon
+    /// showed. Returns false before the server runs or when the daemon shows nothing itself.
     pub fn open_for_user(&self, view: &str, initiator: Option<&str>) -> bool {
-        if self.port() == 0 || self.is_headless() {
+        if self.port() == 0 || !self.shows_ui() {
             return false;
         }
         *lock(&self.last_open) = Some(self.clock.now());
         let url = self.login_url_for(view, initiator, "open");
         self.opener.open(&url);
         true
+    }
+
+    /// The address that logs a browser in once, for a person who asked for the window (`vaultwarden-mcp-broker
+    /// open`, the Start menu shortcut). The daemon opens nothing: the caller starts the browser in the session
+    /// where the person sits. Counts as the opening of the window for the throttle of automatic openings.
+    /// `None` before the server runs.
+    #[must_use]
+    pub fn url_for_user(&self, view: &str, initiator: Option<&str>) -> Option<String> {
+        if self.port() == 0 {
+            return None;
+        }
+        *lock(&self.last_open) = Some(self.clock.now());
+        Some(self.login_url_for(view, initiator, "open"))
     }
 }
 
@@ -546,6 +624,82 @@ mod tests {
         assert!(w.check_session(&by_user), "but it is still a valid session");
         clock.advance(SESSION_TTL);
         assert!(!w.check_session(&by_user));
+    }
+
+    #[test]
+    fn the_daemon_shows_things_only_in_the_session_of_the_user() {
+        let clock = Arc::new(ManualClock::new());
+        let rec = Arc::new(Rec(Mutex::new(Vec::new())));
+        let w = Arc::new(Window::new(clock.clone(), rec.clone()));
+        w.set_port(1);
+        let shown = Arc::new(Mutex::new(0usize));
+        struct Count(Arc<Mutex<usize>>);
+        impl Notifier for Count {
+            fn notify(&self, _: &str, _: &str, _: Box<dyn FnOnce() + Send>) {
+                *lock(&self.0) += 1;
+            }
+        }
+        w.set_notifier(Arc::new(Count(shown.clone())));
+        let here = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let h = here.clone();
+        w.set_console_source(Arc::new(move || h.load(Ordering::SeqCst)));
+        assert!(w.shows_ui() && !w.unattended());
+
+        // in another session: no browser, no balloon, no opening by a click; the state says why
+        here.store(false, Ordering::SeqCst);
+        assert!(!w.shows_ui() && w.unattended() && !w.on_console() && !w.is_headless());
+        assert!(!w.request_open("approvals"));
+        assert!(!w.notify_pending("claude-code", "Item"));
+        assert!(!w.open_for_user("approvals", None));
+        assert_eq!((lock(&rec.0).len(), *lock(&shown)), (0, 0));
+
+        // but a person who asks for the window gets his address, and the daemon still opens nothing
+        let url = w.url_for_user("status", None).expect("an address");
+        assert!(url.starts_with("http://127.0.0.1:1/#token=") && url.ends_with("view=status"));
+        assert!(w.redeem(&token_of(&url)).is_some());
+        assert_eq!(lock(&rec.0).len(), 0);
+
+        // back at the console: everything as before
+        here.store(true, Ordering::SeqCst);
+        clock.advance(REOPEN_EVERY + Duration::from_secs(1));
+        assert!(w.notify_pending("claude-code", "Item"));
+        assert!(w.request_open("approvals"));
+        assert_eq!((lock(&rec.0).len(), *lock(&shown)), (1, 1));
+    }
+
+    #[test]
+    fn a_machine_without_a_screen_shows_nothing_in_any_session() {
+        let clock = Arc::new(ManualClock::new());
+        let w = Arc::new(Window::new(clock, Arc::new(NoBrowser)));
+        w.set_port(1);
+        w.set_headless_source(Arc::new(|| true));
+        assert!(w.on_console() && w.is_headless() && !w.shows_ui() && w.unattended());
+        assert!(!w.request_open("approvals"));
+        assert!(!w.open_for_user("approvals", None));
+        // the address for a person is a different matter: his own session decides whether it has a screen
+        assert!(w.url_for_user("status", None).is_some());
+    }
+
+    #[test]
+    fn the_address_for_a_person_needs_the_server_and_counts_as_an_opening() {
+        let clock = Arc::new(ManualClock::new());
+        let w = Window::new(clock.clone(), Arc::new(NoBrowser));
+        assert!(w.url_for_user("status", None).is_none(), "no server yet");
+        w.set_port(7);
+        assert!(w.url_for_user("status", None).is_some());
+        assert!(
+            !w.request_open("approvals"),
+            "the window was just opened for the person: no second opening at once"
+        );
+    }
+
+    #[test]
+    fn the_caller_screen_comes_from_the_source_and_defaults_to_yes() {
+        let w = Window::new(Arc::new(ManualClock::new()), Arc::new(NoBrowser));
+        assert!(w.caller_has_screen(Some(0)) && w.caller_has_screen(None));
+        w.set_caller_screen_source(Arc::new(|s| s.is_some_and(|s| s != 0)));
+        assert!(w.caller_has_screen(Some(2)));
+        assert!(!w.caller_has_screen(Some(0)) && !w.caller_has_screen(None));
     }
 
     #[test]

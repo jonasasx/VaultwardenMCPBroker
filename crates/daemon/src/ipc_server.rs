@@ -1,5 +1,8 @@
 //! The IPC server: verifies the client, then serves `hello`, `resolve`, `approve`, `audit`, `status`, `lock`,
 //! `open_window` (and, in a development build, `login_token`).
+//!
+//! The client is verified by the image of its process (see [`sys::check_image`]): the daemon's own program, or
+//! that program renamed aside by an update. A client whose image cannot be read is not verified.
 
 use std::sync::Arc;
 
@@ -117,11 +120,34 @@ struct ConnState {
 }
 
 async fn handle_conn(app: Arc<App>, stream: Box<dyn IoStream>, peer: PeerInfo) {
-    let verified = match (&app.allowed_image, &peer.image) {
-        (None, _) => true,
-        (Some(allowed), Some(img)) => sys::same_path(img, allowed),
-        (Some(_), None) => false,
+    let check = match &app.allowed_image {
+        None => sys::ImageCheck::Current,
+        Some(allowed) => sys::check_image(peer.image.as_deref(), allowed),
     };
+    let verified = check.admitted();
+    if check == sys::ImageCheck::Outdated {
+        // a client started before an update keeps working; the journal says that it should be restarted
+        app.audit.daemon_event(
+            "ipc",
+            &[
+                ("status", json!("ok")),
+                (
+                    "note",
+                    json!("client runs an outdated version of the program (renamed by an update)"),
+                ),
+                (
+                    "image",
+                    json!(
+                        peer.image
+                            .as_ref()
+                            .and_then(|p| p.file_name())
+                            .map(|n| n.to_string_lossy().into_owned())
+                    ),
+                ),
+                ("pid", json!(peer.pid)),
+            ],
+        );
+    }
     let conn_id = app.next_conn_id();
     let (mut rd, mut wr) = tokio::io::split(stream);
     let mut st = ConnState { ctx: None };
@@ -144,7 +170,14 @@ async fn handle_conn(app: Arc<App>, stream: Box<dyn IoStream>, peer: PeerInfo) {
                 "ipc",
                 &[
                     ("status", json!("denied")),
-                    ("error", json!("peer image mismatch")),
+                    (
+                        "error",
+                        json!(if check == sys::ImageCheck::Unknown {
+                            "peer image unknown"
+                        } else {
+                            "peer image mismatch"
+                        }),
+                    ),
                     (
                         "image",
                         json!(peer.image.as_ref().map(|p| p.display().to_string())),
@@ -234,8 +267,12 @@ pub fn window_open_allowed(chain: &[ProcInfo]) -> Result<(), String> {
     }
 }
 
-/// `open_window`: the daemon opens the browser itself and answers `opened`. With `with_url` (the development
-/// method `login_token`) the address is returned instead of opening anything.
+/// `open_window`: the person asked for the window (`vaultwarden-mcp-broker open`, the Start menu shortcut) and
+/// the daemon answers with the address that logs the browser in once. The caller starts the browser itself in its
+/// own session and prints the address nowhere: the daemon shows nothing on a screen for this request, and a
+/// daemon in another session than the person's works the same. The refusals: an agent is among the parents of the
+/// caller (it would approve its own requests), the caller's session has no screen, the server is not up.
+/// `with_url` is the development method `login_token`: same answer, issued as `dev`, without the screen check.
 fn open_window(
     app: &Arc<App>,
     peer: &PeerInfo,
@@ -273,23 +310,21 @@ fn open_window(
             });
         }
     }
-    if app.window.is_headless() && !with_url {
+    if !with_url && !app.window.caller_has_screen(peer.session) {
         return Err(IpcError {
             code: code::HEADLESS,
         });
     }
-    if with_url {
-        let url = app.window.login_url_for(&view, None, "dev");
-        return Ok(Zeroizing::new(json!({"url": url}).to_string().into_bytes()));
-    }
-    if app.window.open_for_user(&view, None) {
-        Ok(Zeroizing::new(
-            json!({"result": "opened"}).to_string().into_bytes(),
-        ))
+    let url = if with_url {
+        Some(app.window.login_url_for(&view, None, "dev"))
     } else {
-        Err(IpcError {
+        app.window.url_for_user(&view, None)
+    };
+    match url {
+        Some(url) => Ok(Zeroizing::new(json!({"url": url}).to_string().into_bytes())),
+        None => Err(IpcError {
             code: code::UNAVAILABLE,
-        })
+        }),
     }
 }
 

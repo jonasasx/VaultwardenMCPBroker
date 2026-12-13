@@ -213,8 +213,9 @@ impl Approvals {
             .headless_grace
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        let answer = if self.window.is_headless() && grace < self.timeout {
-            // no screen: if nobody looks at the queue within the grace period, the agent is told to ask for it
+        let answer = if self.window.unattended() && grace < self.timeout {
+            // the daemon shows nothing itself (no screen, or another session than the user's): if nobody looks at
+            // the queue within the grace period, the agent is told to ask for it
             match tokio::time::timeout(grace, &mut rx).await {
                 Ok(r) => to_answer(r),
                 Err(_) if !self.window.terminal_open() && !self.window.is_open() => {

@@ -25,7 +25,7 @@ use crate::ipc_server;
 use crate::paths::{Paths, policy_path};
 use crate::protector::{Protector, platform_protector};
 use crate::session_store::SessionStore;
-use crate::settings::{DecisionsFileStore, Policy, SettingsStore};
+use crate::settings::{DecisionsFileStore, HeadlessMode, Policy, SettingsStore};
 use crate::sys;
 use crate::vault::Vault;
 use crate::window::{
@@ -60,6 +60,9 @@ pub struct DaemonConfig {
     pub approval_timeout: Duration,
     /// Whether the session has a screen, when it is not to be looked up (tests); `None`: ask the system.
     pub screen: Option<bool>,
+    /// Whether the session of the daemon is the one of the user at the console, when it is not to be looked up
+    /// (tests); `None`: ask the system. Only then does the daemon open a browser or show a notification itself.
+    pub console: Option<bool>,
     /// How long a request on a machine without a screen waits for somebody to watch the queue.
     pub headless_grace: Duration,
     /// Period of the background timer; `None`: the caller drives `Vault::tick` itself.
@@ -105,6 +108,7 @@ impl DaemonConfig {
             http_port: http::DEFAULT_PORT,
             approval_timeout: DEFAULT_TIMEOUT,
             screen: None,
+            console: None,
             headless_grace: crate::approvals::HEADLESS_GRACE,
             tick_every: Some(Duration::from_secs(10)),
             restore: true,
@@ -226,6 +230,26 @@ impl Daemon {
             let st = Arc::clone(&settings);
             let screen = cfg.screen;
             window.set_headless_source(Arc::new(move || st.get().headless.resolve_with(screen)));
+        }
+        {
+            // the daemon puts things on a screen only in the session of the user at the console
+            // a daemon that is told it has a screen (tests) is told it sits at the console too
+            let console = cfg.console.or(cfg.screen);
+            window.set_console_source(Arc::new(move || {
+                console.unwrap_or_else(sys::on_active_console)
+            }));
+        }
+        {
+            // a person who asks for the window opens the browser in his own session: it has a screen when the
+            // setting says so, or (`auto`) when that session is not the service session 0
+            let st = Arc::clone(&settings);
+            let screen = cfg.screen.or_else(sys::dev_session_override);
+            window.set_caller_screen_source(Arc::new(move |session| match st.get().headless {
+                HeadlessMode::On => false,
+                HeadlessMode::Off => true,
+                HeadlessMode::Auto => screen
+                    .unwrap_or_else(|| session.map_or_else(sys::graphical_session, |s| s != 0)),
+            }));
         }
         let approvals = Arc::new(Approvals::new(
             Arc::clone(&clock),

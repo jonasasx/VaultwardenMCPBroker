@@ -456,16 +456,20 @@ impl DaemonClient {
         self.call::<Value>("lock", json!({})).await.map(drop)
     }
 
-    /// Asks the daemon to open the window in the browser. The daemon opens it itself and gives nothing back:
-    /// neither the login token nor an address that holds it. A caller that has an agent among its parent
-    /// processes is refused (`window_forbidden`).
+    /// Asks the daemon for the address that opens the window logged in (one use, thirty seconds). The caller
+    /// starts the browser with it in its own session ([`crate::window::launch_browser`]) and shows it nowhere:
+    /// the daemon opens nothing for this request, so it works whatever session the daemon runs in. A caller that
+    /// has an agent among its parent processes is refused (`window_forbidden`); a caller whose session has no
+    /// screen gets `headless`.
     ///
     /// # Errors
     /// See [`CallError`].
-    pub async fn open_window(&self, view: &str) -> Result<(), CallError> {
-        self.call::<Value>("open_window", json!({"view": view}))
-            .await
-            .map(drop)
+    pub async fn open_window(&self, view: &str) -> Result<Zeroizing<String>, CallError> {
+        let v: Value = self.call("open_window", json!({"view": view})).await?;
+        v.get("url")
+            .and_then(Value::as_str)
+            .map(|u| Zeroizing::new(u.to_string()))
+            .ok_or(CallError::Io)
     }
 
     /// A URL that opens the window logged in. Only a development daemon answers (the IPC method `login_token`

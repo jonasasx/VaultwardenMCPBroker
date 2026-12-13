@@ -136,7 +136,7 @@ async fn sb01_open_window_is_refused_when_an_agent_is_a_parent() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb01_open_window_for_the_user_gives_nothing_back() {
+async fn sb01_open_window_for_the_user_returns_the_address_and_opens_nothing() {
     let e = Env::new(Opts {
         skip_agent_check: false,
         ..Opts::default()
@@ -148,22 +148,30 @@ async fn sb01_open_window_for_the_user_gives_nothing_back() {
     let raw: Value = c
         .call("open_window", json!({"view": "unlock"}))
         .await
-        .expect("opened for a user");
-    // the caller learns that the window was opened, not how to log in
-    assert_eq!(raw, json!({"result": "opened"}));
-    let urls = e.opener.urls();
-    assert_eq!(urls.len(), 1, "the daemon starts the browser itself");
-    assert!(
-        urls[0].contains("#token=") && urls[0].ends_with("view=unlock"),
-        "{urls:?}"
+        .expect("an address for a user");
+    // the person's own process starts the browser: the daemon only hands over the one-time address
+    assert_eq!(
+        e.opener.count(),
+        0,
+        "the daemon opens no browser for `open`"
     );
-    let token = urls[0]
+    let url = raw["url"].as_str().expect("the address");
+    assert_eq!(raw.as_object().map(serde_json::Map::len), Some(1), "{raw}");
+    assert!(
+        url.starts_with(&format!("http://127.0.0.1:{}/#token=", e.port()))
+            && url.ends_with("view=unlock"),
+        "{url}"
+    );
+    let token = url
         .split("token=")
         .nth(1)
         .unwrap()
         .split('&')
         .next()
         .unwrap();
+    // the address works once, and it is the one the daemon issued
+    assert!(e.app().window.redeem(token).is_some());
+    assert!(e.app().window.redeem(token).is_none());
     let a = audit_text(&e);
     assert!(
         a.contains("login token issued") && a.contains(r#""via":"open""#),

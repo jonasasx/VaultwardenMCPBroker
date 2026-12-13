@@ -19,7 +19,7 @@ Cargo workspace, crates in `crates/`:
 | `installer` | Per-user installation without administrator rights: copy, autostart, uninstall entry, Start menu shortcut, connecting agents through their CLIs, wrapping, update checks. |
 | `broker` | The binary `vaultwarden-mcp-broker` (subcommands `mcp`, `wrap`, `daemon`, `setup`, `update`, `uninstall`, `agents`, the terminal commands). |
 
-Other directories: `ui/` (React 19 + Vite + Tailwind v4, the management window; the daemon embeds `ui/dist`), `release/` (manifest signing and verification scripts, public keys), `docs/` (design and operation notes; currently in Russian, except `releasing.md`), `assets/icon/`, `.github/workflows/` (CI and release).
+Other directories: `ui/` (React 19 + Vite + Tailwind v4, the management window; the daemon embeds `ui/dist`), `release/` (manifest signing and verification scripts, public keys), `docs/` (design and operation notes; currently in Russian, except `releasing.md` and `sessions.md`), `scripts/` (`verify-cross-session.ps1`: daemon and clients in different Windows sessions, see `docs/sessions.md`), `assets/icon/`, `.github/workflows/` (CI and release).
 
 ## Commands
 

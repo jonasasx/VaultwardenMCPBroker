@@ -96,6 +96,12 @@ pub async fn status(client: &Arc<DaemonClient>, term: &mut dyn Term) -> i32 {
         },
         s_of(&mode, "setting")
     ));
+    // the daemon runs in a session other than the one of the user at the console: it opens nothing by itself
+    if !headless && mode.get("shows_ui").and_then(Value::as_bool) == Some(false) {
+        o.push_str(
+            "Брокер работает не в сессии пользователя за экраном: окно и уведомления сам не показывает. Откройте окно ярлыком «Vaultwarden MCP Broker» в меню «Пуск»\n",
+        );
+    }
     let win = s.get("windows").cloned().unwrap_or(Value::Null);
     o.push_str(&format!(
         "Окно в браузере: {}\n",

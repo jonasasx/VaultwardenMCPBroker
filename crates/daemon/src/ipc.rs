@@ -25,6 +25,9 @@ pub struct PeerInfo {
     pub pid: Option<u32>,
     /// Full path of the process image, when known.
     pub image: Option<PathBuf>,
+    /// The Windows session the client runs in (from the pipe, so it is known even when the process itself cannot
+    /// be opened); `None` elsewhere.
+    pub session: Option<u32>,
 }
 
 /// Reads one frame. `None` at a clean end of stream between frames.
@@ -123,7 +126,15 @@ impl Listener {
             let conn = std::mem::replace(&mut self.next, fresh);
             let pid = sys::pipe_client_pid(&conn).ok();
             let image = pid.and_then(sys::process_image_path);
-            Ok((Box::new(conn), PeerInfo { pid, image }))
+            let session = sys::pipe_client_session(&conn);
+            Ok((
+                Box::new(conn),
+                PeerInfo {
+                    pid,
+                    image,
+                    session,
+                },
+            ))
         }
         #[cfg(unix)]
         {
@@ -138,7 +149,14 @@ impl Listener {
             }
             let pid = cred.pid().and_then(|p| u32::try_from(p).ok());
             let image = pid.and_then(sys::process_image_path);
-            Ok((Box::new(s), PeerInfo { pid, image }))
+            Ok((
+                Box::new(s),
+                PeerInfo {
+                    pid,
+                    image,
+                    session: None,
+                },
+            ))
         }
     }
 }
