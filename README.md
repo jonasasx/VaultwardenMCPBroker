@@ -271,10 +271,10 @@ Trust here means checkable claims, not a promise. The design, the threat model a
 
 This describes how each approach generally works; individual tools differ. The broker is also not magic: see the limits above.
 
-## Quick start (Windows)
+## Quick start
 
-1. Download `vaultwarden-mcp-broker-windows-x64.exe` from the [releases page](https://github.com/jonasasx/vaultwarden-mcp-broker/releases) and check its checksum and attestation ([how](docs/releasing.md#verifying-a-download)). The file is not code-signed yet, so SmartScreen asks for confirmation.
-2. Double-click it, or run it with `setup`. It installs for the current user without administrator rights, starts the daemon, adds autostart and a Start menu shortcut, and connects the agents it finds. `setup --dry-run` prints the plan and changes nothing.
+1. Download the file for your system from the [releases page](https://github.com/jonasasx/vaultwarden-mcp-broker/releases): `vaultwarden-mcp-broker-windows-x64.exe`, `vaultwarden-mcp-broker-linux-x64`, `vaultwarden-mcp-broker-macos-arm64` (Apple silicon) or `vaultwarden-mcp-broker-macos-x64`. The files are not code-signed yet, so Windows SmartScreen and macOS Gatekeeper ask for confirmation. Check the release's checksum and attestation as described in [docs/releasing.md](docs/releasing.md#verifying-a-download). Check the checksum and attestation first ([how](docs/releasing.md#verifying-a-download)).
+2. Windows: double-click it, or run it with the `setup` argument. Linux and macOS: `chmod +x <file>`, then `<file> setup`. It installs for the current user without administrator rights: copies itself (Windows `%LOCALAPPDATA%\Programs\vaultwarden-mcp-broker`, elsewhere `~/.local/bin`), starts the daemon, adds autostart (the `Run` key; a systemd user unit or an XDG autostart entry; a LaunchAgent) and a menu entry (Start menu, `.desktop` launcher; none on macOS), and connects the agents it finds. `setup --dry-run` prints the plan and changes nothing. Details: [docs/install.md](docs/install.md).
 3. A page opens in your browser. Enter the address of your vault, your e-mail and the vault password. The password goes only to your server.
 4. Restart your agents so that they pick up the MCP server `vaultwarden-mcp-broker`.
 5. Ask an agent to use a password from the vault, for example: "call `https://api.example.com/v1/me` with the token from the item `Example API`". Answer the card, if one appears.
@@ -329,7 +329,7 @@ vaultwarden-mcp-broker send me@server --days 3   # or unlock on your laptop and 
 
 ## Status and limitations
 
-- Windows is the only platform that is built, tested and checked by hand. Linux and macOS compile, but their code paths (key store, IPC socket, process checks) are in development; the CI jobs for them are expected to fail until the port is done.
+- Windows, Linux and macOS are built and tested by the CI on every push (format, `clippy -D warnings`, the test suite). By hand the program was run on Windows 11 and on Ubuntu 24.04 (WSL: the installer, the daemon, the kernel keyring); macOS is covered by the CI only. Not tried by hand anywhere: the real macOS Keychain and a real Secret Service (the CI runners have neither; the tests use the kernel keyring and a key kept in memory or in a file), the window in a desktop session on Linux and macOS (`xdg-open`, `open`, the launcher), and the start at login through systemd, XDG autostart and launchd.
 - Binaries are not code-signed yet. Updates are meant to be verified with an Ed25519 signed manifest; the automatic update flow in the client is not finished.
 - Tested against Vaultwarden 1.37.x. Other Bitwarden-compatible servers may work. Not supported: WebAuthn, Duo and YubiKey second factors, SSO login, writing to the vault.
 - The Agent Hub integration is tested against a fake hub directory and registry cache, not against a running hub.

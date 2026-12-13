@@ -4,7 +4,7 @@ Thank you for looking at the project. Bug reports, questions and pull requests a
 
 ## Build
 
-Requirements: Rust (the toolchain version used by CI is `RUST_TOOLCHAIN` in `.github/workflows/ci.yml`), Node.js 22 or newer. A full local test run needs Windows; Linux and macOS are still being ported (see [docs/releasing.md](docs/releasing.md)).
+Requirements: Rust (the toolchain version used by CI is `RUST_TOOLCHAIN` in `.github/workflows/ci.yml`), Node.js 22 or newer. The full test run works on Windows, Linux and macOS (the CI runs all three); a developer on Windows can reproduce the Linux run in WSL. On Linux a machine without a desktop session is enough: the tests use the kernel keyring and files, never the Secret Service.
 
 ```text
 cd ui && npm ci && npm run build        # the window; the daemon embeds ui/dist

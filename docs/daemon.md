@@ -26,7 +26,7 @@ The engine runs inside the client process: the request comes from the process th
 |---|---|
 | `daemon` | start and stop: lock file (one instance per user), pipes, timer, `daemon.json` |
 | `vault` | key lifecycle: sign-in with 2FA in two calls, retention period, restore, expiry, lock, item lookup |
-| `session_store`, `protector` | `session.bin`: format, integrity check, OS protection (DPAPI; keychain on macOS and Linux) |
+| `session_store`, `protector`, `keystore` | `session.bin`: format, integrity check, OS protection (DPAPI on Windows; on macOS and Linux a key in the Keychain, the Secret Service, the kernel keyring or memory, see [Platforms](#platforms-windows-linux-macos)) |
 | `gate` | policy gate: host binding, questions to the user, "Always allow" decisions, value release |
 | `approvals`, `window` | approval queue; sign-in tokens, window sessions, browser launch at most once a minute |
 | `ipc`, `ipc_server`, `proto` | transport, client check, protocol and error codes |
@@ -34,7 +34,7 @@ The engine runs inside the client process: the request comes from the process th
 | `client` | daemon client and engine adapters: `Resolver`, `Approver`, `Auditor`, `DecisionStore`, `SettingsSource`; starts the daemon if it is not running |
 | `settings`, `audit` | `settings.json`, `policy.json`, `decisions.json`; audit trail with 90-day retention |
 | `integrity` | HMAC checksums for `settings.json` and `decisions.json`, key in `integrity.key` protected by the OS: editing the files behind the daemon's back is detected at startup |
-| `sys` | all of the `unsafe` code: DPAPI, DACLs of the pipe and files, SID, process image and parents |
+| `sys` | all of the `unsafe` code of the daemon: DPAPI, DACLs of the pipe and files, SID, process image and parents (Windows); `getuid`, `kill`, `proc_pidinfo` (Unix) |
 | `integrations`, `http_integrations` | the "agents and wrap" interface for the window (`/api/clients`, `/api/wrap`); implemented by `crates/installer`, wired in by the binary |
 | `agent`, `paths`, `clock`, `fsutil`, `app` | agent name from processes, directories, time (replaced in tests), files, shared state |
 
@@ -46,11 +46,11 @@ Data directory: `%LOCALAPPDATA%\vaultwarden-mcp-broker` (Windows), `~/Library/Ap
 |---|---|
 | `settings.json` | server, email, default retention period, "ask on first use" (on), "host binding" (on), auto-lock (off), device identifier |
 | `decisions.json` | "Always allow" decisions (only the scope `http:<host>`): agent, item, scope, time |
-| `integrity.key`, `integrity.entropy`, `integrity.json` | checksum key (DPAPI with its own entropy file, which is not deleted on lock) and the recorded HMACs of the two files above |
+| `integrity.key`, `integrity.entropy`, `integrity.json` | checksum key (Windows: DPAPI with its own entropy file, which is not deleted on lock; elsewhere sealed by a key from the system key store, and kept as it is in the owner-only file when the store lives in memory only) and the recorded HMACs of the two files above |
 | `audit/YYYY-MM-DD.jsonl` | audit trail by day (UTC), 90 days, cleaned at startup and once a day |
-| `session.bin`, `session.entropy` | saved key and 32 random bytes for DPAPI (Windows only) |
+| `session.bin`, `session.entropy` | saved key; `session.entropy` is the 32 random bytes for DPAPI (Windows only; elsewhere the key of `session.bin` is in the key store) |
 | `daemon.lock` | held by the running daemon (`File::try_lock`); released by the OS however the process dies |
-| `daemon.json` | pid, window port, pipe name; needed by `status`, `open` and the tests |
+| `daemon.json` | pid, window port, pipe name or socket path; needed by `status`, `open` and the tests |
 | `daemon.log` | the daemon's own log (fixed texts only, no values), truncated above 5 MiB |
 | `%PROGRAMDATA%\vaultwarden-mcp-broker\policy.json` | administrator policy, read by the daemon; on Linux `/etc/vaultwarden-mcp-broker/`, on macOS `/Library/Application Support/vaultwarden-mcp-broker/`. Parameters: `max_retention_days` (no file: 30; corrupt file: ceiling 0, closed by default) and `allow_weak_kdf` (default `false`: a server with PBKDF2 below 100,000 iterations or Argon2id weaker than 2 passes and 16 MiB is rejected). The administrator creates the `ProgramData\vaultwarden-mcp-broker` directory and makes it non-writable for ordinary users: if it does not exist, any user can create it and their own `policy.json` |
 
@@ -69,9 +69,10 @@ The debug variables work **only in a debug build** (the `dev-env` feature of the
 | `VW_MCP_BROKER_PROVIDER`, `VW_MCP_BROKER_AUDIT` | the client's source of values (`daemon` or `file:<path>`), the client's audit file |
 | `VW_MCP_BROKER_INSTALL_DIR`, `_HOME`, `_CLI_PATH`, `_REGISTRY_ROOT` | installer directories and registry (tests) |
 | `VW_MCP_BROKER_RELEASE_PUBKEY` | additional verification key for the update manifest (tests) |
+| `VW_MCP_BROKER_KEY_STORE` | Unix: where the keys of the stored session live: `memory` (the default of a debug build), `file` (next to the data, survives a restart), `kernel` (Linux), `system` (what a release build chooses) |
 | `BROKER_BASH` | path to bash for `exec` |
 
-A daemon started by a client (`mcp`, `wrap`) starts with a **cleared environment**: only `SystemRoot`, `windir`, `SystemDrive`, `LOCALAPPDATA`, `APPDATA`, `USERPROFILE`, `USERNAME`, `USERDOMAIN`, `HOMEDRIVE`, `HOMEPATH`, `TEMP`, `TMP`, `PATH`, `PATHEXT`, `ComSpec`, `ProgramData`, `ProgramFiles*`, `ALLUSERSPROFILE`, `PUBLIC`, `COMPUTERNAME` remain (on Unix also `HOME`, `USER`, `XDG_*`); a debug build adds `VW_MCP_BROKER_*`. The daemon does not receive the rest (`HTTP_PROXY`, `NODE_OPTIONS`, foreign `PATH` overrides via library variables). `PATH` stays because the daemon launches agent CLIs, so a fake `claude.exe` on the agent's `PATH` remains a residual risk (an `env.PATH` entry in the agent configuration).
+A daemon started by a client (`mcp`, `wrap`) starts with a **cleared environment**: only `SystemRoot`, `windir`, `SystemDrive`, `LOCALAPPDATA`, `APPDATA`, `USERPROFILE`, `USERNAME`, `USERDOMAIN`, `HOMEDRIVE`, `HOMEPATH`, `TEMP`, `TMP`, `PATH`, `PATHEXT`, `ComSpec`, `ProgramData`, `ProgramFiles*`, `ALLUSERSPROFILE`, `PUBLIC`, `COMPUTERNAME` remain (on Unix also `HOME`, `USER`, `XDG_DATA_HOME`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`, `TMPDIR`, `DISPLAY`, `WAYLAND_DISPLAY`); a debug build adds `VW_MCP_BROKER_*`. The daemon does not receive the rest (`HTTP_PROXY`, `NODE_OPTIONS`, foreign `PATH` overrides via library variables). `PATH` stays because the daemon launches agent CLIs, so a fake `claude.exe` on the agent's `PATH` remains a residual risk (an `env.PATH` entry in the agent configuration).
 
 `vaultwarden-mcp-broker build-info` prints `release` or `dev-env`; this is how you check that a debug build was not shipped ([releasing.md](releasing.md)).
 
@@ -103,7 +104,7 @@ A daemon started by a client (`mcp`, `wrap`) starts with a **cleared environment
 blob = Protect( "SBP1" | expiry u64 LE | password entry time u64 LE | JSON export_session )
 ```
 
-Windows: `CryptProtectData`, bound to the user account, description `vaultwarden-mcp-broker`, `entropy` is 32 random bytes in `session.entropy`. macOS and Linux: a 32-byte key in the Keychain or Secret Service (the `keyring` crate), with AES-256-CBC and HMAC-SHA256 on top (encrypt, then MAC). The expiry in the plain header is repeated inside the protected part and compared: editing the header (extending the period) causes a refusal. Any corruption, truncation, foreign data, swapped entropy, wrong version or expired period: the file is overwritten with zeros and deleted, the status is `locked/tampered` or `locked/expired`.
+Windows: `CryptProtectData`, bound to the user account, description `vaultwarden-mcp-broker`, `entropy` is 32 random bytes in `session.entropy`. macOS and Linux: a random 32-byte key in the system key store (Keychain; Secret Service; the kernel keyring of the user; see [Platforms](#platforms-windows-linux-macos)), with AES-256-CBC and HMAC-SHA256 on top (encrypt, then MAC). A key that is gone from the store (a restart of a daemon whose key lives in memory, a logout that emptied the kernel keyring, the end of the retention period) is not a forgery: the file is removed, the vault stays locked, the status is the plain `not_unlocked`. The expiry in the plain header is repeated inside the protected part and compared: editing the header (extending the period) causes a refusal. Any corruption, truncation, foreign data, swapped entropy, wrong version or expired period: the file is overwritten with zeros and deleted, the status is `locked/tampered` or `locked/expired`.
 
 ## Approvals and the policy gate
 
@@ -137,8 +138,8 @@ The path is checked component by component, in lower case, after resolving links
 
 ## IPC
 
-- **Pipe.** Windows: `\\.\pipe\vaultwarden-mcp-broker-<sid>` (for a non-default data directory the directory hash is appended to the name); created with the DACL `D:P(A;;GA;;;<SID of the current user>)` and `PIPE_REJECT_REMOTE_CLIENTS`; the first instance is created with `FILE_FLAG_FIRST_PIPE_INSTANCE` (the name cannot be taken in advance). Unix: socket `daemon.sock` in the data directory, permissions `0600`, the client uid is checked on accept.
-- **Client check.** For every connection the daemon learns the client pid (`GetNamedPipeClientProcessId`, `SO_PEERCRED`) and the process image path and compares it with the path of the broker's own executable (case-insensitive on Windows, after resolving links). On a mismatch: the answer `forbidden` to the first request, an audit entry (`peer image mismatch`), and the connection is closed.
+- **Pipe.** Windows: `\\.\pipe\vaultwarden-mcp-broker-<sid>` (for a non-default data directory the directory hash is appended to the name); created with the DACL `D:P(A;;GA;;;<SID of the current user>)` and `PIPE_REJECT_REMOTE_CLIENTS`; the first instance is created with `FILE_FLAG_FIRST_PIPE_INSTANCE` (the name cannot be taken in advance). Unix: a socket `daemon.sock`, permissions `0600`, in a directory that only the user can enter: `$XDG_RUNTIME_DIR/vaultwarden-mcp-broker/` (else `/run/user/<uid>/vaultwarden-mcp-broker/`; the system empties it at logout) for the default data directory, the data directory itself on macOS and for another data directory (a path above 100 bytes moves the socket to the temporary directory, named by a hash). The daemon refuses to bind when the directory belongs to another user. Accept checks the client with `SO_PEERCRED` (`LOCAL_PEERCRED` and `LOCAL_PEERPID` on macOS): another uid is refused; the socket file is removed when the daemon stops.
+- **Client check.** For every connection the daemon learns the client pid (`GetNamedPipeClientProcessId`, `SO_PEERCRED`) and the process image path (Windows: `QueryFullProcessImageName`; Linux: `/proc/<pid>/exe`, a ` (deleted)` ending of a replaced file is cut off; macOS: `proc_pidpath`) and compares it with the path of the broker's own executable (case-insensitive on Windows, after resolving links). On a mismatch: the answer `forbidden` to the first request, an audit entry (`peer image mismatch`), and the connection is closed.
 - **Frame.** `u32` little-endian length and JSON, up to 4 MiB. One request per connection at a time; the client keeps a small connection pool (50 parallel calls give 50 connections). A call aborted by the client closes the connection, and the daemon withdraws the pending question.
 - **Methods.** `hello` (protocol version, client arguments, the `--client` name; the answer: daemon version, state, settings, the agent found by walking up the parent processes), `resolve`, `approve`, `audit`, `status`; and the service methods `lock` and `open_window` (for `vaultwarden-mcp-broker lock` and `open`; `open_window` returns nothing except `opened` and refuses with `window_forbidden` if the caller has an agent among its parents). The method `login_token` (an address with a token) exists only in a debug build. An `audit` event from a client with a `tool` name that belongs to the daemon itself (`approval`, `vault`, `settings`, `ipc`, `daemon`, `window`, `integrity`, `audit`) is recorded as `client:<name>`: a client cannot forge the daemon's audit trail. Any method before `hello` gets `hello_required`.
 - **Load.** At most 64 simultaneous connections; extra ones are closed immediately.
@@ -146,7 +147,7 @@ The path is checked component by component, in lower case, after resolving links
 
 ### Client and daemon start
 
-`vaultwarden-mcp-broker mcp` and `wrap` take values from the daemon by default (`--provider daemon`); `--provider file:<file>` remains for tests. If the daemon is not running, the client starts `vaultwarden-mcp-broker daemon` as a separate process (Windows: `DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW`) and waits up to 5 s for the pipe. If that fails, the agent receives «источник секретов недоступен (брокер не запущен или не отвечает) … попроси пользователя запустить брокер (vaultwarden-mcp-broker daemon)» (English: "the secret source is unavailable (the broker is not running or not responding) … ask the user to start the broker (vaultwarden-mcp-broker daemon)"), and the same goes to the client's stderr. If the vault is locked: «хранилище заблокировано: ничего не отправлено и не запущено. Не повторяй вызов; попроси пользователя разблокировать хранилище в окне брокера (оно открыто) и повтори после его ответа» (English: "the vault is locked: nothing was sent or run. Do not repeat the call; ask the user to unlock the vault in the broker window (it is open) and repeat after their answer"). The client's audit events are sent to the daemon from a background task; a daemon stopped by the user is not restarted because of the audit trail.
+`vaultwarden-mcp-broker mcp` and `wrap` take values from the daemon by default (`--provider daemon`); `--provider file:<file>` remains for tests. If the daemon is not running, the client starts `vaultwarden-mcp-broker daemon` as a separate process (Windows: `DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW`; Unix: a process group of its own) and waits up to 5 s for the pipe. If that fails, the agent receives «источник секретов недоступен (брокер не запущен или не отвечает) … попроси пользователя запустить брокер (vaultwarden-mcp-broker daemon)» (English: "the secret source is unavailable (the broker is not running or not responding) … ask the user to start the broker (vaultwarden-mcp-broker daemon)"), and the same goes to the client's stderr. If the vault is locked: «хранилище заблокировано: ничего не отправлено и не запущено. Не повторяй вызов; попроси пользователя разблокировать хранилище в окне брокера (оно открыто) и повтори после его ответа» (English: "the vault is locked: nothing was sent or run. Do not repeat the call; ask the user to unlock the vault in the broker window (it is open) and repeat after their answer"). The client's audit events are sent to the daemon from a background task; a daemon stopped by the user is not restarted because of the audit trail.
 
 ## Management window
 
@@ -202,6 +203,43 @@ While a request waits and the page is not polling the API (the window is closed 
 
 `policy.json` can set `default_server`: the Vaultwarden address that the setup wizard suggests while nothing is saved yet (an organization's server, so that the person does not have to type the address). The value must pass the same check as the server address (`https://…`, `http` only for loopback); otherwise it is ignored. The address is a suggestion: saved settings are not changed, and the password does not go to it without a human action. `POST /api/server/check` checks the address before the password is entered: `GET /api/config`, and on failure `prelogin` with a made-up email; neither the password nor a real email is sent. Limit: 12 checks per minute.
 
+## Platforms: Windows, Linux, macOS
+
+All three are built and tested by the CI (`ci.yml`: format, `clippy -D warnings`, tests, on `windows-latest`, `ubuntu-latest`, `macos-latest`). What differs is the glue to the operating system; the rest of the code is shared.
+
+| | Windows | Linux | macOS |
+|---|---|---|---|
+| Data directory | `%LOCALAPPDATA%\vaultwarden-mcp-broker` | `$XDG_DATA_HOME/vaultwarden-mcp-broker` (`~/.local/share/...`) | `~/Library/Application Support/vaultwarden-mcp-broker` |
+| Administrator policy | `%PROGRAMDATA%\vaultwarden-mcp-broker\policy.json` | `/etc/vaultwarden-mcp-broker/policy.json` | `/Library/Application Support/vaultwarden-mcp-broker/policy.json` |
+| IPC | named pipe with a DACL | Unix socket `0600` in `$XDG_RUNTIME_DIR` | Unix socket `0600` in the data directory |
+| Client check | pipe pid, image path, session | `SO_PEERCRED` (uid, pid), `/proc/<pid>/exe` | `LOCAL_PEERCRED`, `proc_pidpath` |
+| Parent chain | process snapshot | `/proc/<pid>/stat` and `cmdline` | `proc_pidinfo` (parent), `ps` (command line) |
+| Key of the stored session | DPAPI and an entropy file | Secret Service, else the kernel keyring, else memory | Keychain, else memory |
+| One instance | `daemon.lock` (`File::try_lock`) | same | same |
+| Stop | `taskkill` | SIGTERM, SIGKILL after about 4 s | same |
+| Window | `ShellExecute` | `xdg-open` | `open` |
+
+The administrator policy and the data directory follow the conventions of each system. `daemon.lock` is a lock of the file, so the OS releases it however the process dies.
+
+### The key of the stored session (Linux and macOS)
+
+The 32-byte key that seals `session.bin` (and, as a second entry, the key of the checksums of the settings and decisions files) is kept by the first of these that works. The choice is made once per process and written to the audit trail at start (`key_store`) and to the status (`GET /api/status`, field `key_store`: `kind` and `survives_restart`).
+
+1. **macOS: the login Keychain** (`security-framework` through the `keyring` crate). A call that does not answer within 8 s at start (the Keychain is locked and there is no one to answer a dialog, an SSH session) counts as a refusal, and the store falls back to memory.
+2. **Linux: the Secret Service** (GNOME Keyring, KWallet, KeePassXC) when a D-Bus session exists (`DBUS_SESSION_BUS_ADDRESS`, or `$XDG_RUNTIME_DIR/bus`) and the service answers within 8 s. The key lives as long as the entry does. A locked collection can show an unlock dialog; nobody answers it on a server, and that is why the probe has a time limit.
+3. **Linux: the kernel keyring of the user** (`keyctl`, the user keyring `@u`) for sessions without a D-Bus session: SSH, a container, a server. The key stays in kernel memory and never reaches a disk. It is owned by the user (permissions of the key: possessor and user only), and its time-out is set to the retention period of the stored session, so it disappears at the same moment as the right to restore. It is lost when the user has no process left on the machine (a full logout without `loginctl enable-linger`) and at a reboot: the vault then needs the password again, and the daemon reports a locked vault without a tamper warning.
+4. **Otherwise: memory of the daemon.** `session.bin` is written but cannot be opened after a restart of the daemon. The retention period then means "until the daemon restarts", and the status says `survives_restart: false` (`vaultwarden-mcp-broker status` shows it, the audit trail has `key_store: memory`). The key of the checksums falls back to an owner-only file, because a key that is lost at every restart would reset the settings at every start.
+
+Every call into a store runs on a thread of its own with a time limit. `zbus` must not be driven from a Tokio worker (that was the panic "Cannot start a runtime from within a runtime"); it now runs on the async-io executor on a plain thread, and a dialog that nobody answers cannot hold a worker.
+
+What the stores do not do: a process of the same user can read the Secret Service, the Keychain (after an approval dialog the first time) and the kernel keyring of its own user. This is the same limit as for DPAPI and is listed in the threat model.
+
+In a debug build (and the tests) the default is memory, so that a test never touches the keys of the person who runs it; `VW_MCP_BROKER_KEY_STORE=file` keeps the key next to the data for the tests that restart a daemon as a new process, `kernel` and `system` exercise the real stores. The tests of the real Keychain and Secret Service are `#[ignore]`: `cargo test -p daemon --lib keystore -- --ignored` in a desktop session.
+
+### Starting at login
+
+`vaultwarden-mcp-broker setup` sets it up per user without administrator rights. Windows: the `Run` key. Linux: the systemd user unit `~/.config/systemd/user/vaultwarden-mcp-broker.service` (`systemctl --user enable`), or, where the user manager is not reachable, the XDG autostart entry `~/.config/autostart/vaultwarden-mcp-broker.desktop`. A server where the daemon must run without a login needs `loginctl enable-linger <user>` (a decision of the administrator; `setup` does not do it). macOS: the LaunchAgent `~/Library/LaunchAgents/io.github.jonasasx.vaultwarden-mcp-broker.plist`, loaded by launchd at the next login. Details in [install.md](install.md).
+
 ## Threat model and limits
 
 We protect the item values and the vault key from agents that make mistakes, received a malicious instruction (prompt injection) or step outside the task; from pages in the user's browser; from other OS users; from theft of files from disk without the user account. We **do not protect** against malicious code under the user account that deliberately attacks the broker (see the residual risk above).
@@ -218,7 +256,7 @@ We protect the item values and the vault key from agents that make mistakes, rec
 | A page in the browser (CSRF, DNS rebinding) | Host, Origin, JSON-only, session in the `X-Broker-Session` header (not a cookie; the `OPTIONS` preflight is rejected), one-time 30 s token, CSP |
 | Guessing the vault password through the window | 5 attempts per minute |
 | A hostile Vaultwarden server asks for weak password hashing | PBKDF2 from 100,000 iterations, Argon2id from 2 passes and 16 MiB (otherwise refusal; the exception is `allow_weak_kdf` in the administrator policy); the server address can be changed only while the vault is locked, not from an agent's window, and with confirmation |
-| Theft of `session.bin` | DPAPI (bound to the account) plus entropy; on macOS and Linux the key is in the system store |
+| Theft of `session.bin` | DPAPI (bound to the account) plus entropy; on macOS and Linux the key is in the Keychain, the Secret Service or the kernel keyring, never in a file |
 | Tampering with `session.bin` (extending the period, foreign blob) | the period is inside the protected part, MAC, refusal with wiping |
 | Values in logs, errors, responses | values are never formatted anywhere; the URL path is logged before substitution; free-form event fields are run through scrubbing; leak checks in tests |
 
@@ -251,16 +289,16 @@ Limits we do not hide:
 Run:
 
 ```text
-set VW_MCP_BROKER_TMP=<directory for temporary files>
+set VW_MCP_BROKER_TMP=<directory for temporary files>      # export on Linux and macOS
 cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test --workspace
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --no-fail-fast
 cargo test --release -p daemon --test ipc resolve_latency -- --nocapture   # resolve latency over IPC
 ```
 
 The daemon tests run against a fake Vaultwarden (`vwclient::testkit`) in temporary directories, the clock is replaced (`ManualClock`), and the browser is replaced by a recording `Opener`. The integration tests in `crates/broker/tests/daemon.rs` start the real `vaultwarden-mcp-broker mcp`, `daemon` (started by a client, killed and brought up again), `status`, `lock`, `open`.
 
-Not verified: macOS and Linux (the `cfg(unix)` code: socket, `peer_cred`, `/proc`, `keyring`, `xdg-open` has not been built or run); a real Vaultwarden with 2FA (the fake server reproduces the `vwclient` protocol, but not Vaultwarden's behavior); Qwen Code as a client. There has been no independent security audit.
+Not verified by hand: the real macOS Keychain and a real Secret Service of a desktop session (the CI runners have neither: the tests use the kernel keyring and a key kept in memory or in a file, and the tests of the real stores are `#[ignore]`), opening the window in a real desktop session on Linux and macOS (`xdg-open`, `open`), the login-time start through `systemd --user`, XDG autostart and launchd; a real Vaultwarden with 2FA (the fake server reproduces the `vwclient` protocol, but not Vaultwarden's behavior); Qwen Code as a client. There has been no independent security audit.
 
 ## Terminal and machines without a screen
 

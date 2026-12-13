@@ -9,9 +9,11 @@ use daemon::{ClientConfig, DaemonClient};
 use sha2::{Digest, Sha256};
 
 use crate::agents::{self, AgentError, AgentId, Link, Outcome, disconnect, status};
+use crate::autostart;
 use crate::cli;
 use crate::config::{Config, EXE_NAME, VERSION};
 use crate::hub;
+#[cfg(windows)]
 use crate::registry;
 use crate::wrap;
 
@@ -144,8 +146,27 @@ fn no_window(cmd: &mut std::process::Command) {
     use std::os::windows::process::CommandExt;
     cmd.creation_flags(0x0800_0000);
 }
-#[cfg(not(windows))]
-fn no_window(_: &mut std::process::Command) {}
+
+/// Asks the process to end: `taskkill /F` on Windows; on Unix SIGTERM (the daemon closes its files and removes
+/// its socket; `stop_daemon` sends SIGKILL when it is still there after a few seconds).
+fn terminate(pid: u32) {
+    #[cfg(windows)]
+    {
+        let sysroot = std::env::var_os("SystemRoot")
+            .map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+        let mut cmd = std::process::Command::new(sysroot.join("System32").join("taskkill.exe"));
+        cmd.args(["/PID", &pid.to_string(), "/F"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        no_window(&mut cmd);
+        let _ = cmd.status();
+    }
+    #[cfg(unix)]
+    {
+        let _ = daemon::sys::signal_process(pid, false);
+    }
+}
 
 /// Stops the daemon of this data directory. `Ok(false)`: it did not run.
 ///
@@ -164,19 +185,16 @@ pub async fn stop_daemon(cfg: &Config) -> Result<bool, String> {
     if !is_broker {
         return Err("файл daemon.json указывает не на брокер; процесс не тронут".into());
     }
-    let sysroot =
-        std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
-    let mut cmd = std::process::Command::new(sysroot.join("System32").join("taskkill.exe"));
-    cmd.args(["/PID", &pid.to_string(), "/F"])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
-    no_window(&mut cmd);
-    let _ = cmd.status();
-    for _ in 0..40 {
+    terminate(pid);
+    for i in 0..40 {
         if !running(cfg).await && daemon::sys::process_image_path(pid).is_none() {
             return Ok(true);
         }
+        #[cfg(unix)]
+        if i == 25 {
+            let _ = daemon::sys::signal_process(pid, true);
+        }
+        let _ = i;
         tokio::time::sleep(Duration::from_millis(150)).await;
     }
     Err("брокер не остановился".into())
@@ -203,6 +221,12 @@ pub async fn start_daemon(cfg: &Config, exe: &Path) -> Result<(), String> {
         use std::os::windows::process::CommandExt;
         // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW
         cmd.creation_flags(0x0000_0008 | 0x0000_0200 | 0x0800_0000);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // a group of its own: a Ctrl-C in the terminal of the installer does not stop the daemon
+        cmd.process_group(0);
     }
     cmd.spawn().map_err(|e| {
         format!(
@@ -268,6 +292,7 @@ fn clean_leftovers(dir: &Path) {
 
 /// Puts `src` in place of `dst`. A running program cannot be overwritten or deleted on Windows, but it can be
 /// renamed: the old file is renamed aside and removed on a later run.
+#[cfg(not(unix))]
 fn replace_file(src: &Path, dst: &Path) -> std::io::Result<()> {
     let dir = dst
         .parent()
@@ -298,10 +323,34 @@ fn replace_file(src: &Path, dst: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Puts `src` in place of `dst`: a copy next to it (mode 0755), then a rename over it. The processes that run the
+/// old file keep it, the next start takes the new one; there is never a half-written program at `dst`.
+#[cfg(unix)]
+fn replace_file(src: &Path, dst: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = dst
+        .parent()
+        .ok_or_else(|| std::io::Error::other("no dir"))?;
+    std::fs::create_dir_all(dir)?;
+    clean_leftovers(dir);
+    let stamp = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    let tmp = dir.join(format!("{EXE_NAME}.new-{stamp}"));
+    std::fs::copy(src, &tmp)?;
+    let put = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))
+        .and_then(|()| std::fs::rename(&tmp, dst));
+    if put.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    put
+}
+
 fn io_text(cfg: &Config, e: &std::io::Error) -> String {
     cli::sanitize(&e.to_string(), &cfg.home)
 }
 
+#[cfg(windows)]
 fn today(cfg_time: SystemTime) -> String {
     daemon::clock::rfc3339(cfg_time)
         .chars()
@@ -313,8 +362,22 @@ fn today(cfg_time: SystemTime) -> String {
 // ---------- the shortcut in the "Start" menu ----------
 
 /// File name of the shortcut in the "Start" menu: the name the window and the texts send the user to.
+#[cfg(windows)]
 pub const SHORTCUT_FILE: &str = "Vaultwarden MCP Broker.lnk";
+/// File name of the launcher in the menu of applications.
+#[cfg(not(windows))]
+pub const SHORTCUT_FILE: &str = "vaultwarden-mcp-broker.desktop";
+#[cfg(windows)]
 const SHORTCUT_TITLE: &str = "Ярлык в меню «Пуск»";
+#[cfg(not(windows))]
+const SHORTCUT_TITLE: &str = "Ярлык в меню приложений";
+
+/// Where the user finds the window, for the texts of failures.
+#[cfg(windows)]
+const MENU_HINT: &str = "меню «Пуск» → «Vaultwarden MCP Broker»";
+#[cfg(not(windows))]
+const MENU_HINT: &str =
+    "меню приложений → «Vaultwarden MCP Broker» или команда `vaultwarden-mcp-broker open`";
 
 /// The shortcut of the user's "Start" menu.
 #[must_use]
@@ -328,7 +391,15 @@ pub fn shortcut_spec(cfg: &Config) -> crate::shortcut::Spec {
     let exe = cfg.exe_path();
     let mut arguments = "open".to_string();
     if cfg.data_dir_overridden {
+        #[cfg(windows)]
         arguments.push_str(&format!(" --data-dir \"{}\"", cfg.data.dir.display()));
+        // the arguments go into the `Exec` line of a desktop entry: its own quoting
+        #[cfg(not(windows))]
+        arguments.push_str(&format!(
+            " --data-dir {}",
+            autostart::desktop_quote(&cfg.data.dir.display().to_string())
+                .unwrap_or_else(|_| "\"\"".into())
+        ));
     }
     crate::shortcut::Spec {
         working_dir: cfg.install_dir.clone(),
@@ -365,6 +436,14 @@ pub fn shortcut_state(cfg: &Config) -> ShortcutState {
 
 fn shortcut_step(cfg: &Config, dry: bool, r: &mut Report) {
     let t = SHORTCUT_TITLE;
+    if cfg!(target_os = "macos") {
+        r.push(
+            "Ярлык",
+            StepStatus::Skipped,
+            "на macOS не создаётся: окно открывает команда `vaultwarden-mcp-broker open`",
+        );
+        return;
+    }
     let state = shortcut_state(cfg);
     if state == ShortcutState::Current {
         r.push(t, StepStatus::Skipped, "уже есть");
@@ -602,64 +681,63 @@ async fn setup_checked(cfg: &Config, o: &SetupOpts) -> Report {
 
     // 3. autostart
     let t = "Автозапуск при входе в систему";
-    let want = cfg.autostart_command(&dst);
-    if registry::get_run(cfg).as_deref() == Some(want.as_str()) {
+    if autostart::is_current(cfg, &dst) {
         r.push(t, StepStatus::Skipped, "уже настроен");
     } else if dry {
+        let m = autostart::method(cfg);
         r.push(
             t,
             StepStatus::Planned,
-            format!(
-                "записать в HKCU\\{} значение {}",
-                cfg.run_key(),
-                crate::config::RUN_VALUE
-            ),
+            format!("{}: {}", m.label(), autostart::location(cfg, m)),
         );
     } else {
-        match registry::set_run(cfg, &want) {
-            Ok(()) => r.push(t, StepStatus::Done, "настроен для текущего пользователя"),
+        match autostart::install(cfg, &dst) {
+            Ok(how) => r.push(t, StepStatus::Done, how),
             Err(e) => r.push(t, StepStatus::Failed, io_text(cfg, &e)),
         }
     }
 
-    // 4. the uninstall entry
-    let t = "Запись в «Установленных приложениях»";
-    let cur = registry::get_uninstall(cfg);
-    let final_version = if changed {
-        src_version.clone()
-    } else {
-        program_version(&dst).unwrap_or_else(|| src_version.clone())
-    };
-    let same = cur.as_ref().is_some_and(|c| {
-        c.version == final_version && c.location == cfg.install_dir.display().to_string()
-    });
-    if same {
-        r.push(t, StepStatus::Skipped, "уже есть");
-    } else if dry {
-        r.push(
-            t,
-            StepStatus::Planned,
-            format!(
-                "записать в HKCU\\{} (версия {final_version})",
-                cfg.uninstall_key()
-            ),
-        );
-    } else {
-        let size_kb =
-            std::fs::metadata(&dst).map_or(0, |m| u32::try_from(m.len() / 1024).unwrap_or(0));
-        match registry::set_uninstall(
-            cfg,
-            &dst,
-            &final_version,
-            &today(SystemTime::now()),
-            size_kb,
-        ) {
-            Ok(()) => r.push(
+    // 4. the uninstall entry ("Installed apps" of Windows)
+    #[cfg(windows)]
+    {
+        let t = "Запись в «Установленных приложениях»";
+        let cur = registry::get_uninstall(cfg);
+        let final_version = if changed {
+            src_version.clone()
+        } else {
+            program_version(&dst).unwrap_or_else(|| src_version.clone())
+        };
+        let same = cur.as_ref().is_some_and(|c| {
+            c.version == final_version && c.location == cfg.install_dir.display().to_string()
+        });
+        if same {
+            r.push(t, StepStatus::Skipped, "уже есть");
+        } else if dry {
+            r.push(
                 t,
-                StepStatus::Done,
-                "программу можно удалить в параметрах Windows",
-            ),
-            Err(e) => r.push(t, StepStatus::Failed, io_text(cfg, &e)),
+                StepStatus::Planned,
+                format!(
+                    "записать в HKCU\\{} (версия {final_version})",
+                    cfg.uninstall_key()
+                ),
+            );
+        } else {
+            let size_kb =
+                std::fs::metadata(&dst).map_or(0, |m| u32::try_from(m.len() / 1024).unwrap_or(0));
+            match registry::set_uninstall(
+                cfg,
+                &dst,
+                &final_version,
+                &today(SystemTime::now()),
+                size_kb,
+            ) {
+                Ok(()) => r.push(
+                    t,
+                    StepStatus::Done,
+                    "программу можно удалить в параметрах Windows",
+                ),
+                Err(e) => r.push(t, StepStatus::Failed, io_text(cfg, &e)),
+            }
         }
     }
 
@@ -751,12 +829,12 @@ async fn setup_checked(cfg: &Config, o: &SetupOpts) -> Report {
                 .push(
                     t,
                     StepStatus::Failed,
-                    "Окно нужно открыть самому: меню «Пуск» → «Vaultwarden MCP Broker»",
+                    format!("Окно нужно открыть самому: {MENU_HINT}"),
                 ),
             _ => r.push(
                 t,
                 StepStatus::Failed,
-                "брокер не ответил; откройте окно: меню «Пуск» → «Vaultwarden MCP Broker»",
+                format!("брокер не ответил; откройте окно: {MENU_HINT}"),
             ),
         }
     }
@@ -765,13 +843,16 @@ async fn setup_checked(cfg: &Config, o: &SetupOpts) -> Report {
 
 // ---------- uninstall ----------
 
+#[cfg(windows)]
 fn safe_for_cmd(p: &Path) -> bool {
     let s = p.to_string_lossy();
     p.is_absolute() && !s.contains(['"', '%', '&', '^', '|', '<', '>', '!', '\r', '\n'])
 }
 
+/// Windows cannot delete the file of a running program: a helper waits for the program to end and deletes it.
+#[cfg(windows)]
 fn schedule_removal(dir: &Path) -> bool {
-    if !cfg!(windows) || !safe_for_cmd(dir) {
+    if !safe_for_cmd(dir) {
         return false;
     }
     let sysroot =
@@ -796,6 +877,12 @@ fn schedule_removal(dir: &Path) -> bool {
     cmd.spawn().is_ok()
 }
 
+/// Unix deletes a running program at once: nothing to schedule.
+#[cfg(not(windows))]
+fn schedule_removal(_: &Path) -> bool {
+    false
+}
+
 fn remove_program_files(cfg: &Config) -> (StepStatus, String) {
     let dir = &cfg.install_dir;
     if !dir.exists() {
@@ -811,6 +898,10 @@ fn remove_program_files(cfg: &Config) -> (StepStatus, String) {
                 stuck = true;
             }
         }
+    }
+    if !stuck && cfg.install_dir_is_shared() {
+        // ~/.local/bin belongs to the user: only the program goes
+        return (StepStatus::Done, "программа удалена".into());
     }
     if !stuck && std::fs::remove_dir(dir).is_ok() {
         return (StepStatus::Done, "файлы удалены".into());
@@ -844,6 +935,8 @@ fn purge_data(cfg: &Config) -> (StepStatus, String) {
     ] {
         let _ = daemon::fsutil::wipe_and_remove(&dir.join(f));
     }
+    daemon::protector::forget_platform_keys(dir);
+    let _ = std::fs::remove_file(cfg.data.endpoint());
     let _ = std::fs::remove_dir_all(dir.join("audit"));
     // folders of update files that were checked and did not finish
     if let Ok(rd) = std::fs::read_dir(dir) {
@@ -944,7 +1037,7 @@ pub async fn uninstall(cfg: &Config, o: &UninstallOpts) -> Report {
 
     let t = "Автозапуск";
     if dry {
-        let has = registry::get_run(cfg).is_some();
+        let has = autostart::is_present(cfg);
         r.push(
             t,
             if has {
@@ -953,36 +1046,39 @@ pub async fn uninstall(cfg: &Config, o: &UninstallOpts) -> Report {
                 StepStatus::Skipped
             },
             if has {
-                "убрать значение из Run"
+                "убрать автозапуск"
             } else {
                 "не был настроен"
             },
         );
     } else {
-        match registry::remove_run(cfg) {
+        match autostart::remove(cfg) {
             Ok(true) => r.push(t, StepStatus::Done, "снят"),
             Ok(false) => r.push(t, StepStatus::Skipped, "не был настроен"),
             Err(e) => r.push(t, StepStatus::Failed, io_text(cfg, &e)),
         }
     }
 
-    let t = "Запись в «Установленных приложениях»";
-    if dry {
-        let has = registry::get_uninstall(cfg).is_some();
-        r.push(
-            t,
-            if has {
-                StepStatus::Planned
-            } else {
-                StepStatus::Skipped
-            },
-            if has { "удалить" } else { "её нет" },
-        );
-    } else {
-        match registry::remove_uninstall(cfg) {
-            Ok(true) => r.push(t, StepStatus::Done, "удалена"),
-            Ok(false) => r.push(t, StepStatus::Skipped, "её не было"),
-            Err(e) => r.push(t, StepStatus::Failed, io_text(cfg, &e)),
+    #[cfg(windows)]
+    {
+        let t = "Запись в «Установленных приложениях»";
+        if dry {
+            let has = registry::get_uninstall(cfg).is_some();
+            r.push(
+                t,
+                if has {
+                    StepStatus::Planned
+                } else {
+                    StepStatus::Skipped
+                },
+                if has { "удалить" } else { "её нет" },
+            );
+        } else {
+            match registry::remove_uninstall(cfg) {
+                Ok(true) => r.push(t, StepStatus::Done, "удалена"),
+                Ok(false) => r.push(t, StepStatus::Skipped, "её не было"),
+                Err(e) => r.push(t, StepStatus::Failed, io_text(cfg, &e)),
+            }
         }
     }
 
@@ -993,7 +1089,11 @@ pub async fn uninstall(cfg: &Config, o: &UninstallOpts) -> Report {
         r.push(
             t,
             StepStatus::Planned,
-            format!("удалить {}", cfg.install_dir.display()),
+            if cfg.install_dir_is_shared() {
+                format!("удалить {}", cfg.exe_path().display())
+            } else {
+                format!("удалить {}", cfg.install_dir.display())
+            },
         );
     } else {
         let (s, d) = remove_program_files(cfg);

@@ -1,6 +1,14 @@
 //! Where things are: the program directory, the data directory, the user's profile, the registry subtree.
 //! Everything that tests must redirect is a field here, so that no test touches the real `Run` or `Uninstall`
 //! keys, the real configuration of an agent or the real program directory.
+//!
+//! Locations of the installation:
+//!
+//! | | Windows | Linux | macOS |
+//! |---|---|---|---|
+//! | program | `%LOCALAPPDATA%\Programs\vaultwarden-mcp-broker` | `~/.local/bin` | `~/.local/bin` |
+//! | autostart | `Run` key | systemd user unit, else XDG autostart | LaunchAgent |
+//! | shortcut | Start menu | `~/.local/share/applications` | none |
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -8,7 +16,11 @@ use std::time::Duration;
 use daemon::paths::Paths;
 
 /// File name of the installed program.
+#[cfg(windows)]
 pub const EXE_NAME: &str = "vaultwarden-mcp-broker.exe";
+/// File name of the installed program.
+#[cfg(not(windows))]
+pub const EXE_NAME: &str = "vaultwarden-mcp-broker";
 /// Name of the autostart value in `Run`.
 pub const RUN_VALUE: &str = "VaultwardenMcpBroker";
 /// Name of the subkey in `Uninstall`.
@@ -30,13 +42,14 @@ pub mod env {
     pub const HOME: &str = "VW_MCP_BROKER_HOME";
     /// Directories searched for the CLIs of the agents, separated by `;` (replaces `PATH` and the known places).
     pub const CLI_PATH: &str = "VW_MCP_BROKER_CLI_PATH";
-    /// The "Start" menu folder of the user (`...\Start Menu\Programs`) that holds the shortcut.
+    /// The folder that holds the shortcut: the "Start" menu folder of the user (`...\Start Menu\Programs`), on Linux
+    /// the folder of the application launchers.
     pub const START_MENU_DIR: &str = "VW_MCP_BROKER_START_MENU_DIR";
     /// The state directory of Agent Hub that is read (`~/.agent-hub`); nothing is ever written there.
     pub const HUB_DIR: &str = "VW_MCP_BROKER_HUB_DIR";
 }
 
-/// `<appdata>\Microsoft\Windows\Start Menu\Programs`: the per-user "Start" menu folder.
+/// `<appdata>/Microsoft/Windows/Start Menu/Programs`: the per-user "Start" menu folder.
 #[must_use]
 pub fn default_start_menu(appdata: &Path) -> PathBuf {
     appdata
@@ -49,7 +62,8 @@ pub fn default_start_menu(appdata: &Path) -> PathBuf {
 /// Settings of one installation.
 #[derive(Clone, Debug)]
 pub struct Config {
-    /// Program directory (`%LOCALAPPDATA%\Programs\vaultwarden-mcp-broker`).
+    /// Program directory: `%LOCALAPPDATA%\Programs\vaultwarden-mcp-broker` on Windows, `~/.local/bin` on Linux and
+    /// macOS (a directory that other programs share, see [`Config::install_dir_is_shared`]).
     pub install_dir: PathBuf,
     /// Data directory of the daemon.
     pub data: Paths,
@@ -57,14 +71,16 @@ pub struct Config {
     pub data_dir_overridden: bool,
     /// The user's profile directory.
     pub home: PathBuf,
-    /// `%APPDATA%`.
+    /// `%APPDATA%`; on Linux and macOS the configuration directory (`$XDG_CONFIG_HOME`, `~/.config`).
     pub appdata: PathBuf,
-    /// `%LOCALAPPDATA%`.
+    /// `%LOCALAPPDATA%`; on Linux and macOS the data directory (`$XDG_DATA_HOME`, `~/.local/share`).
     pub local_appdata: PathBuf,
-    /// The "Start" menu folder of the user, the one that holds the shortcut of the program
-    /// (`%APPDATA%\Microsoft\Windows\Start Menu\Programs`).
+    /// The folder that holds the shortcut of the program: the "Start" menu folder of the user
+    /// (`%APPDATA%\Microsoft\Windows\Start Menu\Programs`), on Linux `~/.local/share/applications`.
     pub start_menu: PathBuf,
     /// When set, the only places where agent CLIs are searched. `None`: `PATH` plus the known locations.
+    /// A configuration with this set is a sandbox of a test: nothing outside the given directories is touched
+    /// (no `systemctl`, no `launchctl`).
     pub cli_dirs: Option<Vec<PathBuf>>,
     /// Registry subtree below `HKEY_CURRENT_USER`; `Software` in production.
     pub registry_root: String,
@@ -100,14 +116,31 @@ impl Config {
                 None
             }
         };
+        let home_moved = dev_var(env::HOME).is_some();
         let home = dev_var(env::HOME)
             .or_else(|| var("USERPROFILE"))
             .or_else(|| var("HOME"))
             .ok_or("не удалось определить профиль пользователя")?;
-        let local = var("LOCALAPPDATA").unwrap_or_else(|| home.join("AppData").join("Local"));
-        let appdata = var("APPDATA").unwrap_or_else(|| home.join("AppData").join("Roaming"));
-        let install_dir = dev_var(env::INSTALL_DIR)
-            .unwrap_or_else(|| local.join("Programs").join("vaultwarden-mcp-broker"));
+        let (local, appdata) = if cfg!(windows) {
+            (
+                var("LOCALAPPDATA").unwrap_or_else(|| home.join("AppData").join("Local")),
+                var("APPDATA").unwrap_or_else(|| home.join("AppData").join("Roaming")),
+            )
+        } else if home_moved {
+            // a moved profile (a test) takes nothing from the real environment of the user
+            (home.join(".local").join("share"), home.join(".config"))
+        } else {
+            (
+                var("XDG_DATA_HOME").unwrap_or_else(|| home.join(".local").join("share")),
+                var("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config")),
+            )
+        };
+        let default_install = if cfg!(windows) {
+            local.join("Programs").join("vaultwarden-mcp-broker")
+        } else {
+            home.join(".local").join("bin")
+        };
+        let install_dir = dev_var(env::INSTALL_DIR).unwrap_or(default_install);
         let data_dir_overridden =
             data_dir.is_some() || dev_var(daemon::paths::ENV_DATA_DIR).is_some();
         let data = data_dir.map_or_else(Paths::default_location, Paths::new);
@@ -129,8 +162,10 @@ impl Config {
                 || dev_var(env::REGISTRY_ROOT).is_some();
             if moved {
                 install_dir.join(".start-menu")
-            } else {
+            } else if cfg!(windows) {
                 default_start_menu(&appdata)
+            } else {
+                local.join("applications")
             }
         });
         let self_exe = daemon::sys::current_exe()
@@ -157,6 +192,13 @@ impl Config {
         self.install_dir.join(EXE_NAME)
     }
 
+    /// The program directory is `~/.local/bin`, which other programs use too: removal deletes the program file and
+    /// leaves the directory.
+    #[must_use]
+    pub fn install_dir_is_shared(&self) -> bool {
+        !cfg!(windows) && self.install_dir == self.home.join(".local").join("bin")
+    }
+
     /// `<root>\Microsoft\Windows\CurrentVersion\Run`.
     #[must_use]
     pub fn run_key(&self) -> String {
@@ -173,6 +215,17 @@ impl Config {
             r"{}\Microsoft\Windows\CurrentVersion\Uninstall\{UNINSTALL_KEY}",
             self.registry_root
         )
+    }
+
+    /// The arguments of the daemon for the autostart: `daemon`, and the data directory when it was given.
+    #[must_use]
+    pub fn daemon_args(&self) -> Vec<String> {
+        let mut a = vec!["daemon".to_string()];
+        if self.data_dir_overridden {
+            a.push("--data-dir".into());
+            a.push(self.data.dir.display().to_string());
+        }
+        a
     }
 
     /// The command line of the daemon for the autostart.

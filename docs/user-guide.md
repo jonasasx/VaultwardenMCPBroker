@@ -2,7 +2,7 @@
 
 The broker lets your AI agent (Claude Code, Codex, Qwen Code, or their sessions in [Agent Hub](agent-hub.md)) use passwords and tokens from your Vaultwarden vault. The agent never sees the values: it asks the broker, and the broker substitutes the password at the last step.
 
-Windows is the supported platform today. Linux and macOS support is in development. Release binaries are not code-signed, and the project has not had an independent security audit (see [SECURITY.md](../SECURITY.md)).
+Windows, Linux and macOS are supported; the steps below are for Windows, the differences for the other two systems are in [install.md](install.md#linux-and-macos). Release binaries are not code-signed, and the project has not had an independent security audit (see [SECURITY.md](../SECURITY.md)).
 
 The window is currently in Russian. Screen labels are quoted below in Russian with an English translation in parentheses; the interface will be localized later. [ui-glossary.md](ui-glossary.md) maps each Russian term to its English equivalent.
 

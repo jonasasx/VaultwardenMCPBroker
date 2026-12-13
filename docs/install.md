@@ -1,6 +1,8 @@
 # Installing the broker
 
-A single file, `vaultwarden-mcp-broker.exe`. Double-clicking it with no arguments starts a wizard that installs the program for the current user, without administrator rights. Windows is the supported platform; Linux and macOS are in development. The release binaries are not code-signed, so Windows may show a SmartScreen warning; check the file's SHA-256 against the release announcement before running it ([releasing.md](releasing.md)). Code: `crates/installer`; commands: `crates/broker/src/install_cmd.rs`.
+A single file: `vaultwarden-mcp-broker.exe` on Windows, `vaultwarden-mcp-broker-linux-x64`, `vaultwarden-mcp-broker-macos-arm64` or `vaultwarden-mcp-broker-macos-x64` on the other systems. Double-clicking the Windows file with no arguments starts a wizard that installs the program for the current user, without administrator rights; on Linux and macOS run the downloaded file with `setup` (make it executable first: `chmod +x <file>`). What is installed where on each system is in [Linux and macOS](#linux-and-macos) below. The release binaries are not code-signed, so Windows may show a SmartScreen warning; check the file's SHA-256 against the release announcement before running it ([releasing.md](releasing.md)). Code: `crates/installer`; commands: `crates/broker/src/install_cmd.rs`.
+
+The numbered list below describes Windows. Linux and macOS do the same steps with their own mechanisms.
 
 Some messages quoted below are in Russian today (the UI will be localized later); each is followed by an English translation.
 
@@ -17,6 +19,29 @@ Some messages quoted below are in Russian today (the UI will be localized later)
 On a restart, the "Starting the broker" step reports the state of the vault: «сохранённый ключ восстановлен без пароля» ("the saved key was restored without a password") or «хранилище заблокировано: пароль нужно ввести в окне управления» ("the vault is locked: the password must be entered in the management window"). The state is requested from the installed broker with the `status` command.
 
 A repeated run checks every step and changes only what differs: it serves as both update and repair. Settings, the key and decisions are not touched.
+
+## Linux and macOS
+
+`./vaultwarden-mcp-broker-<os>-<arch> setup` (`--dry-run` shows the plan). Everything is per user, no `sudo`:
+
+| Step | Linux | macOS |
+|---|---|---|
+| Program | `~/.local/bin/vaultwarden-mcp-broker` (mode 0755; a new file is written next to it and renamed over it, so a running daemon is never half-replaced) | same |
+| Data | `$XDG_DATA_HOME/vaultwarden-mcp-broker`, else `~/.local/share/vaultwarden-mcp-broker` | `~/Library/Application Support/vaultwarden-mcp-broker` |
+| Autostart | the systemd user unit `~/.config/systemd/user/vaultwarden-mcp-broker.service`, enabled with `systemctl --user enable`; where the user manager is not reachable (no systemd, a container), the XDG autostart entry `~/.config/autostart/vaultwarden-mcp-broker.desktop` | the LaunchAgent `~/Library/LaunchAgents/io.github.jonasasx.vaultwarden-mcp-broker.plist` (`RunAtLoad`, restarted only after a crash); launchd loads it at the next login |
+| Launcher | `~/.local/share/applications/vaultwarden-mcp-broker.desktop` (name «Vaultwarden MCP Broker», runs `vaultwarden-mcp-broker open`) | none: the window is opened by `vaultwarden-mcp-broker open` |
+| "Installed apps" entry | none | none |
+| Window | `xdg-open` from the `open` command (the daemon does not open the browser by itself without a screen) | `open` from the `open` command |
+
+Notes:
+
+- **Start at boot without a login (a server).** A user unit starts with the user's manager, which exists while the user is logged in. To have it at boot, the administrator runs `loginctl enable-linger <user>`; `setup` does not do it. Without a screen the window is not opened; use the terminal commands ([cli.md](cli.md)).
+- **The daemon outside systemd.** `setup` starts the daemon itself, in a process group of its own, so that the first run needs no login. The unit takes over at the next login. A second start finds the lock of the data directory and exits at once with a success code, so the unit does not loop.
+- **Stop and update.** The installer stops the daemon with SIGTERM (it removes its socket and closes the files) and with SIGKILL when it is still there after about four seconds. `update --from <file> --sha256 <hash>` makes a private copy, checks the hash, gives the copy the right to run (a download has none), asks it for its `version`, and only then replaces the program and restarts the daemon. A file without the right to run is no reason to fail: that is what the copy is for.
+- **Removal.** `uninstall` removes the program file but never `~/.local/bin` itself, the unit (`systemctl --user disable` first) or the entry, and the launcher; the data and the key stay, `--purge` also deletes the key from the Keychain, the Secret Service or the kernel keyring.
+- **Sandbox of the tests.** An installer configuration with its own agent directories (the tests, `VW_MCP_BROKER_CLI_PATH`) writes into those directories and never calls `systemctl` or `launchctl`.
+- **Key store.** Where the key of the saved session lives (Secret Service, kernel keyring, Keychain, memory) and what that means after a restart: [daemon.md](daemon.md#platforms-windows-linux-macos).
+- **Gatekeeper on macOS.** A downloaded binary carries a quarantine mark: until the release is signed and notarized ([releasing.md](releasing.md)), clear it with `xattr -d com.apple.quarantine <file>` after checking the SHA-256, or allow the file in System Settings, Privacy and Security.
 
 ## Commands
 
@@ -59,4 +84,6 @@ Only a debug build (feature `dev-env`) reads these variables (tests, portable in
 
 ## Testing
 
-`cargo test --workspace` (the built examples are required: `fakecli` from `crates/installer/examples` plays the agents' CLIs and records the calls). The tests write only to a temporary directory (the shortcut too, to their own "Start menu" folder) and to `HKCU\Software\vaultwarden-mcp-broker-test`.
+`cargo test --workspace` (the built examples are required: `fakecli` from `crates/installer/examples` plays the agents' CLIs and records the calls). The tests write only to a temporary directory (the shortcut too, to their own "Start menu" folder) and to `HKCU\Software\vaultwarden-mcp-broker-test` on Windows; on Linux and macOS the unit, the launcher and the LaunchAgent go to directories of the sandbox (`crates/broker/tests/install.rs` runs the same scenarios on all three systems, `crates/installer/tests/autostart.rs` covers the files of Linux).
+
+The temporary directory of the tests is `VW_MCP_BROKER_TMP`, by default the system one. On Windows leave it alone in CI: pointing it into the runner's `_temp` folder on drive D made the four shortcut tests fail there (the cause was not found); the system temporary directory on drive C works.

@@ -77,7 +77,7 @@ The vault is unlocked on the laptop. The broker is also installed on the server 
 vaultwarden-mcp-broker send me@server --days 3
 ```
 
-1. `send` runs `ssh -T me@server vaultwarden-mcp-broker receive --days 3` (your own ssh arguments go after `--`, for example `-- -p 2222`).
+1. `send` runs `ssh -T me@server vaultwarden-mcp-broker receive --days 3` (on Linux and macOS the program is installed in `~/.local/bin`, which a non-interactive ssh session often does not have on its `PATH`: pass `--remote-bin` with the full path, for example `/home/me/.local/bin/vaultwarden-mcp-broker`) (your own ssh arguments go after `--`, for example `-- -p 2222`).
 2. The server prints «Код подтверждения: 1234 5678» ("Confirmation code: 1234 5678"). This text arrives over ssh in your terminal on the laptop.
 3. `send` asks for the code: type it in.
 4. The laptop asks its daemon for a session export and sends it encrypted. The server decrypts it, checks the format and version, restores the unlocked state and answers: «Хранилище разблокировано до …» ("The vault is unlocked until …"). The vault password is neither typed nor transferred.
@@ -112,7 +112,7 @@ The ssh channel is already encrypted. The code protects against something else: 
 - Clocks: the retention period is computed with the clocks of both machines; a difference of more than 5 minutes rejects the transfer.
 - `watch` holds a connection to the daemon; losing SSH without tmux ends the command, and requests wait for the timeout or an answer from another terminal.
 - Confirming a weakened protection in the terminal is a phrase, not a separate channel: the same person at the same terminal sees and types it. Against an agent, protection comes from the "human at the terminal" rule.
-- There are no ConPTY tests on a real console: the commands were tested against a fake terminal (`cli::fake`), and the real `StdTerm` is built on `rpassword` and the standard streams. A live check over SSH to a Windows server and the Linux port are still to do (L2).
+- There are no ConPTY tests on a real console: the commands were tested against a fake terminal (`cli::fake`), and the real `StdTerm` is built on `rpassword` and the standard streams. On Linux and macOS the terminal functions are the standard ones: `isatty`, `rpassword` for the hidden password, `TIOCGWINSZ` for the width, the bell character. A live check over SSH to a Windows server and to a Linux server is still to do (L2).
 - There has been no independent security audit of the transfer scheme or of the rest of the broker.
 
 ## Testing

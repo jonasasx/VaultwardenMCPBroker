@@ -55,6 +55,7 @@ Response 200: `{"result": "ok"}`. The session stops being valid.
   "expires_at": "2026-12-19T10:15:00Z",
   "retention_days": 7,
   "memory_only": false,
+  "key_store": {"kind": "secret-service", "survives_restart": true},
   "restore_pending": false,
   "server": "https://vault.example.com",
   "email": "user@example.com",
@@ -84,6 +85,7 @@ Response 200: `{"result": "ok"}`. The session stops being valid.
 | `expires_at` | end of the retention period, RFC 3339 UTC; `null` in the "until the broker restarts" mode |
 | `retention_days` | the selected period, `0` means "until the broker restarts"; `null` when `locked` |
 | `memory_only` | the key is only in memory, it is not on disk |
+| `key_store` | where the key of the saved session lives: `kind` is `dpapi` (Windows), `keychain`, `secret-service`, `kernel-keyring`, or `memory` (macOS and Linux without a usable store); `survives_restart` is `false` for `memory`: the saved key is lost when the daemon restarts (`vaultwarden-mcp-broker status` prints a warning; the window does not show it yet). Added with the Linux and macOS port; older daemons do not send it |
 | `restore_pending` | the key is saved, the daemon is waiting for the server |
 | `server`, `email` | the connected account (when `locked`, taken from the settings) |
 | `configured` | both the server and the e-mail are set |

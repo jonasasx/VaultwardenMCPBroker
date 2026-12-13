@@ -180,6 +180,13 @@ pub fn stage_and_verify(src: &Path, work_dir: &Path, expected: &str) -> Result<P
         discard(&copy);
         return Err("хэш файла не совпал с указанным (или с записанным в подписанном манифесте): файл не запускался и не установлен".into());
     }
+    // a downloaded file has no right to run; the copy is checked and private now, so it gets one (to answer `version`)
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o700))
+            .map_err(|_| "не удалось подготовить файл обновления к запуску")?;
+    }
     Ok(copy)
 }
 
@@ -208,8 +215,7 @@ mod tests {
     fn manifest_with_a_good_signature_gives_the_hash() {
         let (kp, pk) = pair();
         let hash = "ab".repeat(32);
-        let m =
-            format!(r#"{{"version":"0.2.0","files":{{"vaultwarden-mcp-broker.exe":"{hash}"}}}}"#);
+        let m = format!(r#"{{"version":"0.2.0","files":{{"{EXE_NAME}":"{hash}"}}}}"#);
         let sig = kp.sign(m.as_bytes());
         assert_eq!(
             verify_manifest(m.as_bytes(), sig.as_ref(), &[pk]).unwrap(),
@@ -250,7 +256,7 @@ mod tests {
     fn a_changed_manifest_or_a_foreign_key_or_the_zero_key_fails() {
         let (kp, pk) = pair();
         let hash = "cd".repeat(32);
-        let m = format!(r#"{{"files":{{"vaultwarden-mcp-broker.exe":"{hash}"}}}}"#);
+        let m = format!(r#"{{"files":{{"{EXE_NAME}":"{hash}"}}}}"#);
         let sig = kp.sign(m.as_bytes());
         let tampered = m.replace("cd", "ce");
         assert!(verify_manifest(tampered.as_bytes(), sig.as_ref(), &[pk]).is_err());

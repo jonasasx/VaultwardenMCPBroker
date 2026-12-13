@@ -96,12 +96,15 @@ mod imp {
 
 #[cfg(not(windows))]
 mod imp {
+    /// A terminal program: the standard handles are the terminal's already.
     pub fn attach_parent_console() -> bool {
         true
     }
+    /// Without a message box the text goes to standard output.
     pub fn message_box(_: &str, text: &str) {
         println!("{text}");
     }
+    /// Nothing to protect: the standard handles are not inherited by accident outside Windows.
     pub fn protect_std_handles() {}
 }
 
