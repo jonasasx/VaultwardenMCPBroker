@@ -145,7 +145,17 @@ fn all_command_lines() -> String {
     text(&o.stdout)
 }
 
-#[cfg(not(windows))]
+/// The command lines of every process on the machine (macOS: no /proc, `ps` prints them whole).
+#[cfg(target_os = "macos")]
+fn all_command_lines() -> String {
+    let o = Command::new("ps")
+        .args(["-axww", "-o", "command="])
+        .output()
+        .expect("ps");
+    text(&o.stdout)
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
 fn all_command_lines() -> String {
     let mut all = String::new();
     if let Ok(rd) = std::fs::read_dir("/proc") {
