@@ -1186,6 +1186,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "i18n"
+version = "0.1.1"
+dependencies = [
+ "serde_json",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "icu_collections"
 version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
