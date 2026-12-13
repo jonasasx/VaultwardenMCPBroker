@@ -129,7 +129,9 @@ test('запрос уже обработан: понятное сообщени�
   await expect(card).toBeVisible();
   await request.post('/__mock/set', { data: { approvals: [] } });
   await card.getByRole('button', { name: 'Разрешить один раз' }).click();
-  await expect(page.getByText('Запрос уже обработан или истёк')).toBeVisible();
+  // the text sits in the card until the list refresh removes it, and in the notice that outlives the card:
+  // for a moment both are on the page, so the check must not depend on which one it sees
+  await expect(page.getByText('Запрос уже обработан или истёк').first()).toBeVisible();
 });
 
 test('после ответа фокус переходит к следующему запросу, а не теряется', async ({ page, request }) => {

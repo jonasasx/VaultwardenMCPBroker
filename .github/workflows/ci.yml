@@ -135,6 +135,35 @@ jobs:
         working-directory: ui
         run: npm audit --omit=dev --audit-level=high
 
+  # The window against the mock daemon (ui/mock/server.mjs) in a real browser: light and dark theme, 360 and 1280 px, axe.
+  ui-e2e:
+    name: ui e2e
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Install
+        working-directory: ui
+        run: npm ci
+
+      - name: Install the browser
+        working-directory: ui
+        run: npx playwright install --with-deps chromium
+
+      # `e2e` builds the UI first: the mock serves ui/dist.
+      - name: End-to-end tests
+        working-directory: ui
+        run: npm run e2e
+
   release-scripts:
     name: release scripts
     runs-on: ubuntu-latest
