@@ -4,7 +4,7 @@ Instructions for AI coding agents (and a quick map for people) working in this r
 
 ## What this is
 
-`vaultwarden-mcp-broker`: a single Rust binary that lets AI agents use passwords and tokens from a Vaultwarden vault without seeing them. The agent writes placeholders such as `{{vw:item:field}}`; the broker substitutes the value at the last step and scrubs it from the output. Windows is the supported platform; Linux and macOS are being ported.
+`vaultwarden-mcp-broker`: a single Rust binary that lets AI agents use passwords and tokens from a Vaultwarden vault without seeing them. The agent writes placeholders such as `{{vw:item:field}}`; the broker substitutes the value at the last step and scrubs it from the output. Windows, Linux and macOS are supported; the CI runs the same checks on all three.
 
 ## Layout
 
@@ -42,8 +42,8 @@ Use a separate target directory if other builds run on the machine (`CARGO_TARGE
 - Tests do not use a real Vaultwarden. Live tests are behind the `live` feature and are run by a human who types the password.
 - Never build a release binary with `--workspace`, `--all-targets` or `--features`: the `dev-env` feature enables debug environment switches (`VW_MCP_BROKER_*`) that a shipped binary must not read. `build-info` must print `release`.
 - Do not weaken a protection (host binding, approval on first use, output scrubbing, window-opening checks, path deny lists of `write_file`) without a test that fails when the protection is removed, and a note in `docs/`.
-- Keep `unsafe` confined to the existing modules (`cli/src/term.rs`, `daemon/src/sys.rs`, `engine/src/proc.rs`, `engine/src/ownacl.rs`, `installer/src/console.rs`, `installer/src/shortcut.rs`), each block with a `SAFETY` comment. `vwclient` and `broker` forbid it, the other crates deny it by default.
-- The code that talks to the operating system is Windows-first; mark platform-specific code with `cfg` and keep other platforms compiling.
+- Keep `unsafe` confined to the existing modules (`cli/src/term.rs` (the terminal width on Unix, the console on Windows), `daemon/src/sys.rs`, `engine/src/proc.rs`, `engine/src/ownacl.rs`, `installer/src/console.rs`, `installer/src/shortcut.rs`), each block with a `SAFETY` comment. `vwclient` and `broker` forbid it, the other crates deny it by default.
+- The code that talks to the operating system is split by `cfg` (`windows`, `target_os = "linux"`, `target_os = "macos"`); every platform builds and tests in CI. Tests never touch the real key store of the user: the keys stay in memory or in a file (`VW_MCP_BROKER_KEY_STORE`).
 - Do not start or install anything on the user's real machine from tests: installer tests use sandbox directories, a test registry root and fake agent CLIs.
 
 ## Conventions
