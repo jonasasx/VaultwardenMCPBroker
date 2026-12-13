@@ -238,3 +238,62 @@ impl Config {
         s
     }
 }
+
+/// What a development build reads from the end of its own program file: a test makes "another version" of the
+/// program by appending `\nVWTEST version=<x.y.z> daemon=fail\n` to a copy (the loaders of PE, ELF and Mach-O
+/// ignore a tail). `version` is then what `version` prints; `daemon=fail` makes the `daemon` command exit at
+/// once, which is how the tests break a new version. A release build reads nothing.
+#[derive(Clone, Debug, Default)]
+pub struct DevTail {
+    /// The version to print instead of the real one.
+    pub version: Option<String>,
+    /// The daemon must not start.
+    pub daemon_fails: bool,
+}
+
+/// The tail of the running program file (development builds only).
+#[must_use]
+pub fn dev_tail() -> DevTail {
+    #[cfg(any(test, feature = "dev-env"))]
+    {
+        use std::io::{Read, Seek, SeekFrom};
+        let Ok(exe) = daemon::sys::current_exe() else {
+            return DevTail::default();
+        };
+        let Ok(mut f) = std::fs::File::open(exe) else {
+            return DevTail::default();
+        };
+        let Ok(len) = f.seek(SeekFrom::End(0)) else {
+            return DevTail::default();
+        };
+        let take = len.min(256);
+        let mut buf = vec![0u8; usize::try_from(take).unwrap_or(0)];
+        if f.seek(SeekFrom::Start(len - take)).is_err() || f.read_exact(&mut buf).is_err() {
+            return DevTail::default();
+        }
+        let text = String::from_utf8_lossy(&buf).into_owned();
+        let Some(i) = text.rfind("\nVWTEST ") else {
+            return DevTail::default();
+        };
+        let line = text[i + 8..].lines().next().unwrap_or("");
+        let mut t = DevTail::default();
+        for w in line.split_whitespace() {
+            if let Some(v) = w.strip_prefix("version=") {
+                t.version = Some(v.to_string());
+            } else if w == "daemon=fail" {
+                t.daemon_fails = true;
+            }
+        }
+        t
+    }
+    #[cfg(not(any(test, feature = "dev-env")))]
+    {
+        DevTail::default()
+    }
+}
+
+/// The version this program reports: [`VERSION`], or in a development build the one from the tail of the file.
+#[must_use]
+pub fn program_version_text() -> String {
+    dev_tail().version.unwrap_or_else(|| VERSION.to_string())
+}

@@ -322,6 +322,28 @@ These are the `vaultwarden-mcp-broker mcp` and `vaultwarden-mcp-broker wrap` pro
 
 The list of connected processes is `/api/connections`: the name `/api/clients` is taken by the list of agents.
 
+### `GET /api/update`, `POST /api/update/check`, `POST /api/update/apply` - updates of the program
+
+Present only when `capabilities.updates` is true (the build has a release address); otherwise `503 unavailable`.
+
+`GET /api/update` answers with the state the daemon keeps (no network):
+
+```json
+{"enabled": true, "current": "0.1.1", "policy": "auto", "state": "available", "latest": "0.2.0", "forced": false,
+ "notes": "…", "checked_at": "2026-12-13T12:00:00Z", "error": null,
+ "blocked": null, "blocked_text": null,
+ "last_apply": {"at": "…", "from": "0.1.0", "to": "0.1.1", "outcome": "applied", "detail": "…"},
+ "can_rollback": true}
+```
+
+`state`: `unchecked`, `up_to_date`, `available`, `applying` (an install has started: the daemon restarts in a few seconds), `error` (`error` has the text of the last failed check). `forced`: the installed version is below the `min_version` of the manifest. `blocked` (only with `state: available`): `approvals_pending` (requests of agents wait for an answer) or `consent_required` (the key is kept in memory only; the install restarts the daemon and the vault gets locked); `blocked_text` explains it. `last_apply.outcome`: `applied`, `rolled_back` (the new program did not start, the old one was put back), `failed`.
+
+`POST /api/update/check` asks the release server (fetch, signature, schema, dates, version, the file for this system) and answers like `GET`; `502 update_check_failed` with the reason otherwise.
+
+`POST /api/update/apply`, body `{"allow_lock": false}`: downloads the file, verifies size and SHA-256, and starts the helper that replaces the program, restarts the daemon and goes back on failure. Answer `{"result": "started", "update": {…}}`. Errors: `409 no_update`, `409 approvals_pending`, `409 consent_required` (repeat with `allow_lock: true` after the user agreed), `403 session_opened_by_agent`, `502 update_download_failed`, `502 update_start_failed`. After the restart the window needs a new session; the result stays in `last_apply`.
+
+The setting `update_policy` (`auto`, `notify`, `off`; default `auto`) is in `GET /api/settings` and accepted in `PUT /api/settings`. The IPC methods `cli_settings_get` and `cli_settings_set` carry it as well, and the IPC `status` has `memory_only`.
+
 ### `GET /api/clients` - agents on this machine
 
 Agents the broker can be connected to: Claude Code, Codex, Qwen Code, and Agent Hub (read only, see below). The state is read from the agents' settings (without starting their programs); the version comes from the command `<agent> --version`, and the result is cached for 2 minutes.

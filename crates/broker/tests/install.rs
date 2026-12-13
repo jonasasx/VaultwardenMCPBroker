@@ -509,7 +509,10 @@ async fn setup_installs_connects_agents_and_is_idempotent() {
     let w = Win::open(&sb, &exe).await;
     let (code, v) = w.req("GET", "/api/status", None).await;
     assert_eq!(code, 200);
-    assert_eq!(v["capabilities"], json!({"clients": true, "wrap": true}));
+    assert_eq!(
+        v["capabilities"],
+        json!({"clients": true, "wrap": true, "updates": false})
+    );
     let (code, v) = w.req("GET", "/api/clients", None).await;
     assert_eq!(code, 200);
     let by = |id: &str| {
@@ -996,7 +999,12 @@ fn update_verification_a_signed_manifest_replaces_the_typed_hash() {
     let exe = sb.installed();
     let newer = sb.root.join("new-vaultwarden-mcp-broker.exe");
     let mut bytes = std::fs::read(&exe).unwrap();
-    bytes.extend_from_slice(b"signed build");
+    // the file must report the version that the signed manifest promises
+    bytes.extend_from_slice(
+        b"
+VWTEST version=9.9.9
+",
+    );
     std::fs::write(&newer, &bytes).unwrap();
     let kp = Ed25519KeyPair::from_seed_unchecked(&[5u8; 32]).unwrap();
     let pubkey: String = kp
@@ -1005,11 +1013,28 @@ fn update_verification_a_signed_manifest_replaces_the_typed_hash() {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect();
-    let manifest = format!(
-        r#"{{"version":"9.9.9","files":{{"{}":"{}"}}}}"#,
-        installer::config::EXE_NAME,
-        sha_hex(&newer)
-    );
+    let (os, arch) = installer::release::platform();
+    let day = |d: i64| {
+        daemon::clock::rfc3339(
+            std::time::SystemTime::now()
+                + Duration::from_secs(86_400) * u32::try_from(d.max(0)).unwrap(),
+        )
+    };
+    let manifest = json!({
+        "schema": 1,
+        "version": "9.9.9",
+        "released_at": daemon::clock::rfc3339(std::time::SystemTime::now() - Duration::from_secs(3600)),
+        "expires_at": day(90),
+        "assets": [{
+            "os": os,
+            "arch": arch,
+            "name": "vaultwarden-mcp-broker-test.bin",
+            "url": "https://example.com/vaultwarden-mcp-broker-test.bin",
+            "sha256": sha_hex(&newer),
+            "size": std::fs::metadata(&newer).unwrap().len(),
+        }],
+    })
+    .to_string();
     let mpath = sb.root.join("manifest.json");
     std::fs::write(&mpath, &manifest).unwrap();
     std::fs::write(
@@ -1153,4 +1178,620 @@ fn window_access_open_is_refused_for_a_caller_that_has_an_agent_among_its_parent
         );
         assert!(!out.contains("http://127.0.0.1"), "{out}");
     }
+}
+
+// ---------- the automatic update ----------
+//
+// A release server on the loopback (a thread with a socket): it serves `latest.json`, `latest.json.sig` (behind a
+// redirect, as GitHub does) and the program file. The program under test is a development build that trusts the
+// test's own key (`VW_MCP_BROKER_RELEASE_PUBKEY`) and takes the address from `VW_MCP_BROKER_UPDATE_URL`. A "new
+// version" is the program itself with a tail that makes it report another version (`installer::config::dev_tail`).
+
+use std::collections::HashMap;
+use std::io::Read;
+use std::net::TcpListener;
+use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
+
+use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
+
+struct Server {
+    port: u16,
+    files: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+    hits: Arc<Mutex<Vec<String>>>,
+}
+
+fn serve() -> Server {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    let files: Arc<Mutex<HashMap<String, Vec<u8>>>> = Arc::default();
+    let hits: Arc<Mutex<Vec<String>>> = Arc::default();
+    let (f, h) = (Arc::clone(&files), Arc::clone(&hits));
+    std::thread::spawn(move || {
+        for conn in l.incoming() {
+            let Ok(mut s) = conn else { continue };
+            let (f, h) = (Arc::clone(&f), Arc::clone(&h));
+            std::thread::spawn(move || {
+                let mut req = Vec::new();
+                let mut b = [0u8; 1];
+                while !req.ends_with(b"\r\n\r\n") {
+                    match s.read(&mut b) {
+                        Ok(1) => req.push(b[0]),
+                        _ => return,
+                    }
+                }
+                let text = String::from_utf8_lossy(&req).into_owned();
+                let path = text
+                    .lines()
+                    .next()
+                    .and_then(|l| l.split_whitespace().nth(1))
+                    .unwrap_or("/")
+                    .to_string();
+                h.lock().unwrap().push(path.clone());
+                let resp = if let Some(rest) = path.strip_prefix("/latest/download/") {
+                    // what GitHub does for `releases/latest/download/<file>`
+                    format!(
+                        "HTTP/1.1 302 Found\r\nLocation: /rel/{rest}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    )
+                    .into_bytes()
+                } else if let Some(body) = f.lock().unwrap().get(&path) {
+                    let mut r = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    )
+                    .into_bytes();
+                    r.extend_from_slice(body);
+                    r
+                } else {
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        .to_vec()
+                };
+                let _ = std::io::Write::write_all(&mut s, &resp);
+            });
+        }
+    });
+    Server { port, files, hits }
+}
+
+impl Server {
+    fn url(&self) -> String {
+        format!("http://127.0.0.1:{}/latest/download/latest.json", self.port)
+    }
+
+    fn put(&self, path: &str, bytes: Vec<u8>) {
+        self.files.lock().unwrap().insert(path.to_string(), bytes);
+    }
+
+    fn hit(&self, part: &str) -> bool {
+        self.hits.lock().unwrap().iter().any(|p| p.contains(part))
+    }
+}
+
+/// What a test publishes.
+struct Pub {
+    version: String,
+    file: Vec<u8>,
+    released_ago: u64,
+    expires_in: i64,
+    min_version: Option<String>,
+    os: String,
+    /// What the manifest says about the file, when it must differ from the truth.
+    sha256: Option<String>,
+    size: Option<u64>,
+}
+
+impl Pub {
+    fn new(version: &str, file: Vec<u8>) -> Pub {
+        Pub {
+            version: version.into(),
+            file,
+            released_ago: 3600,
+            expires_in: 90 * 86_400,
+            min_version: None,
+            os: std::env::consts::OS.into(),
+            sha256: None,
+            size: None,
+        }
+    }
+}
+
+struct Keys {
+    kp: Ed25519KeyPair,
+    hex: String,
+}
+
+fn keys(seed: u8) -> Keys {
+    let kp = Ed25519KeyPair::from_seed_unchecked(&[seed; 32]).unwrap();
+    let hex = kp
+        .public_key()
+        .as_ref()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    Keys { kp, hex }
+}
+
+/// Publishes a release: the file, the manifest and its signature. Returns the manifest bytes.
+fn publish(srv: &Server, k: &Keys, p: &Pub) -> Vec<u8> {
+    use sha2::{Digest, Sha256};
+    let now = SystemTime::now();
+    let at = |secs: i64| {
+        let base = now
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        daemon::clock::rfc3339(daemon::clock::from_unix_secs(
+            u64::try_from(i64::try_from(base).unwrap() + secs).unwrap(),
+        ))
+    };
+    let name = format!("vaultwarden-mcp-broker-test-{}.bin", p.version);
+    let sha = p.sha256.clone().unwrap_or_else(|| {
+        Sha256::digest(&p.file)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    });
+    let mut doc = json!({
+        "schema": 1,
+        "version": p.version,
+        "released_at": at(-i64::try_from(p.released_ago).unwrap()),
+        "expires_at": at(p.expires_in),
+        "notes": "Fixes for the test",
+        "assets": [{
+            "os": p.os,
+            "arch": std::env::consts::ARCH,
+            "name": name,
+            "url": format!("http://127.0.0.1:{}/files/{name}", srv.port),
+            "sha256": sha,
+            "size": p.size.unwrap_or(p.file.len() as u64),
+        }],
+    });
+    if let Some(m) = &p.min_version {
+        doc["min_version"] = json!(m);
+    }
+    let bytes = serde_json::to_vec_pretty(&doc).unwrap();
+    srv.put("/rel/latest.json", bytes.clone());
+    srv.put("/rel/latest.json.sig", k.kp.sign(&bytes).as_ref().to_vec());
+    srv.put(&format!("/files/{name}"), p.file.clone());
+    bytes
+}
+
+/// A copy of the program with a tail: another version, or a daemon that does not start.
+fn with_tail(exe: &Path, tail: &str) -> Vec<u8> {
+    let mut b = std::fs::read(exe).unwrap();
+    b.extend_from_slice(format!("\nVWTEST {tail}\n").as_bytes());
+    b
+}
+
+impl Sb {
+    /// A command of the sandbox with the release server and the test key.
+    fn run_up(&self, exe: &Path, srv: &Server, k: &Keys, args: &[&str]) -> Output {
+        let _g = SPAWN
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.cmd_up(exe, srv, k).args(args).output().unwrap()
+    }
+
+    fn cmd_up(&self, exe: &Path, srv: &Server, k: &Keys) -> Command {
+        let mut c = self.cmd(exe);
+        c.env("VW_MCP_BROKER_UPDATE_URL", srv.url())
+            .env("VW_MCP_BROKER_RELEASE_PUBKEY", &k.hex);
+        c
+    }
+
+    fn update_state(&self) -> Value {
+        serde_json::from_slice(&std::fs::read(self.data.join("update.json")).unwrap_or_default())
+            .unwrap_or(Value::Null)
+    }
+
+    /// `.old-*` and `.new-*` files next to the installed program.
+    fn leftovers(&self) -> Vec<String> {
+        std::fs::read_dir(&self.install)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.contains(".old-") || n.contains(".new-"))
+            .collect()
+    }
+
+    fn version_of(&self, exe: &Path) -> String {
+        let o = self.run(exe, &["version"]);
+        String::from_utf8_lossy(&o.stdout).trim().to_string()
+    }
+}
+
+#[test]
+fn update_check_follows_the_redirect_verifies_and_reports() {
+    let sb = Sb::new(&["claude"]);
+    let srv = serve();
+    let k = keys(11);
+    let exe = broker();
+    let current = installer::config::VERSION;
+
+    // the same version: nothing to do
+    publish(&srv, &k, &Pub::new(current, b"same".to_vec()));
+    let o = sb.run_up(&exe, &srv, &k, &["update", "--check"]);
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("последняя версия"), "{}", text(&o));
+    assert!(
+        srv.hit("/rel/latest.json.sig"),
+        "the signature is fetched next to the manifest"
+    );
+
+    // a newer one: exit code 10 and the notes
+    publish(&srv, &k, &Pub::new("9.9.9", b"new".to_vec()));
+    let o = sb.run_up(&exe, &srv, &k, &["update", "--check"]);
+    assert_eq!(o.status.code(), Some(10), "{}", text(&o));
+    assert!(text(&o).contains("9.9.9") && text(&o).contains("Fixes for the test"));
+    let st = sb.update_state();
+    assert_eq!(st["latest"], "9.9.9");
+    let o = sb.run_up(&exe, &srv, &k, &["update", "--check", "--json"]);
+    let v: Value = serde_json::from_str(text(&o).trim()).unwrap();
+    assert_eq!(
+        (v["available"].clone(), v["forced"].clone()),
+        (json!(true), json!(false))
+    );
+
+    // below min_version: forced
+    let mut p = Pub::new("9.9.9", b"new".to_vec());
+    p.min_version = Some("9.0.0".into());
+    publish(&srv, &k, &p);
+    let o = sb.run_up(&exe, &srv, &k, &["update", "--check"]);
+    assert!(text(&o).contains("обязательное"), "{}", text(&o));
+}
+
+#[test]
+fn update_check_refuses_a_forged_expired_old_or_foreign_manifest() {
+    let sb = Sb::new(&["claude"]);
+    let srv = serve();
+    let k = keys(11);
+    let exe = broker();
+    let check = |sb: &Sb| {
+        let o = sb.run_up(&exe, &srv, &k, &["update", "--check"]);
+        (o.status.success() || o.status.code() == Some(10), text(&o))
+    };
+
+    // signed by another key
+    publish(&srv, &keys(12), &Pub::new("9.9.9", b"new".to_vec()));
+    let (ok, t) = check(&sb);
+    assert!(!ok && t.contains("подпись"), "{t}");
+
+    // changed after signing
+    let m = publish(&srv, &k, &Pub::new("9.9.9", b"new".to_vec()));
+    srv.put(
+        "/rel/latest.json",
+        String::from_utf8(m)
+            .unwrap()
+            .replace("9.9.9", "9.9.8")
+            .into_bytes(),
+    );
+    let (ok, t) = check(&sb);
+    assert!(!ok && t.contains("подпись"), "{t}");
+
+    // expired
+    let mut p = Pub::new("9.9.9", b"new".to_vec());
+    p.released_ago = 200 * 86_400;
+    p.expires_in = -100 * 86_400;
+    publish(&srv, &k, &p);
+    let (ok, t) = check(&sb);
+    assert!(!ok && t.contains("срок действия"), "{t}");
+
+    // older than the installed version: a replayed manifest
+    publish(&srv, &k, &Pub::new("0.0.1", b"old".to_vec()));
+    let (ok, t) = check(&sb);
+    assert!(!ok && t.contains("старее"), "{t}");
+
+    // no file for this system
+    let mut p = Pub::new("9.9.9", b"new".to_vec());
+    p.os = if cfg!(windows) { "linux" } else { "windows" }.into();
+    publish(&srv, &k, &p);
+    let (ok, t) = check(&sb);
+    assert!(!ok && t.contains("нет файла"), "{t}");
+
+    // the server has nothing
+    srv.files.lock().unwrap().clear();
+    let (ok, t) = check(&sb);
+    assert!(!ok && t.contains("ошибкой (404)"), "{t}");
+    // and the failure is what the window will show
+    assert!(sb.update_state()["error"].is_string());
+}
+
+#[test]
+fn update_installs_the_new_version_keeps_the_old_one_and_rolls_back() {
+    let sb = Sb::new(&["claude"]);
+    let srv = serve();
+    let k = keys(11);
+    let o = sb.run_up(&broker(), &srv, &k, &["setup", "--no-open"]);
+    assert!(o.status.success(), "{}", text(&o));
+    let exe = sb.installed();
+    let old_sha = sha(&exe);
+    let pid = sb.daemon_pid().unwrap();
+    let new_bytes = with_tail(&exe, "version=9.9.9");
+    publish(&srv, &k, &Pub::new("9.9.9", new_bytes.clone()));
+
+    let o = sb.run_up(&exe, &srv, &k, &["update"]);
+    let out = text(&o);
+    assert!(o.status.success(), "{out}");
+    assert!(
+        out.contains("обновление") && out.contains("→ 9.9.9"),
+        "{out}"
+    );
+    assert_eq!(
+        std::fs::read(&exe).unwrap(),
+        new_bytes,
+        "the installed file is the downloaded one"
+    );
+    assert_eq!(sb.version_of(&exe), "9.9.9");
+    wait("the daemon restarts", 20, || {
+        sb.daemon_pid().is_some_and(|p| p != pid) && sb.daemon_up(&exe)
+    });
+    // Windows cannot delete the running file that the update command itself was started from: a helper does it
+    // a few seconds later
+    wait("the replaced file is removed", 30, || {
+        sb.leftovers().is_empty()
+    });
+    assert!(!sb.data.join("update-download").exists());
+    let st = sb.update_state();
+    assert_eq!(st["last_apply"]["outcome"], "applied", "{st}");
+    assert_eq!(st["last_apply"]["to"], "9.9.9");
+    assert_eq!(st["previous"]["version"], installer::config::VERSION);
+    assert!(
+        sb.data
+            .join("previous")
+            .join(format!("vaultwarden-mcp-broker{EXE}"))
+            .is_file()
+    );
+
+    // the same version again: nothing to do
+    let o = sb.run_up(&exe, &srv, &k, &["update"]);
+    assert!(
+        o.status.success() && text(&o).contains("обновлять нечего"),
+        "{}",
+        text(&o)
+    );
+
+    // back to the version that was replaced
+    let pid = sb.daemon_pid().unwrap();
+    let o = sb.run_up(&exe, &srv, &k, &["rollback"]);
+    assert!(o.status.success(), "{}", text(&o));
+    assert_eq!(sha(&exe), old_sha);
+    assert_eq!(sb.version_of(&exe), installer::config::VERSION);
+    wait("the daemon restarts", 20, || {
+        sb.daemon_pid().is_some_and(|p| p != pid) && sb.daemon_up(&exe)
+    });
+    // the automatic update leaves the version that was rolled back from alone
+    assert_eq!(sb.update_state()["skip_version"], "9.9.9");
+}
+
+#[test]
+fn a_new_version_that_does_not_start_is_replaced_by_the_old_one() {
+    let sb = Sb::new(&["claude"]);
+    let srv = serve();
+    let k = keys(11);
+    let o = sb.run_up(&broker(), &srv, &k, &["setup", "--no-open"]);
+    assert!(o.status.success(), "{}", text(&o));
+    let exe = sb.installed();
+    let old_sha = sha(&exe);
+    publish(
+        &srv,
+        &k,
+        &Pub::new("9.9.9", with_tail(&exe, "version=9.9.9 daemon=fail")),
+    );
+    let o = sb.run_up(&exe, &srv, &k, &["update"]);
+    let out = text(&o);
+    assert!(!o.status.success(), "{out}");
+    assert!(
+        out.contains("Откат на прежнюю версию: прежний файл возвращён"),
+        "{out}"
+    );
+    assert_eq!(sha(&exe), old_sha, "the old program is back");
+    assert!(sb.daemon_up(&exe), "and it runs");
+    let st = sb.update_state();
+    assert_eq!(st["last_apply"]["outcome"], "rolled_back", "{st}");
+    assert_eq!(st["last_apply"]["to"], "9.9.9");
+    assert!(sb.leftovers().is_empty(), "{:?}", sb.leftovers());
+}
+
+#[test]
+fn a_file_that_differs_from_the_manifest_is_not_installed() {
+    let sb = Sb::new(&["claude"]);
+    let srv = serve();
+    let k = keys(11);
+    let o = sb.run_up(&broker(), &srv, &k, &["setup", "--no-open"]);
+    assert!(o.status.success(), "{}", text(&o));
+    let exe = sb.installed();
+    let old_sha = sha(&exe);
+    let new_bytes = with_tail(&exe, "version=9.9.9");
+
+    // the hash in the manifest is not the hash of the file
+    let mut p = Pub::new("9.9.9", new_bytes.clone());
+    p.sha256 = Some("00".repeat(32));
+    publish(&srv, &k, &p);
+    let o = sb.run_up(&exe, &srv, &k, &["update"]);
+    assert!(
+        !o.status.success() && text(&o).contains("хэш файла не совпал"),
+        "{}",
+        text(&o)
+    );
+    // another size
+    let mut p = Pub::new("9.9.9", new_bytes.clone());
+    p.size = Some(new_bytes.len() as u64 + 5);
+    publish(&srv, &k, &p);
+    let o = sb.run_up(&exe, &srv, &k, &["update"]);
+    assert!(
+        !o.status.success() && text(&o).contains("размер файла"),
+        "{}",
+        text(&o)
+    );
+    // more bytes than the manifest allows
+    let mut p = Pub::new("9.9.9", new_bytes.clone());
+    p.size = Some(new_bytes.len() as u64 - 5);
+    publish(&srv, &k, &p);
+    let o = sb.run_up(&exe, &srv, &k, &["update"]);
+    assert!(
+        !o.status.success() && text(&o).contains("больше ожидаемого"),
+        "{}",
+        text(&o)
+    );
+
+    assert_eq!(sha(&exe), old_sha, "nothing was installed");
+    assert!(
+        !sb.data.join("update-download").exists(),
+        "a refused download is removed"
+    );
+    assert!(sb.leftovers().is_empty());
+    assert!(sb.daemon_up(&exe));
+    // a dry run downloads nothing
+    publish(&srv, &k, &Pub::new("9.9.9", new_bytes));
+    srv.hits.lock().unwrap().clear();
+    let o = sb.run_up(&exe, &srv, &k, &["update", "--dry-run"]);
+    assert!(
+        o.status.success() && text(&o).contains("[план]"),
+        "{}",
+        text(&o)
+    );
+    assert!(!srv.hit("/files/"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_window_checks_and_installs_through_the_helper() {
+    let sb = Sb::new(&["claude"]);
+    let srv = serve();
+    let k = keys(11);
+    let o = sb.run_up(&broker(), &srv, &k, &["setup", "--no-open"]);
+    assert!(o.status.success(), "{}", text(&o));
+    let exe = sb.installed();
+    let pid = sb.daemon_pid().unwrap();
+    let new_bytes = with_tail(&exe, "version=9.9.9");
+    publish(&srv, &k, &Pub::new("9.9.9", new_bytes.clone()));
+
+    // the window is opened with the same environment: the daemon was started with the address
+    let w = {
+        let _g = SPAWN
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let o = sb
+            .cmd_up(&exe, &srv, &k)
+            .args(["open", "--no-browser"])
+            .output()
+            .unwrap();
+        drop(_g);
+        assert!(o.status.success(), "{}", text(&o));
+        let url = String::from_utf8_lossy(&o.stdout).trim().to_string();
+        let (base, frag) = url.split_once("/#").unwrap();
+        let token = frag
+            .split('&')
+            .find_map(|p| p.strip_prefix("token="))
+            .unwrap();
+        let http = reqwest::Client::new();
+        let r = http
+            .post(format!("{base}/api/session"))
+            .header("origin", base)
+            .json(&json!({"token": token}))
+            .send()
+            .await
+            .unwrap();
+        Win {
+            http,
+            base: base.to_string(),
+            cookie: r.json::<Value>().await.unwrap()["session"]
+                .as_str()
+                .unwrap()
+                .to_string(),
+        }
+    };
+    let (_, st) = w.req("GET", "/api/status", None).await;
+    assert_eq!(st["capabilities"]["updates"], true, "{st}");
+    let (code, v) = w.req("POST", "/api/update/check", Some(json!({}))).await;
+    assert_eq!(code, 200, "{v}");
+    assert_eq!(
+        (v["state"].clone(), v["latest"].clone()),
+        (json!("available"), json!("9.9.9"))
+    );
+    assert_eq!(v["policy"], "auto");
+    let (code, v) = w.req("POST", "/api/update/apply", Some(json!({}))).await;
+    assert_eq!(code, 200, "{v}");
+    assert_eq!(v["result"], "started");
+
+    // the helper waits a few seconds, replaces the program and starts the new daemon
+    wait("the program is replaced", 60, || {
+        std::fs::read(&exe).is_ok_and(|b| b == new_bytes)
+    });
+    wait("the new daemon answers", 30, || {
+        sb.daemon_pid().is_some_and(|p| p != pid) && sb.daemon_up(&exe)
+    });
+    wait("the result is recorded", 20, || {
+        sb.update_state()["last_apply"]["outcome"] == "applied"
+    });
+    assert!(
+        sb.update_state()["last_apply"]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("автоматически")
+    );
+    wait("the replaced file is removed", 30, || {
+        sb.leftovers().is_empty()
+    });
+}
+
+#[test]
+fn the_automatic_policy_installs_without_being_asked() {
+    let sb = Sb::new(&["claude"]);
+    let srv = serve();
+    let k = keys(11);
+    let exe0 = broker();
+    // the daemon looks at once and often (a development build only)
+    let o = {
+        let _g = SPAWN
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // the new version is published before the daemon starts, but the program that starts it is the old one
+        let new_bytes = with_tail(&exe0, "version=9.9.9");
+        publish(&srv, &k, &Pub::new("9.9.9", new_bytes));
+        sb.cmd_up(&exe0, &srv, &k)
+            .env("VW_MCP_BROKER_UPDATE_TICK_MS", "300")
+            .args(["setup", "--no-open"])
+            .output()
+            .unwrap()
+    };
+    assert!(o.status.success(), "{}", text(&o));
+    let exe = sb.installed();
+    wait("the daemon installed the update by itself", 90, || {
+        sb.update_state()["last_apply"]["outcome"] == "applied"
+    });
+    assert_eq!(sb.version_of(&exe), "9.9.9");
+    wait("the new daemon answers", 30, || sb.daemon_up(&exe));
+    assert!(
+        sb.update_state()["last_apply"]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("автоматически")
+    );
+}
+
+#[test]
+fn an_update_that_cannot_tell_whether_requests_wait_needs_the_users_word() {
+    let sb = Sb::new(&["claude"]);
+    let srv = serve();
+    let k = keys(11);
+    let o = sb.run_up(&broker(), &srv, &k, &["setup", "--no-open"]);
+    assert!(o.status.success(), "{}", text(&o));
+    let exe = sb.installed();
+    let old_sha = sha(&exe);
+    let new_bytes = with_tail(&exe, "version=9.9.9");
+    publish(&srv, &k, &Pub::new("9.9.9", new_bytes.clone()));
+    // this program is not the image of the running daemon, so the daemon refuses to say anything about its state
+    let o = sb.run_up(&broker(), &srv, &k, &["update"]);
+    assert!(!o.status.success(), "{}", text(&o));
+    assert!(
+        text(&o).contains("Перезапуск брокера отложен") && text(&o).contains("--yes"),
+        "{}",
+        text(&o)
+    );
+    assert_eq!(sha(&exe), old_sha, "nothing was replaced");
+    assert!(sb.daemon_up(&exe));
+    // the user agrees
+    let o = sb.run_up(&broker(), &srv, &k, &["update", "--yes"]);
+    assert!(o.status.success(), "{}", text(&o));
+    assert_eq!(std::fs::read(&exe).unwrap(), new_bytes);
 }

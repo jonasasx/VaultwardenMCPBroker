@@ -25,7 +25,7 @@ use crate::clock::{parse_rfc3339, rfc3339};
 use crate::ipc::PeerInfo;
 use crate::ipc_server::window_open_allowed;
 use crate::proto::{HUMAN_REQUIRED_TEXT, code, message};
-use crate::settings::{HeadlessMode, RETENTION_CHOICES};
+use crate::settings::{HeadlessMode, RETENTION_CHOICES, UpdatePolicy};
 use crate::vault::{Factor, UnlockOutcome, UnlockRequest, VaultError};
 
 /// A refused call: the code, the text for the person and data for the client (always an object, so that the
@@ -270,6 +270,7 @@ fn settings_view(app: &App) -> Value {
             "bind_host": s.bind_host,
             "idle_lock_minutes": s.idle_lock_minutes,
             "headless": s.headless.as_str(),
+            "update_policy": s.update_policy.as_str(),
         },
         "headless_now": app.window.is_headless(),
         "policy": {
@@ -493,10 +494,14 @@ fn settings_set(app: &App, peer: &PeerInfo, params: &Value) -> Reply {
             s.headless = HeadlessMode::parse(&value)
                 .ok_or_else(|| CliFail::field("headless", "Значение: auto, true или false"))?;
         }
+        "update_policy" => {
+            s.update_policy = UpdatePolicy::parse(&value)
+                .ok_or_else(|| CliFail::field("update_policy", "Значение: auto, notify или off"))?;
+        }
         _ => {
             return Err(CliFail::field(
                 "key",
-                "Такой настройки нет: server, email, retention_days, ask_on_first_use, bind_host, idle_lock_minutes, headless",
+                "Такой настройки нет: server, email, retention_days, ask_on_first_use, bind_host, idle_lock_minutes, headless, update_policy",
             ));
         }
     }
@@ -575,6 +580,15 @@ fn settings_set(app: &App, peer: &PeerInfo, params: &Value) -> Reply {
         app.audit.daemon_event(
             "settings",
             &[("note", json!(format!("headless={}", s.headless.as_str())))],
+        );
+    }
+    if s.update_policy != old.update_policy {
+        app.audit.daemon_event(
+            "settings",
+            &[(
+                "note",
+                json!(format!("update_policy={}", s.update_policy.as_str())),
+            )],
         );
     }
     Ok(settings_view(app))

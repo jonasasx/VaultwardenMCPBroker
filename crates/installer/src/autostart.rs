@@ -101,6 +101,7 @@ pub fn unit_text(cfg: &Config, exe: &Path) -> io::Result<String> {
          \n\
          [Service]\n\
          ExecStart={exec}\n\
+         KillMode=process\n\
          Restart=on-failure\n\
          RestartSec=10\n\
          \n\

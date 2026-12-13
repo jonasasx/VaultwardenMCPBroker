@@ -36,6 +36,7 @@ pub mod proto;
 pub mod session_store;
 pub mod settings;
 pub mod sys;
+pub mod updates;
 pub mod vault;
 pub mod window;
 

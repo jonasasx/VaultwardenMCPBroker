@@ -24,7 +24,7 @@ git tag vX.Y.Z && git push origin vX.Y.Z
         - download the published release and verify it again
 ```
 
-`ci.yml` runs on every push and pull request: `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace --no-fail-fast`, `cargo audit`, `cargo deny`, UI lint, unit tests and build, and the tests of the release scripts. It also runs weekly, because advisories appear without code changes.
+`ci.yml` runs on every push and pull request: `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace --no-fail-fast`, `cargo audit`, `cargo deny`, UI lint, unit tests and build, the UI end-to-end tests (Playwright against the mock daemon), and the tests of the release scripts. It also runs weekly, because advisories appear without code changes.
 
 A release build is made only one way: UI first (`cd ui && npm ci && npm run build`), then `cargo build --release --locked -p broker`. Never `--workspace`, `--all-targets` or `--features`: the debug switches of the `dev-env` feature must not reach a shipped binary. The workflow stops if `build-info` does not print `release`.
 
@@ -121,6 +121,8 @@ Trusted public keys are committed to the repository:
 - `release/update-public.key`: one key, base64 of the 32 raw bytes. Current value: `SCoHZy7YHFMBF4iiBDLqMIH8L8udWBkMuGXtCbFsjcY=`.
 - `release/update-public-keys.json`: the list the client trusts (`{"schema": 1, "keys": [{"id": "…", "public_key": "…"}]}`); several entries during a rotation.
 
+One schema: the client (`crates/installer/src/release.rs`) and the scripts (`release/make_manifest.py`, `verify_manifest.py`) both use `assets[]`. An earlier client expected a map `files`; that is gone. `release/testdata/` holds one manifest, its signature and a test key; `release/tests` (Python) and a unit test of the Rust client both verify it, so the two cannot drift apart.
+
 ### What the client must do (`release/verify_manifest.py` is the reference)
 
 1. Check the signature over the received bytes with each trusted key. No match: stop. Nothing is parsed before this.
@@ -166,6 +168,35 @@ python release/sign_manifest.py --key-file update-signing.pem --print-public-key
 4. Release a version that drops the old public key. Remove it from `update-public-keys.json` after that.
 
 Clients that skipped step 2 cannot verify manifests signed by the new key and must be updated by hand.
+
+## The client (the automatic update)
+
+Code: `crates/installer/src/update.rs` (fetch, verify, download, state), `release.rs` (the checks), `lifecycle.rs` (replace, restart, health check, rollback), `crates/daemon/src/updates.rs` (policy, the conditions of an install, the background task, the window routes).
+
+```text
+daemon (every 6 h, or "check now", or the command)
+  GET <release address>/latest.json and latest.json.sig       follows https redirects, at most 5
+  verify signature -> schema -> dates -> version -> asset for this os/arch
+  GET asset                                                      at most `size` bytes
+  compare size and SHA-256 with the manifest
+  conditions: no request waits for an answer; key in memory only -> consent
+  helper (the running program file, in a process group of its own):
+      update --from <file> --sha256 <h> --expect-version <v>
+      copy to a private folder, compare the hash again, run `version` (must equal the manifest)
+      rename the program aside, put the new one in place, stop the daemon, start the new one
+      health check: it answers, serves `status` to its own program, reports the expected version
+      failure -> stop it, put the old file back, start the daemon from it
+      success -> keep the old file in <data>/previous for `rollback`, delete the leftovers
+```
+
+- **Address.** `https://github.com/<owner>/<repo>/releases/latest/download/latest.json` (`DEFAULT_MANIFEST_URL`). A development build reads `VW_MCP_BROKER_UPDATE_URL` instead and, without it, checks nothing; a release build ignores the variable. A file URL in the manifest must be `https` (a development build also takes `http://127.0.0.1`), end with the file name and carry no query.
+- **What reaches GitHub.** An HTTPS request with the user agent `vaultwarden-mcp-broker/<version>` and the IP address, as for any download. Nothing about the vault, the machine or the user.
+- **Policy** (`update_policy`): `auto` installs by itself, `notify` only reports (the window and `update --check` say so; the install is a click or `update`), `off` does not look. A manifest with `min_version` above the installed version is a forced update: it is installed under `auto` and `notify` without asking, but still not while a request waits and not without consent when the key is in memory only. `off` switches even that off. Default: `auto`.
+- **Conditions of an install.** A request waiting for an answer postpones the install (the daemon checks again every minute; the helper checks once more right before it stops the daemon). When the key is kept in memory only (retention 0), a restart locks the vault: the window asks for consent (`allow_lock`), `update --yes` gives it, the timer never does.
+- **Rollback on failure.** The old program file is not deleted until the new daemon has answered. A failed install is recorded in `update.json` (`last_apply.outcome: rolled_back`); the automatic update does not try the same version again for a day. `rollback` puts back the file that the last update replaced and the automatic update then skips the version it rolled back from, until a newer one is published.
+- **Leftovers.** `<program>.old-<digits>` and `<program>.new-<digits>` are removed after a healthy start. Windows cannot delete the file of a program that is still running, such as the one that ran the update command itself: a helper deletes it a few seconds later; whatever remains goes at the next update.
+- **Sessions on Windows.** The helper starts in the session of the daemon it replaces, with the same flags as the daemon (`DETACHED_PROCESS`, new process group, no window), and so does the new daemon: it stays in the session where the old one ran ([sessions.md](sessions.md)). The helper runs from the old file, renamed aside as `<name>.old-<digits>`: the daemon accepts it as a client of an outdated image, which is what that rule is for. On Linux the unit has `KillMode=process` so that the stop of the daemon does not kill the helper.
+- **The state file** `update.json` in the data directory caches the last check, the last install, the kept previous version and the version to skip. An install never trusts it: it fetches and verifies again.
 
 ### Compromise (unplanned)
 

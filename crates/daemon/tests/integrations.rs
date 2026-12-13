@@ -125,7 +125,10 @@ async fn without_integrations_the_routes_say_so_and_capabilities_are_off() {
     let e = Env::new(Opts::default()).await;
     let w = e.web_login().await;
     let st = w.status().await;
-    assert_eq!(st["capabilities"], json!({"clients": false, "wrap": false}));
+    assert_eq!(
+        st["capabilities"],
+        json!({"clients": false, "wrap": false, "updates": false})
+    );
     for (m, p) in [
         ("GET", "/api/clients"),
         ("POST", "/api/clients/codex/connect"),
@@ -149,7 +152,7 @@ async fn routes_map_results_and_failures() {
     let w = e.web_login().await;
     assert_eq!(
         w.status().await["capabilities"],
-        json!({"clients": true, "wrap": true})
+        json!({"clients": true, "wrap": true, "updates": false})
     );
 
     let (code, v, _) = w.req("GET", "/api/clients", None).await;

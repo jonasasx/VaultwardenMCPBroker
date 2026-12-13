@@ -837,7 +837,7 @@ async fn state_file_integrity_settings_edited_behind_the_daemon_are_reset_and_re
     let (_, s, _) = w.req("GET", "/api/settings", None).await;
     assert_eq!(
         s["settings"],
-        json!({"server": "", "email": "", "retention_days": 7, "ask_on_first_use": true, "bind_host": true, "idle_lock_minutes": 0, "headless": "auto"}),
+        json!({"server": "", "email": "", "retention_days": 7, "ask_on_first_use": true, "bind_host": true, "idle_lock_minutes": 0, "headless": "auto", "update_policy": "auto"}),
         "the settings are back to the safe defaults"
     );
     let notice = w.status().await["tamper_notice"].clone();

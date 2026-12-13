@@ -14,7 +14,7 @@ const SETUP_FLAGS: [Spec; 4] = [
     ("dry-run", true),
     ("data-dir", false),
 ];
-const UPDATE_FLAGS: [Spec; 7] = [
+const UPDATE_FLAGS: [Spec; 13] = [
     ("from", false),
     ("sha256", false),
     ("manifest", false),
@@ -22,7 +22,15 @@ const UPDATE_FLAGS: [Spec; 7] = [
     ("force", true),
     ("dry-run", true),
     ("data-dir", false),
+    ("check", true),
+    ("yes", true),
+    // the helper that the daemon starts: wait, the version the manifest promised, where the order came from
+    ("delay", false),
+    ("expect-version", false),
+    ("source", false),
+    ("json", true),
 ];
+const ROLLBACK_FLAGS: [Spec; 3] = [("yes", true), ("dry-run", true), ("data-dir", false)];
 const UNINSTALL_FLAGS: [Spec; 4] = [
     ("purge", true),
     ("dry-run", true),
@@ -118,16 +126,16 @@ pub(crate) async fn setup(args: &[String], have_console: bool, wizard: bool) -> 
     exit_of(&rep)
 }
 
+const UPDATE_TITLE: &str = "Vaultwarden MCP Broker: обновление";
+
+/// Exit code of `update --check` when a newer version is published.
+const EXIT_UPDATE_AVAILABLE: i32 = 10;
+
+/// What `update` was asked to do.
 pub(crate) async fn update(args: &[String], have_console: bool) -> i32 {
     let m = match parse_flags(args, &[&UPDATE_FLAGS]) {
         Ok(m) => m,
         Err(e) => return bad_flags(have_console, &e),
-    };
-    let Some(from) = m.get("from").filter(|f| !f.is_empty()) else {
-        return bad_flags(
-            have_console,
-            "update: укажите файл: --from <файл программы>",
-        );
     };
     let cfg = match config(&m) {
         Ok(c) => c,
@@ -136,43 +144,257 @@ pub(crate) async fn update(args: &[String], have_console: bool) -> i32 {
             return 1;
         }
     };
+    // the helper of the daemon waits until the answer to the window has gone out
+    if let Some(d) = m.get("delay").and_then(|v| v.parse::<u64>().ok()) {
+        tokio::time::sleep(std::time::Duration::from_secs(d.min(30))).await;
+    }
+    if flag(&m, "check") {
+        return check_cmd(&cfg, &m, have_console).await;
+    }
+    match m.get("from").filter(|f| !f.is_empty()) {
+        Some(from) => update_from(&cfg, &m, from, have_console).await,
+        None => update_online(&cfg, &m, have_console).await,
+    }
+}
+
+fn announce_update(have_console: bool, text: &str, ok: bool) {
+    announce(have_console, true, UPDATE_TITLE, text, ok);
+}
+
+/// `update --check`: asks the release server, verifies, prints. Exit 0: nothing newer; 10: a newer version; 1: failed.
+async fn check_cmd(
+    cfg: &installer::Config,
+    m: &HashMap<String, String>,
+    have_console: bool,
+) -> i32 {
+    use installer::release::Verdict;
+    let env = match installer::update::Env::from_build() {
+        Ok(e) => e,
+        Err(e) => {
+            announce_update(
+                have_console,
+                &format!("[ОШИБКА] Проверка обновлений: {e}\n"),
+                false,
+            );
+            return 1;
+        }
+    };
+    let now = std::time::SystemTime::now();
+    let res = installer::update::check(&env, now).await;
+    installer::update::record_check(cfg, now, &res);
+    match res {
+        Err(e) => {
+            announce_update(
+                have_console,
+                &format!("[ОШИБКА] Проверка обновлений: {e}\n"),
+                false,
+            );
+            1
+        }
+        Ok(c) => {
+            let (available, forced) = match c.verdict {
+                Verdict::UpToDate => (false, false),
+                Verdict::Available { forced } => (true, forced),
+            };
+            let text = if flag(m, "json") {
+                format!(
+                    "{}\n",
+                    serde_json::json!({
+                        "current": env.current.as_str(),
+                        "latest": c.manifest.version.as_str(),
+                        "available": available,
+                        "forced": forced,
+                        "notes": c.manifest.notes,
+                    })
+                )
+            } else if available {
+                let mut t = format!(
+                    "Установлена версия {}. Опубликована версия {}{}.\n",
+                    env.current.as_str(),
+                    c.manifest.version.as_str(),
+                    if forced {
+                        " (обязательное обновление)"
+                    } else {
+                        ""
+                    }
+                );
+                if !c.manifest.notes.is_empty() {
+                    t.push_str(&format!("Что нового: {}\n", c.manifest.notes));
+                }
+                t.push_str("Установить: vaultwarden-mcp-broker update\n");
+                t
+            } else {
+                format!("Установлена последняя версия ({}).\n", env.current.as_str())
+            };
+            announce_update(have_console, &text, true);
+            if available { EXIT_UPDATE_AVAILABLE } else { 0 }
+        }
+    }
+}
+
+fn setup_opts(m: &HashMap<String, String>, source: &str, gated: bool) -> SetupOpts {
+    SetupOpts {
+        no_open: true,
+        dry_run: flag(m, "dry-run"),
+        force: flag(m, "force"),
+        gate: gated.then(|| lifecycle::GateOpts {
+            allow_lock: flag(m, "yes"),
+        }),
+        record: Some(source.to_string()),
+        ..SetupOpts::default()
+    }
+}
+
+/// `update` without a file: fetch, verify, download, install.
+async fn update_online(
+    cfg: &installer::Config,
+    m: &HashMap<String, String>,
+    have_console: bool,
+) -> i32 {
+    use installer::release::Verdict;
+    let env = match installer::update::Env::from_build() {
+        Ok(e) => e,
+        Err(e) => {
+            announce_update(have_console, &format!("[ОШИБКА] Обновление: {e}\n"), false);
+            return 1;
+        }
+    };
+    let now = std::time::SystemTime::now();
+    let res = installer::update::check(&env, now).await;
+    installer::update::record_check(cfg, now, &res);
+    let checked = match res {
+        Ok(c) => c,
+        Err(e) => {
+            announce_update(
+                have_console,
+                &format!("[ОШИБКА] Проверка обновлений: {e}\n"),
+                false,
+            );
+            return 1;
+        }
+    };
+    let Verdict::Available { .. } = checked.verdict else {
+        announce_update(
+            have_console,
+            &format!(
+                "Установлена последняя версия ({}), обновлять нечего.\n",
+                env.current.as_str()
+            ),
+            true,
+        );
+        return 0;
+    };
+    let Some(asset) = checked.asset.clone() else {
+        announce_update(
+            have_console,
+            "[ОШИБКА] В релизе нет файла для этой системы\n",
+            false,
+        );
+        return 1;
+    };
+    let version = checked.manifest.version.as_str().to_string();
+    if flag(m, "dry-run") {
+        announce_update(
+            have_console,
+            &format!(
+                "[план] Скачать {} и установить версию {version} вместо {}. Ничего не изменено.\n",
+                asset.name,
+                env.current.as_str()
+            ),
+            true,
+        );
+        return 0;
+    }
+    let dir = installer::update::download_dir(cfg);
+    let file = match installer::update::download(&asset, &dir).await {
+        Ok(f) => f,
+        Err(e) => {
+            announce_update(have_console, &format!("[ОШИБКА] Загрузка: {e}\n"), false);
+            return 1;
+        }
+    };
+    let mut opts = setup_opts(m, "manual", true);
+    opts.source = Some(file);
+    opts.expected_sha256 = Some(asset.sha256.clone());
+    opts.expected_version = Some(version);
+    let rep = lifecycle::setup(cfg, &opts).await;
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut text = rep.render();
+    if !rep.ok()
+        && rep
+            .steps
+            .iter()
+            .any(|s| s.title.starts_with("Перезапуск брокера отложен"))
+    {
+        text.push_str("\nПовторите команду, когда это условие выполнится: файл скачается и проверится заново.\n");
+    }
+    announce_update(have_console, &text, rep.ok());
+    exit_of(&rep)
+}
+
+/// `update --from <file>`: the file is the user's; the hash comes from the user or from a signed manifest. The
+/// helper of the daemon uses the same path with `--source auto`.
+async fn update_from(
+    cfg: &installer::Config,
+    m: &HashMap<String, String>,
+    from: &str,
+    have_console: bool,
+) -> i32 {
     // the file is not started and not installed until its hash is known to be the right one: typed by the user
     // (`--sha256`, from the release announcement) or listed in a manifest signed with the release key
-    let expected = match expected_hash(&m) {
+    let (expected, manifest_version) = match expected_hash(m) {
         Ok(h) => h,
         Err(e) => {
-            announce(
+            announce_update(
                 have_console,
-                true,
-                "Vaultwarden MCP Broker: обновление",
                 &format!("[ОШИБКА] Проверка файла обновления: {e}\n"),
                 false,
             );
             return 1;
         }
     };
-    let opts = SetupOpts {
-        no_open: true,
-        dry_run: flag(&m, "dry-run"),
-        force: flag(&m, "force"),
-        source: Some(PathBuf::from(from)),
-        expected_sha256: Some(expected),
-        ..SetupOpts::default()
+    let source = m.get("source").map_or("manual", String::as_str);
+    let mut opts = setup_opts(m, source, m.contains_key("source"));
+    opts.source = Some(PathBuf::from(from));
+    opts.expected_sha256 = Some(expected);
+    opts.expected_version = m.get("expect-version").cloned().or(manifest_version);
+    let rep = lifecycle::setup(cfg, &opts).await;
+    // the verified download of the automatic update is not kept
+    let dl = installer::update::download_dir(cfg);
+    if std::path::Path::new(from).starts_with(&dl) {
+        let _ = std::fs::remove_dir_all(&dl);
+    }
+    announce_update(have_console, &rep.render(), rep.ok());
+    exit_of(&rep)
+}
+
+pub(crate) async fn rollback(args: &[String], have_console: bool) -> i32 {
+    let m = match parse_flags(args, &[&ROLLBACK_FLAGS]) {
+        Ok(m) => m,
+        Err(e) => return bad_flags(have_console, &e),
     };
-    let rep = lifecycle::setup(&cfg, &opts).await;
+    let cfg = match config(&m) {
+        Ok(c) => c,
+        Err(e) => {
+            announce(have_console, false, TITLE, &e, false);
+            return 1;
+        }
+    };
+    let rep = lifecycle::rollback(&cfg, flag(&m, "dry-run"), flag(&m, "yes")).await;
     announce(
         have_console,
         true,
-        "Vaultwarden MCP Broker: обновление",
+        "Vaultwarden MCP Broker: откат",
         &rep.render(),
         rep.ok(),
     );
     exit_of(&rep)
 }
 
-/// The SHA-256 the update file must have: from `--sha256`, or from the manifest whose signature the release key
-/// confirms. Both given: they must agree. None: an error that says what to pass.
-fn expected_hash(m: &HashMap<String, String>) -> Result<String, String> {
+/// The SHA-256 the update file must have, and the version it must report when a manifest names one: from
+/// `--sha256`, or from the manifest whose signature the release key confirms (the file for this system). Both
+/// given: they must agree. None: an error that says what to pass.
+fn expected_hash(m: &HashMap<String, String>) -> Result<(String, Option<String>), String> {
     let typed = m
         .get("sha256")
         .filter(|h| !h.is_empty())
@@ -188,19 +410,25 @@ fn expected_hash(m: &HashMap<String, String>) -> Result<String, String> {
             let manifest = std::fs::read(path).map_err(|_| "манифест не читается".to_string())?;
             let sig = std::fs::read(&sig_path)
                 .map_err(|_| format!("файл подписи не читается: {sig_path}"))?;
-            Some(installer::release::verify_manifest(
+            let ok = installer::release::verify_manifest(
                 &manifest,
                 &sig,
                 &installer::release::trusted_keys(),
-            )?)
+                std::time::SystemTime::now(),
+            )
+            .map_err(|e| e.message)?;
+            let (os, arch) = installer::release::platform();
+            let asset = ok.asset_for(os, arch).map_err(|e| e.message)?;
+            Some((asset.sha256.clone(), ok.version.as_str().to_string()))
         }
         None => None,
     };
     match (typed, signed) {
-        (Some(a), Some(b)) if a != b => {
+        (Some(a), Some((b, _))) if a != b => {
             Err("хэш из --sha256 не совпадает с хэшем в подписанном манифесте".into())
         }
-        (Some(h), _) | (None, Some(h)) => Ok(h),
+        (Some(h), None) => Ok((h, None)),
+        (_, Some((h, v))) => Ok((h, Some(v))),
         (None, None) => Err("укажите хэш файла из объявления о релизе (--sha256 <хэш>) или подписанный манифест (--manifest <файл>). Файл без проверки не запускается и не ставится".into()),
     }
 }

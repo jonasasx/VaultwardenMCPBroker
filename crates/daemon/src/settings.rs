@@ -168,6 +168,44 @@ impl HeadlessMode {
     }
 }
 
+/// What the daemon does about a new release.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UpdatePolicy {
+    /// Check, download, verify and install by itself when nothing is waiting for an answer.
+    #[default]
+    #[serde(rename = "auto")]
+    Auto,
+    /// Check and tell; installing is the user's click or command.
+    #[serde(rename = "notify")]
+    Notify,
+    /// No checks.
+    #[serde(rename = "off")]
+    Off,
+}
+
+impl UpdatePolicy {
+    /// Parses `auto`, `notify` or `off`.
+    #[must_use]
+    pub fn parse(s: &str) -> Option<UpdatePolicy> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "auto" => Some(UpdatePolicy::Auto),
+            "notify" => Some(UpdatePolicy::Notify),
+            "off" => Some(UpdatePolicy::Off),
+            _ => None,
+        }
+    }
+
+    /// The name used in `settings.json`, the API and the CLI.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            UpdatePolicy::Auto => "auto",
+            UpdatePolicy::Notify => "notify",
+            UpdatePolicy::Off => "off",
+        }
+    }
+}
+
 /// The `headless` mode written in a settings file (the installer reads it before a daemon exists); `Auto` when
 /// the file or the field is missing.
 #[must_use]
@@ -204,6 +242,8 @@ pub struct Settings {
     pub device_id: String,
     /// A machine without a screen (`auto`, `true`, `false`).
     pub headless: HeadlessMode,
+    /// What to do about a new release (`auto`, `notify`, `off`).
+    pub update_policy: UpdatePolicy,
 }
 
 impl Default for Settings {
@@ -218,6 +258,7 @@ impl Default for Settings {
             idle_lock_minutes: 0,
             device_id: String::new(),
             headless: HeadlessMode::Auto,
+            update_policy: UpdatePolicy::Auto,
         }
     }
 }

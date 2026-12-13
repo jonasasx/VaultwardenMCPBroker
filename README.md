@@ -247,7 +247,7 @@ Trust here means checkable claims, not a promise. The design, the threat model a
 | Use without your knowledge | Commands, files and wrapped tools always ask; "Always allow" exists only for a site; a card shows what exactly will run | You have to read the card |
 | The vault password and key | Only the daemon holds them; the password is never saved; the key is stored under OS protection (DPAPI) for the period you choose | While unlocked, the key lives in the daemon's memory |
 | The window and approvals | The window opens only for a human: a caller with an agent among its parent processes is refused. The session lives in the tab's memory, not in a cookie | The process chain is a hint. A hostile process of the same user can get around it |
-| Updates and downloads | SHA-256 and attestation for each release; updates verified with an Ed25519 signed manifest ([docs/releasing.md](docs/releasing.md)) | The automatic update flow is not finished; binaries are not code-signed yet |
+| Updates and downloads | SHA-256 and attestation for each release. The program checks for a new version itself and installs it only if the manifest carries a valid Ed25519 signature of the release key built into the program, is not expired, is not older than the installed version, and the downloaded file matches the size and SHA-256 in it ([docs/releasing.md](docs/releasing.md)). A new version that does not start is replaced by the old one | The release key is a single point of trust: whoever holds it can ship code. Binaries are not code-signed yet. A check shows GitHub your IP address |
 | Secrets in code and tests | Zeroizing types that print `[REDACTED]`; `vwclient` forbids `unsafe`; no real secrets in the repository; tests run against a fake Vaultwarden | |
 
 ### What it does not protect against
@@ -330,7 +330,7 @@ vaultwarden-mcp-broker send me@server --days 3   # or unlock on your laptop and 
 ## Status and limitations
 
 - Windows, Linux and macOS are built and tested by the CI on every push (format, `clippy -D warnings`, the test suite). By hand the program was run on Windows 11 and on Ubuntu 24.04 (WSL: the installer, the daemon, the kernel keyring); macOS is covered by the CI only. Not tried by hand anywhere: the real macOS Keychain and a real Secret Service (the CI runners have neither; the tests use the kernel keyring and a key kept in memory or in a file), the window in a desktop session on Linux and macOS (`xdg-open`, `open`, the launcher), and the start at login through systemd, XDG autostart and launchd.
-- Binaries are not code-signed yet. Updates are meant to be verified with an Ed25519 signed manifest; the automatic update flow in the client is not finished.
+- Binaries are not code-signed yet. Updates are automatic by default (`auto`; `notify` and `off` are settings) and verified with the Ed25519 signed manifest; the flow is tested end to end against a local release server with a test key, but no real release has been installed through it yet: the first real update will be the first run against GitHub. An install never starts while a request waits for an answer, and when the key is kept in memory only (retention 0) it waits for your consent, because the restart locks the vault.
 - Tested against Vaultwarden 1.37.x. Other Bitwarden-compatible servers may work. Not supported: WebAuthn, Duo and YubiKey second factors, SSO login, writing to the vault.
 - The Agent Hub integration is tested against a fake hub directory and registry cache, not against a running hub.
 - The interface and the terminal messages are in Russian; an English translation is planned. The documentation is in English.
@@ -340,7 +340,7 @@ vaultwarden-mcp-broker send me@server --days 3   # or unlock on your laptop and 
 
 - [ ] Linux and macOS support (in progress)
 - [ ] English interface
-- [ ] Automatic updates verified with the signed manifest
+- [x] Automatic updates verified with the signed manifest (`update`, `update --check`, `rollback`, the Updates section of the window)
 - [ ] Code signing of Windows binaries
 - [ ] A second factor outside the OS for confirmations (Windows Hello or a hardware key)
 

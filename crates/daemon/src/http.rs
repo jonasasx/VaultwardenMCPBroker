@@ -476,6 +476,7 @@ async fn handle(app: Arc<App>, port: u16, req: Request<Incoming>) -> Resp {
         (&Method::GET, ["connections"]) => {
             json_resp(StatusCode::OK, &json!({"connections": app.clients()}))
         }
+        (_, ["update", ..]) => crate::updates::handle(&app, &method, &segs, req, &info).await,
         (_, ["clients", ..] | ["wrap"]) => {
             crate::http_integrations::handle(&app, &method, &segs, req).await
         }
@@ -589,6 +590,7 @@ fn settings_json(app: &App) -> Value {
             "bind_host": s.bind_host,
             "idle_lock_minutes": s.idle_lock_minutes,
             "headless": s.headless.as_str(),
+            "update_policy": s.update_policy.as_str(),
         },
         "policy": policy_json(app),
         "retention_choices": RETENTION_CHOICES,
@@ -648,6 +650,7 @@ async fn put_settings(
         bind_host: Option<bool>,
         idle_lock_minutes: Option<u32>,
         headless: Option<String>,
+        update_policy: Option<String>,
         confirm_code: Option<String>,
         confirm_server_change: Option<bool>,
     }
@@ -686,6 +689,17 @@ async fn put_settings(
                 return invalid_resp(&Invalid {
                     field: "headless",
                     message: "Режим без экрана: auto, true или false".into(),
+                });
+            }
+        }
+    }
+    if let Some(v) = &b.update_policy {
+        match crate::settings::UpdatePolicy::parse(v) {
+            Some(m) => s.update_policy = m,
+            None => {
+                return invalid_resp(&Invalid {
+                    field: "update_policy",
+                    message: "Обновления: auto, notify или off".into(),
                 });
             }
         }

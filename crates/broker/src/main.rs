@@ -45,7 +45,10 @@ const USAGE: &str = "usage:
   vaultwarden-mcp-broker open [--data-dir <dir>]
   vaultwarden-mcp-broker                       (no arguments) install or repair, open the window
   vaultwarden-mcp-broker setup [--no-open] [--no-agents] [--dry-run]
+  vaultwarden-mcp-broker update [--dry-run] [--yes]            download the latest release, verify it, install it
+  vaultwarden-mcp-broker update --check [--json]               look for a newer version (exit 10: there is one)
   vaultwarden-mcp-broker update --from <file> (--sha256 <hash> | --manifest <file> [--signature <file>]) [--force] [--dry-run]
+  vaultwarden-mcp-broker rollback [--yes] [--dry-run]          put back the version that the last update replaced
   vaultwarden-mcp-broker uninstall [--purge] [--dry-run] [--quiet]
   vaultwarden-mcp-broker agents status | connect <id|all> | disconnect <id|all> [--dry-run]
     (id: claude-code codex qwen-code agent-hub; all = the agents with a CLI; agent-hub changes nothing: it prints the entry to add there)
@@ -419,6 +422,11 @@ fn init_logging(paths: &Paths) {
 }
 
 async fn run_daemon(args: &[String]) -> i32 {
+    // a development build can be made to refuse to start (the tests of the rollback)
+    if installer::config::dev_tail().daemon_fails {
+        eprintln!("vaultwarden-mcp-broker: запуск запрещён меткой тестовой сборки");
+        return 1;
+    }
     let m = match parse_flags(args, &[&DAEMON_FLAGS]) {
         Ok(m) => m,
         Err(e) => {
@@ -429,10 +437,21 @@ async fn run_daemon(args: &[String]) -> i32 {
     let paths = data_paths(&m);
     init_logging(&paths);
     let mut cfg = daemon::DaemonConfig::new(paths);
+    // a development build can look for updates at once and often (the tests of the automatic update)
+    if let Some(ms) = dev_env("VW_MCP_BROKER_UPDATE_TICK_MS").and_then(|v| v.parse::<u64>().ok()) {
+        let d = Duration::from_millis(ms.max(50));
+        cfg.update_timing = daemon::updates::AutoTiming {
+            first_delay: d,
+            poll: d,
+            ..daemon::updates::AutoTiming::default()
+        };
+    }
     if let (Ok(icfg), Some(exe)) = (
         installer::Config::from_env(m.get("data-dir").map(std::path::Path::new)),
         cfg.allowed_image.clone(),
     ) {
+        cfg.updater = installer::update::UpdateService::new(icfg.clone())
+            .map(|u| u as std::sync::Arc<dyn daemon::updates::Updater>);
         cfg.integrations = Some(installer::Manager::new(icfg, exe));
     }
     if cfg.allowed_image.is_none() {
@@ -595,10 +614,12 @@ fn main() -> ExitCode {
         "open" => rt.block_on(run_open(&args[1..], have_console)),
         "setup" => rt.block_on(install_cmd::setup(rest, have_console, wizard)),
         "update" => rt.block_on(install_cmd::update(rest, have_console)),
+        "rollback" => rt.block_on(install_cmd::rollback(rest, have_console)),
         "uninstall" => rt.block_on(install_cmd::uninstall(rest, have_console)),
         "agents" => install_cmd::agents_cmd(rest, have_console),
         "version" | "--version" => {
-            println!("{VERSION}");
+            // a development build can be made to report another version (the tests of the updater)
+            println!("{}", installer::config::program_version_text());
             0
         }
         // which flavour this binary is: a release build must say `release`

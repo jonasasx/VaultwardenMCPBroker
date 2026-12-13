@@ -520,6 +520,11 @@ fn setting_rows(v: &Value) -> Vec<(&'static str, String, &'static str)> {
             s_of(&s, "headless").to_string(),
             "машина без экрана: auto, true или false",
         ),
+        (
+            "update_policy",
+            s_of(&s, "update_policy").to_string(),
+            "обновления: auto (ставить само), notify (только сообщать), off (не проверять)",
+        ),
     ]
 }
 

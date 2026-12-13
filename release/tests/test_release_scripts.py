@@ -387,5 +387,44 @@ class RepositoryKeys(unittest.TestCase):
                     vm.load_keys(keys_file=bad)
 
 
+class SharedFixture(unittest.TestCase):
+    """`release/testdata` is checked by the Rust client too (`installer::release`, test `the_shared_fixture...`).
+    One manifest, one signature, one test key: the two implementations cannot drift apart on the schema.
+    The test key is public on purpose; it signs nothing but this fixture."""
+
+    DATA = RELEASE_DIR / "testdata"
+    NOW = datetime(2026, 12, 14, tzinfo=timezone.utc)
+
+    def check(self, **kw):
+        keys = vm.load_keys(key_file=self.DATA / "test-public.key")
+        return vm.check_manifest(
+            (self.DATA / "latest.json").read_bytes(), (self.DATA / "latest.json.sig").read_bytes(), keys, now=self.NOW, **kw
+        )
+
+    def test_the_fixture_verifies_and_uses_the_assets_schema(self):
+        r = self.check(installed_version="0.1.1")
+        doc = r["manifest"]
+        self.assertEqual(doc["version"], "9.9.9")
+        self.assertIn("assets", doc)
+        self.assertNotIn("files", doc)
+        self.assertTrue(r["update_available"])
+        self.assertTrue(r["forced"])  # below min_version 0.1.5
+        self.assertEqual(vm.find_asset(doc, "windows", "x86_64")["name"], "example-windows-x64.exe")
+
+    def test_the_release_key_does_not_verify_the_fixture(self):
+        with self.assertRaises(vm.VerificationError):
+            vm.check_manifest(
+                (self.DATA / "latest.json").read_bytes(),
+                (self.DATA / "latest.json.sig").read_bytes(),
+                vm.load_keys(key_file=vm.DEFAULT_KEY_FILE),
+                now=self.NOW,
+            )
+
+    def test_the_fixture_is_the_bytes_that_were_signed(self):
+        raw = (self.DATA / "latest.json").read_bytes()
+        self.assertNotIn(b"\r", raw)
+        self.assertTrue(raw.endswith(b"\n"))
+
+
 if __name__ == "__main__":
     unittest.main()

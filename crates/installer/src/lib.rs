@@ -13,6 +13,7 @@ pub mod manager;
 pub mod registry;
 pub mod release;
 pub mod shortcut;
+pub mod update;
 pub mod wrap;
 
 pub use config::Config;

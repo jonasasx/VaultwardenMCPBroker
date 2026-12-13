@@ -69,6 +69,8 @@ The debug variables work **only in a debug build** (the `dev-env` feature of the
 | `VW_MCP_BROKER_PROVIDER`, `VW_MCP_BROKER_AUDIT` | the client's source of values (`daemon` or `file:<path>`), the client's audit file |
 | `VW_MCP_BROKER_INSTALL_DIR`, `_HOME`, `_CLI_PATH`, `_REGISTRY_ROOT` | installer directories and registry (tests) |
 | `VW_MCP_BROKER_RELEASE_PUBKEY` | additional verification key for the update manifest (tests) |
+| `VW_MCP_BROKER_UPDATE_URL` | the address of `latest.json` (tests: a release server on the loopback; a development build without it checks nothing) |
+| `VW_MCP_BROKER_UPDATE_TICK_MS` | how often the background update task looks, and its first delay (tests) |
 | `VW_MCP_BROKER_KEY_STORE` | Unix: where the keys of the stored session live: `memory` (the default of a debug build), `file` (next to the data, survives a restart), `kernel` (Linux), `system` (what a release build chooses) |
 | `BROKER_BASH` | path to bash for `exec` |
 
@@ -251,6 +253,7 @@ We protect the item values and the vault key from agents that make mistakes, rec
 | The agent gets the window and approves by itself | the window does not open for a call with an agent among its ancestors; no token is issued; weakening protection only from a human's window, with a fresh session and a code |
 | The agent edits `settings.json` and `decisions.json` | HMAC checksums: an edit is detected at startup, settings are reset, "Always allow" decisions are deleted, the window shows a notification (a detector of crude edits, not a protection against code that reads the key) |
 | The agent gives the daemon an environment (data directory, policy, window JS) | debug variables exist only in a debug build; the daemon starts with a cleared environment |
+| The release channel is attacked (a replaced manifest or file, an old manifest replayed, a forged file) | the signature of the release key over the manifest bytes, `expires_at`, the version check, size and SHA-256 of the file ([releasing.md](releasing.md)) |
 | The agent slips in an update file | `update` neither runs nor installs a file without checking the hash or a signed manifest ([releasing.md](releasing.md)) |
 | A foreign script of the same user connects to the pipe | pipe DACL, process image check: a script whose image does not match the broker gets `forbidden`; at most 64 connections |
 | A page in the browser (CSRF, DNS rebinding) | Host, Origin, JSON-only, session in the `X-Broker-Session` header (not a cookie; the `OPTIONS` preflight is rejected), one-time 30 s token, CSP |

@@ -528,5 +528,6 @@ fn status(app: &Arc<App>) -> Result<Zeroizing<Vec<u8>>, IpcError> {
         window_port: app.window.port(),
         server: s.server,
         email: s.email,
+        memory_only: s.unlocked && s.memory_only,
     })
 }

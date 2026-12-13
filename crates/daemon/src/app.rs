@@ -15,6 +15,7 @@ use crate::gate::Gate;
 use crate::integrations::Integrations;
 use crate::paths::Paths;
 use crate::settings::{DecisionsFileStore, Policy, SettingsStore};
+use crate::updates::Updater;
 use crate::vault::Vault;
 use crate::window::Window;
 
@@ -124,6 +125,8 @@ pub struct App {
     chain_override: Mutex<Option<Vec<crate::sys::ProcInfo>>>,
     /// Agents and wrapping (plugged in by the binary; none in tests and bare daemons).
     integrations: OnceLock<Arc<dyn Integrations>>,
+    /// Updates of the program (plugged in by the binary; none in tests and bare daemons).
+    updater: OnceLock<Arc<dyn Updater>>,
     /// Daemon version.
     pub version: &'static str,
     /// Start time.
@@ -171,6 +174,7 @@ impl App {
             #[cfg(any(test, feature = "dev-env"))]
             chain_override: Mutex::new(None),
             integrations: OnceLock::new(),
+            updater: OnceLock::new(),
             version: env!("CARGO_PKG_VERSION"),
             started,
             clients: Mutex::new(HashMap::new()),
@@ -231,11 +235,22 @@ impl App {
         self.integrations.get().cloned()
     }
 
+    /// Plugs in the updater (once).
+    pub fn set_updater(&self, u: Arc<dyn Updater>) {
+        let _ = self.updater.set(u);
+    }
+
+    /// The updater, when plugged in.
+    #[must_use]
+    pub fn updater(&self) -> Option<Arc<dyn Updater>> {
+        self.updater.get().cloned()
+    }
+
     /// What the window may offer.
     #[must_use]
     pub fn capabilities(&self) -> serde_json::Value {
         let on = self.integrations.get().is_some();
-        serde_json::json!({"clients": on, "wrap": on})
+        serde_json::json!({"clients": on, "wrap": on, "updates": self.updater.get().is_some()})
     }
 
     /// A new connection id.

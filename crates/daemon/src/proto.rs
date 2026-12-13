@@ -323,4 +323,7 @@ pub struct StatusResult {
     pub server: String,
     /// Account.
     pub email: String,
+    /// Unlocked, and the key is kept in memory only (retention 0): a restart of the daemon locks the vault.
+    #[serde(default)]
+    pub memory_only: bool,
 }

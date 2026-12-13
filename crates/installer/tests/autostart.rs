@@ -27,6 +27,7 @@ fn the_unit_starts_the_daemon_with_the_data_directory() {
     );
     assert!(unit.contains("WantedBy=default.target"), "{unit}");
     assert!(unit.contains("Restart=on-failure"), "{unit}");
+    assert!(unit.contains("KillMode=process"), "{unit}");
 }
 
 #[test]

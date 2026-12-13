@@ -15,6 +15,8 @@ use crate::config::{Config, EXE_NAME, VERSION};
 use crate::hub;
 #[cfg(windows)]
 use crate::registry;
+use crate::release::Version;
+use crate::update;
 use crate::wrap;
 
 /// Result of one step.
@@ -48,6 +50,14 @@ pub struct Report {
     pub steps: Vec<Step>,
     /// The address of the management window, when it was opened.
     pub window_url: Option<String>,
+    /// The version that was installed before the program file was replaced.
+    pub from_version: Option<String>,
+    /// The version of the new file.
+    pub to_version: Option<String>,
+    /// The program file was replaced (or an attempt was made): the result is worth remembering.
+    pub attempted: bool,
+    /// The new file did not start and the old one was put back.
+    pub rolled_back: bool,
 }
 
 impl Report {
@@ -102,6 +112,22 @@ pub struct SetupOpts {
     pub expected_sha256: Option<String>,
     /// Allow an older or equal version.
     pub force: bool,
+    /// The version the file must report (the one in the signed manifest).
+    pub expected_version: Option<String>,
+    /// Check, right before the restart, that no request waits for an answer and that the user agreed to lose
+    /// a key that lives in memory only. `None`: no check (an update by hand from a terminal that is watching).
+    pub gate: Option<GateOpts>,
+    /// Remember the result in `update.json` and name where the update came from (`auto`, `manual`, `rollback`).
+    pub record: Option<String>,
+    /// This is `rollback`: the version that is replaced is not offered again by the automatic update.
+    pub is_rollback: bool,
+}
+
+/// The conditions of a restart that must not lose anything.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct GateOpts {
+    /// The user agreed that the vault is locked by the restart when the key is kept in memory only.
+    pub allow_lock: bool,
 }
 
 /// Options of `uninstall`.
@@ -260,6 +286,15 @@ fn sha256(p: &Path) -> Option<Vec<u8>> {
     Some(h.finalize().to_vec())
 }
 
+/// Whether `a` is a lower version than `b` (semver precedence; text that is not a version falls back to the
+/// numbers it starts with).
+fn is_older(a: &str, b: &str) -> bool {
+    match (Version::parse(a), Version::parse(b)) {
+        (Some(x), Some(y)) => x < y,
+        _ => version_tuple(a) < version_tuple(b),
+    }
+}
+
 fn version_tuple(v: &str) -> Vec<u64> {
     v.split(['.', '-', '+'])
         .map_while(|p| p.parse::<u64>().ok())
@@ -291,9 +326,10 @@ fn clean_leftovers(dir: &Path) {
 }
 
 /// Puts `src` in place of `dst`. A running program cannot be overwritten or deleted on Windows, but it can be
-/// renamed: the old file is renamed aside and removed on a later run.
+/// renamed: the old file is renamed aside. It is returned, so that the caller can put it back when the new
+/// program does not start; after a healthy start the caller removes it, and a leftover goes on a later run.
 #[cfg(not(unix))]
-fn replace_file(src: &Path, dst: &Path) -> std::io::Result<()> {
+fn replace_file(src: &Path, dst: &Path) -> std::io::Result<Option<PathBuf>> {
     let dir = dst
         .parent()
         .ok_or_else(|| std::io::Error::other("no dir"))?;
@@ -315,18 +351,19 @@ fn replace_file(src: &Path, dst: &Path) -> std::io::Result<()> {
             let _ = std::fs::remove_file(&tmp);
             return Err(e);
         }
-        let _ = std::fs::remove_file(&old);
+        return Ok(Some(old));
     } else if let Err(e) = std::fs::rename(&tmp, dst) {
         let _ = std::fs::remove_file(&tmp);
         return Err(e);
     }
-    Ok(())
+    Ok(None)
 }
 
 /// Puts `src` in place of `dst`: a copy next to it (mode 0755), then a rename over it. The processes that run the
-/// old file keep it, the next start takes the new one; there is never a half-written program at `dst`.
+/// old file keep it, the next start takes the new one; there is never a half-written program at `dst`. The old
+/// file stays reachable under the returned name (a hard link, else a copy), so that the caller can put it back.
 #[cfg(unix)]
-fn replace_file(src: &Path, dst: &Path) -> std::io::Result<()> {
+fn replace_file(src: &Path, dst: &Path) -> std::io::Result<Option<PathBuf>> {
     use std::os::unix::fs::PermissionsExt;
     let dir = dst
         .parent()
@@ -338,12 +375,24 @@ fn replace_file(src: &Path, dst: &Path) -> std::io::Result<()> {
         .map_or(0, |d| d.as_millis());
     let tmp = dir.join(format!("{EXE_NAME}.new-{stamp}"));
     std::fs::copy(src, &tmp)?;
+    let old = if dst.exists() {
+        let old = dir.join(format!("{EXE_NAME}.old-{stamp}"));
+        if std::fs::hard_link(dst, &old).is_err() {
+            std::fs::copy(dst, &old)?;
+        }
+        Some(old)
+    } else {
+        None
+    };
     let put = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))
         .and_then(|()| std::fs::rename(&tmp, dst));
     if put.is_err() {
         let _ = std::fs::remove_file(&tmp);
+        if let Some(o) = &old {
+            let _ = std::fs::remove_file(o);
+        }
     }
-    put
+    put.map(|()| old)
 }
 
 fn io_text(cfg: &Config, e: &std::io::Error) -> String {
@@ -501,14 +550,54 @@ fn start_detail(restarted: bool, unlocked: Option<bool>) -> &'static str {
     }
 }
 
-/// Whether the vault of the running daemon is unlocked, asked through the installed program (only a client of
-/// the daemon's own image is served). `None`: no clear answer.
-fn vault_unlocked(cfg: &Config, exe: &Path) -> Option<bool> {
+fn status_args(cfg: &Config) -> Vec<String> {
     let mut args = vec!["status".to_string()];
     if cfg.data_dir_overridden {
         args.push("--data-dir".into());
         args.push(cfg.data.dir.display().to_string());
     }
+    args
+}
+
+/// The new program answers: its daemon is up and serves `status` to the program itself (only a client of the
+/// daemon's own image is served), and the program reports the version it was expected to.
+async fn healthy(cfg: &Config, exe: &Path, expected: &str) -> Result<(), String> {
+    if !running(cfg).await {
+        return Err("брокер не отвечает после запуска".into());
+    }
+    let ok = cli::run(exe, &status_args(cfg), Duration::from_secs(20)).is_ok_and(|o| o.success());
+    if !ok {
+        return Err("брокер запущен, но не отвечает на команду status".into());
+    }
+    match program_version(exe) {
+        Some(v) if v == expected => Ok(()),
+        other => Err(format!(
+            "программа сообщает версию {}, ожидалась {expected}",
+            other.unwrap_or_default()
+        )),
+    }
+}
+
+/// Why the restart must wait: a request of an agent is waiting, or the key lives in memory only and the user has
+/// not agreed to lock the vault. `None`: go on (also when no daemon runs).
+async fn gate_refusal(cfg: &Config, g: GateOpts) -> Option<String> {
+    match tokio::time::timeout(Duration::from_secs(12), client(cfg).status()).await {
+        Ok(Ok(s)) => daemon::updates::gate(s.pending_approvals, s.memory_only, g.allow_lock)
+            .err()
+            .map(|b| b.text().to_string()),
+        // alive but it does not serve this program (another image): its state is unknown
+        Ok(Err(daemon::CallError::Daemon(_))) if !g.allow_lock => Some(
+            "не удалось узнать, ждут ли ответа запросы агентов и хранится ли пароль; для продолжения добавьте --yes"
+                .into(),
+        ),
+        _ => None,
+    }
+}
+
+/// Whether the vault of the running daemon is unlocked, asked through the installed program (only a client of
+/// the daemon's own image is served). `None`: no clear answer.
+fn vault_unlocked(cfg: &Config, exe: &Path) -> Option<bool> {
+    let args = status_args(cfg);
     let o = cli::run(exe, &args, Duration::from_secs(15)).ok()?;
     if !o.success() {
         return None;
@@ -548,7 +637,125 @@ pub async fn setup(cfg: &Config, o: &SetupOpts) -> Report {
     if let Some(copy) = staged {
         crate::release::discard(&copy);
     }
+    if let Some(source) = &o.record
+        && !o.dry_run
+    {
+        finish_record(cfg, o, source, &rep);
+    }
     rep
+}
+
+/// Remembers how an update or a rollback ended, for the window and for the next automatic check.
+fn finish_record(cfg: &Config, o: &SetupOpts, source: &str, rep: &Report) {
+    let how = match source {
+        "auto" => "автоматически",
+        "rollback" => "откат",
+        _ => "вручную",
+    };
+    update::update_state(cfg, |s| {
+        s.applying_since = None;
+        if !rep.attempted {
+            return;
+        }
+        let from = rep.from_version.clone().unwrap_or_default();
+        let to = rep.to_version.clone().unwrap_or_default();
+        let failed = rep
+            .steps
+            .iter()
+            .find(|st| st.status == StepStatus::Failed)
+            .map(|st| st.detail.clone())
+            .unwrap_or_default();
+        let (outcome, detail) = if rep.rolled_back {
+            (
+                "rolled_back",
+                format!("Версия {to} не запустилась ({failed}); возвращена версия {from}"),
+            )
+        } else if rep.ok() {
+            ("applied", format!("Версия {from} заменена на {to} ({how})"))
+        } else {
+            ("failed", failed)
+        };
+        s.last_apply = Some(update::Applied {
+            at: daemon::clock::rfc3339(SystemTime::now()),
+            from: from.clone(),
+            to,
+            outcome: outcome.into(),
+            detail,
+        });
+        if rep.ok() && o.is_rollback {
+            s.skip_version = Some(from).filter(|v| !v.is_empty());
+        }
+    });
+}
+
+/// Keeps the file that was replaced for `rollback`, and removes the leftovers of the replacement.
+fn finish_backup(cfg: &Config, old: &Path, version: Option<&str>) {
+    let kept = update::previous_file(cfg);
+    if let (Some(v), Some(dir)) = (version.filter(|v| !v.is_empty()), kept.parent())
+        && std::fs::create_dir_all(dir).is_ok()
+        && std::fs::copy(old, &kept).is_ok()
+    {
+        let _ = daemon::sys::restrict_to_owner(dir, true);
+        if let Ok(h) = crate::release::sha256_file(&kept) {
+            update::update_state(cfg, |s| {
+                s.previous = Some(update::Previous {
+                    version: v.to_string(),
+                    sha256: h,
+                });
+            });
+        }
+    }
+    if std::fs::remove_file(old).is_err() && old.exists() {
+        // Windows: the program that is running this very update was started from that file
+        schedule_file_removal(old);
+    }
+    if let Some(d) = old.parent() {
+        clean_leftovers(d);
+    }
+}
+
+/// The new program did not start: stops whatever runs, puts the old file back and starts the daemon from it.
+async fn roll_back(cfg: &Config, dst: &Path, old: &Path) -> Result<(), String> {
+    let _ = stop_daemon(cfg).await;
+    let dir = dst.parent().ok_or("не найден каталог программы")?;
+    let stamp = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    // the name keeps the `.old-<digits>` form that the daemon accepts for a client of an outdated image
+    let failed = dir.join(format!("{EXE_NAME}.old-{stamp}9"));
+    let _ = std::fs::rename(dst, &failed);
+    std::fs::rename(old, dst)
+        .map_err(|e| format!("не удалось вернуть прежний файл: {}", io_text(cfg, &e)))?;
+    let _ = std::fs::remove_file(&failed);
+    start_daemon(cfg, dst).await
+}
+
+/// Puts the previous program file back (the one that the last update replaced).
+pub async fn rollback(cfg: &Config, dry_run: bool, allow_lock: bool) -> Report {
+    let st = update::load_state(cfg);
+    let file = update::previous_file(cfg);
+    let Some(prev) = st.previous.filter(|_| file.is_file()) else {
+        let mut r = Report::default();
+        r.push(
+            "Откат",
+            StepStatus::Failed,
+            "прежней версии нет: обновления ещё не было или файл удалён",
+        );
+        return r;
+    };
+    let opts = SetupOpts {
+        no_open: true,
+        dry_run,
+        source: Some(file),
+        expected_sha256: Some(prev.sha256),
+        expected_version: Some(prev.version),
+        force: true,
+        gate: Some(GateOpts { allow_lock }),
+        record: Some("rollback".into()),
+        is_rollback: true,
+        ..SetupOpts::default()
+    };
+    setup(cfg, &opts).await
 }
 
 async fn setup_checked(cfg: &Config, o: &SetupOpts) -> Report {
@@ -571,8 +778,20 @@ async fn setup_checked(cfg: &Config, o: &SetupOpts) -> Report {
     } else {
         VERSION.to_string()
     };
+    if let Some(ev) = &o.expected_version
+        && *ev != src_version
+    {
+        r.push(
+            "Проверка файла обновления",
+            StepStatus::Failed,
+            format!("файл сообщает версию {src_version}, а в подписанном манифесте указана {ev}"),
+        );
+        return r;
+    }
 
     // 1. the program
+    let mut backup: Option<PathBuf> = None;
+    let mut replaced_version: Option<String> = None;
     let mut changed = false;
     let title = format!("Программа в {}", cfg.install_dir.display());
     if daemon::sys::same_path(&src, &dst) {
@@ -593,7 +812,7 @@ async fn setup_checked(cfg: &Config, o: &SetupOpts) -> Report {
             .then(|| program_version(&dst).unwrap_or_default());
         let older = installed
             .as_ref()
-            .is_some_and(|iv| !iv.is_empty() && version_tuple(&src_version) < version_tuple(iv));
+            .is_some_and(|iv| !iv.is_empty() && is_older(&src_version, iv));
         if older && !o.force {
             let iv = installed.unwrap_or_default();
             if o.source.is_some() {
@@ -623,8 +842,19 @@ async fn setup_checked(cfg: &Config, o: &SetupOpts) -> Report {
                 );
                 changed = true;
             } else {
+                if let Some(g) = o.gate
+                    && let Some(why) = gate_refusal(cfg, g).await
+                {
+                    r.push("Перезапуск брокера отложен", StepStatus::Failed, why);
+                    return r;
+                }
+                r.attempted = true;
+                r.from_version = installed.clone().filter(|v| !v.is_empty());
+                r.to_version = Some(src_version.clone());
                 match replace_file(&src, &dst) {
-                    Ok(()) => {
+                    Ok(old) => {
+                        backup = old;
+                        replaced_version = r.from_version.clone();
                         r.push(&title, StepStatus::Done, what);
                         changed = true;
                     }
@@ -666,6 +896,11 @@ async fn setup_checked(cfg: &Config, o: &SetupOpts) -> Report {
             start_daemon(cfg, &dst).await
         }
         .await;
+        // a replaced program is trusted only when its daemon answers
+        let res = match res {
+            Ok(()) if backup.is_some() => healthy(cfg, &dst, &src_version).await,
+            other => other,
+        };
         match res {
             Ok(()) => {
                 let unlocked = if restarted {
@@ -674,8 +909,34 @@ async fn setup_checked(cfg: &Config, o: &SetupOpts) -> Report {
                     None
                 };
                 r.push(t, StepStatus::Done, start_detail(restarted, unlocked));
+                if let Some(old) = &backup {
+                    finish_backup(cfg, old, replaced_version.as_deref());
+                }
             }
-            Err(e) => r.push(t, StepStatus::Failed, e),
+            Err(e) => {
+                r.push(t, StepStatus::Failed, e);
+                if let Some(old) = &backup {
+                    let t2 = "Откат на прежнюю версию";
+                    match roll_back(cfg, &dst, old).await {
+                        Ok(()) => {
+                            r.rolled_back = true;
+                            r.push(
+                                t2,
+                                StepStatus::Done,
+                                "прежний файл возвращён, брокер запущен из него",
+                            );
+                        }
+                        Err(e2) => r.push(
+                            t2,
+                            StepStatus::Failed,
+                            format!(
+                                "{e2}. Установите программу заново: vaultwarden-mcp-broker setup"
+                            ),
+                        ),
+                    }
+                    return r;
+                }
+            }
         }
     }
 
@@ -877,6 +1138,34 @@ fn schedule_removal(dir: &Path) -> bool {
     cmd.spawn().is_ok()
 }
 
+/// A helper that waits a few seconds, until the program that is running from `file` has ended, and deletes it.
+#[cfg(windows)]
+fn schedule_file_removal(file: &Path) {
+    if !safe_for_cmd(file) {
+        return;
+    }
+    let sysroot =
+        std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+    let script = format!(
+        "ping -n 5 127.0.0.1 >nul & del /f /q \"{}\"",
+        file.display()
+    );
+    let mut cmd = std::process::Command::new(sysroot.join("System32").join("cmd.exe"));
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.raw_arg(format!("/D /C \"{script}\""));
+        cmd.creation_flags(0x0000_0008 | 0x0000_0200 | 0x0800_0000);
+    }
+    let _ = cmd.spawn();
+}
+
+/// Unix deletes a running program at once: nothing to schedule.
+#[cfg(not(windows))]
+fn schedule_file_removal(_: &Path) {}
+
 /// Unix deletes a running program at once: nothing to schedule.
 #[cfg(not(windows))]
 fn schedule_removal(_: &Path) -> bool {
@@ -946,7 +1235,9 @@ fn purge_data(cfg: &Config) -> (StepStatus, String) {
             }
         }
     }
+    let _ = std::fs::remove_dir_all(dir.join(update::PREVIOUS_DIR));
     for f in [
+        "update.json",
         "settings.json",
         "decisions.json",
         "integrity.json",

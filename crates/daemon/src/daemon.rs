@@ -71,6 +71,10 @@ pub struct DaemonConfig {
     pub restore: bool,
     /// Agents and wrapping for the window.
     pub integrations: Option<Arc<dyn Integrations>>,
+    /// Updates of the program (checks, install); `None`: this build has none.
+    pub updater: Option<Arc<dyn crate::updates::Updater>>,
+    /// How often the background task of the `auto` policy looks.
+    pub update_timing: crate::updates::AutoTiming,
     /// Protection of the key of the files' checksums (default: the platform's, with an entropy file of its own).
     pub integrity_protector: Option<Box<dyn Protector>>,
     /// Development builds only: serve the window also to a caller that has an agent among its parent
@@ -113,6 +117,8 @@ impl DaemonConfig {
             tick_every: Some(Duration::from_secs(10)),
             restore: true,
             integrations: None,
+            updater: None,
+            update_timing: crate::updates::AutoTiming::default(),
             integrity_protector: None,
             skip_agent_check: dev("VW_MCP_BROKER_SKIP_AGENT_CHECK"),
         }
@@ -290,6 +296,9 @@ impl Daemon {
         if let Some(i) = cfg.integrations {
             app.set_integrations(i);
         }
+        if let Some(u) = cfg.updater {
+            app.set_updater(u);
+        }
         let listener = Listener::bind(&endpoint).map_err(|e| {
             if e.kind() == io::ErrorKind::AddrInUse || e.kind() == io::ErrorKind::PermissionDenied {
                 StartError::AlreadyRunning
@@ -345,6 +354,15 @@ impl Daemon {
             )),
         ];
         let mut stops = vec![s_ipc, s_http];
+        if app.updater().is_some() {
+            let stop = Arc::new(Notify::new());
+            tasks.push(tokio::spawn(crate::updates::run_auto(
+                Arc::clone(&app),
+                cfg.update_timing,
+                Arc::clone(&stop),
+            )));
+            stops.push(stop);
+        }
         if let Some(period) = cfg.tick_every {
             let vault = Arc::clone(&app.vault);
             let audit = Arc::clone(&app.audit);

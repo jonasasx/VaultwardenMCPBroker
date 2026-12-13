@@ -16,8 +16,8 @@ Cargo workspace, crates in `crates/`:
 | `engine` | Placeholders, output scrubbing, approvals, audit, the tools `http_request`, `exec`, `write_file`, the MCP server and the `wrap` shell for other MCP servers. |
 | `daemon` | Holds the unlocked vault and its key lifetime, the policy gate, approvals, IPC for clients, the management window over HTTP on 127.0.0.1. |
 | `cli` | Terminal commands for machines without a screen: `unlock`, `watch`, `approvals`, `approve`, `log`, `decisions`, `settings`, `send`, `receive`. |
-| `installer` | Per-user installation without administrator rights: copy, autostart, uninstall entry, Start menu shortcut, connecting agents through their CLIs, wrapping, update checks. |
-| `broker` | The binary `vaultwarden-mcp-broker` (subcommands `mcp`, `wrap`, `daemon`, `setup`, `update`, `uninstall`, `agents`, the terminal commands). |
+| `installer` | Per-user installation without administrator rights: copy, autostart, uninstall entry, Start menu shortcut, connecting agents through their CLIs, wrapping, the automatic update (`update.rs`: fetch, verify, download; `lifecycle.rs`: replace, restart, rollback). |
+| `broker` | The binary `vaultwarden-mcp-broker` (subcommands `mcp`, `wrap`, `daemon`, `setup`, `update`, `rollback`, `uninstall`, `agents`, the terminal commands). |
 
 Other directories: `ui/` (React 19 + Vite + Tailwind v4, the management window; the daemon embeds `ui/dist`), `release/` (manifest signing and verification scripts, public keys), `docs/` (design and operation notes; currently in Russian, except `releasing.md` and `sessions.md`), `scripts/` (`verify-cross-session.ps1`: daemon and clients in different Windows sessions, see `docs/sessions.md`), `assets/icon/`, `.github/workflows/` (CI and release).
 
