@@ -1,0 +1,17 @@
+/target/
+/dist/
+/bin/
+*.exe
+.tmp/
+__pycache__/
+*.pyc
+node_modules/
+ui/dist/
+ui/test-results/
+ui/playwright-report/
+ui/e2e/screenshots/
+.DS_Store
+Thumbs.db
+*.pem
+.env
+.env.*

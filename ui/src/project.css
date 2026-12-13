@@ -1,0 +1,63 @@
+/*
+ * Поправки проекта поверх UI-kit. Кит не изменён: правила здесь лежат вне слоёв Tailwind, поэтому
+ * перекрывают его утилиты без !important. Каждое правило — предложение для кита (docs/ui.md, «Предложения для кита»):
+ *  1. граница полей и переключателя не слабее 3:1 к фону в обеих темах (U-43; у кита --input даёт 1,4:1 и 1,6:1);
+ *  2. фокус — сплошная рамка без прозрачности (U-37; у кита кольцо ring/50);
+ *  3. мишени касания не меньше 44 px на узком экране (U-37; у кита кнопки и поля 32-36 px);
+ *  4. список выбора не шире экрана, длинные подписи переносятся (у кита список растёт по самой длинной подписи и на 360 px
+ *     вылезает за край: найдено снимками).
+ */
+:root {
+  --control-border: #7a838d;
+  --focus-ring: #0b6a73;
+}
+.dark {
+  --control-border: #6e7681;
+  --focus-ring: #4dc9d4;
+}
+
+[data-slot='input'],
+[data-slot='select-trigger'],
+[data-slot='textarea'] {
+  border-color: var(--control-border);
+}
+[data-slot='switch'] {
+  border-color: var(--control-border);
+}
+[data-slot='switch']:not([data-checked]) {
+  background-color: var(--muted);
+}
+
+[data-slot='select-popup'] {
+  max-width: calc(100vw - 2rem);
+}
+[data-slot='select-item'] {
+  white-space: normal;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+@media (max-width: 639px) {
+  [data-slot='button'],
+  [data-slot='input'],
+  [data-slot='select-trigger'],
+  [data-slot='select-item'],
+  [data-slot='dialog-close'],
+  .touch-target {
+    min-height: 44px;
+  }
+  [data-slot='dialog-close'] {
+    min-width: 44px;
+  }
+  .theme-switch button {
+    width: 44px;
+    height: 44px;
+  }
+  /* Полоса разделов в шапке: ссылки той же высоты */
+  nav[aria-label='Разделы'] a {
+    min-height: 44px;
+  }
+}

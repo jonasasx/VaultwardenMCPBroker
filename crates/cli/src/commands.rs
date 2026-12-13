@@ -1,0 +1,622 @@
+//! The smaller commands: `status`, `approvals`, `approve`, `log`, `decisions`, `settings`.
+
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+
+use daemon::DaemonClient;
+use daemon::clock::rfc3339;
+use daemon::proto::code;
+use serde_json::{Value, json};
+
+use crate::text::{
+    Style, card, event_line, field, human_span, human_time, para, parse_since, styled,
+};
+use crate::{
+    EXIT_FAIL, EXIT_OK, EXIT_USAGE, Fail, Line, Term, call, confirm, report, require_terminal,
+};
+
+fn s_of<'a>(v: &'a Value, k: &str) -> &'a str {
+    v.get(k).and_then(Value::as_str).unwrap_or("")
+}
+
+fn b_of(v: &Value, k: &str) -> bool {
+    v.get(k).and_then(Value::as_bool).unwrap_or(false)
+}
+
+/// Why the vault is locked, in words.
+fn lock_reason(r: &str) -> &'static str {
+    match r {
+        "manual" => " (заблокировано вручную)",
+        "expired" => " (срок хранения ключа истёк)",
+        "auth_failed" => " (сервер отклонил сохранённый ключ)",
+        "idle" => " (автоблокировка по бездействию)",
+        "tampered" => " (сохранённый ключ повреждён)",
+        "server_unreachable" => " (сервер недоступен, брокер повторяет попытку)",
+        _ => "",
+    }
+}
+
+// ---------------------------------------------------------------- status
+
+/// `vaultwarden-mcp-broker status`.
+pub async fn status(client: &Arc<DaemonClient>, term: &mut dyn Term) -> i32 {
+    let st = Style::new(term.color());
+    let w = term.width();
+    let s = match call(client, term, "cli_status", json!({})).await {
+        Ok(s) => s,
+        Err(f) => return report(term, &f),
+    };
+    let mut o = String::new();
+    o.push_str(&format!(
+        "Брокер: запущен, версия {}\n",
+        s_of(&s, "version")
+    ));
+    if s_of(&s, "state") == "unlocked" {
+        match s.get("expires_at").and_then(Value::as_str) {
+            Some(t) => {
+                o.push_str(&format!("Хранилище: разблокировано до {}\n", human_time(t)));
+                if let Some(left) = daemon::clock::parse_rfc3339(t)
+                    .and_then(|e| e.duration_since(SystemTime::now()).ok())
+                {
+                    o.push_str(&format!("Ключ ещё действует: {}\n", human_span(left)));
+                }
+            }
+            None => o.push_str("Хранилище: разблокировано до перезапуска брокера\n"),
+        }
+    } else {
+        o.push_str(&format!(
+            "Хранилище: заблокировано{}\n",
+            lock_reason(s.get("lock_reason").and_then(Value::as_str).unwrap_or(""))
+        ));
+        if s_of(&s, "state") == "locked" {
+            o.push_str("Чтобы разблокировать: vaultwarden-mcp-broker unlock\n");
+        }
+    }
+    if !s_of(&s, "server").is_empty() {
+        o.push_str(&format!(
+            "Сервер: {}, почта: {}\n",
+            s_of(&s, "server"),
+            s_of(&s, "email")
+        ));
+    }
+    let n = s
+        .get("pending_approvals")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    o.push_str(&format!("Ожидают подтверждения: {n}\n"));
+    let mode = s.get("mode").cloned().unwrap_or(Value::Null);
+    let headless = b_of(&mode, "headless");
+    o.push_str(&format!(
+        "Режим: {} (настройка headless: {})\n",
+        if headless {
+            "без экрана"
+        } else {
+            "с экраном"
+        },
+        s_of(&mode, "setting")
+    ));
+    let win = s.get("windows").cloned().unwrap_or(Value::Null);
+    o.push_str(&format!(
+        "Окно в браузере: {}\n",
+        if b_of(&win, "browser_open") {
+            "открыто"
+        } else {
+            "не открыто"
+        }
+    ));
+    o.push_str(&format!(
+        "Терминал с `vaultwarden-mcp-broker watch`: {}\n",
+        if b_of(&win, "terminals_watching") {
+            "следит за запросами"
+        } else {
+            "никто не следит"
+        }
+    ));
+    o.push_str(&format!(
+        "Подключённых агентов: {}\n",
+        s.get("clients").and_then(Value::as_u64).unwrap_or(0)
+    ));
+    let prot = s.get("protection").cloned().unwrap_or(Value::Null);
+    if !b_of(&prot, "ask_on_first_use") || !b_of(&prot, "bind_host") {
+        o.push_str(&styled("Защита ослаблена:", w, |l| {
+            st.alarm(l)
+        }));
+        if !b_of(&prot, "ask_on_first_use") {
+            o.push_str("  подтверждения отключены\n");
+        }
+        if !b_of(&prot, "bind_host") {
+            o.push_str("  привязка к адресу отключена\n");
+        }
+    }
+    if let Some(t) = s.get("tamper_notice").and_then(Value::as_str) {
+        o.push_str(&styled(&format!("Внимание: {t}"), w, |l| {
+            st.alarm(l)
+        }));
+    }
+    if headless && n > 0 && !b_of(&win, "terminals_watching") {
+        o.push_str(&styled(
+            "Запросы ждут ответа: запустите `vaultwarden-mcp-broker watch`.",
+            w,
+            |l| st.warn(l),
+        ));
+    }
+    term.out(&o);
+    EXIT_OK
+}
+
+// ---------------------------------------------------------------- approvals
+
+/// `vaultwarden-mcp-broker approvals`: the list of the requests that wait.
+pub async fn approvals(client: &Arc<DaemonClient>, term: &mut dyn Term) -> i32 {
+    let w = term.width();
+    let r = match call(client, term, "cli_approvals", json!({})).await {
+        Ok(r) => r,
+        Err(f) => return report(term, &f),
+    };
+    let list = r
+        .get("approvals")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if list.is_empty() {
+        term.out(&para("Запросов, которые ждут ответа, нет.", w));
+        return EXIT_OK;
+    }
+    let st = Style::new(term.color());
+    for p in &list {
+        term.out(&card(p, w, st));
+        term.out(&format!(
+            "Ответить: vaultwarden-mcp-broker approve {} once|always|deny\n\n",
+            s_of(p, "id")
+        ));
+    }
+    EXIT_OK
+}
+
+/// `vaultwarden-mcp-broker approve <id> once|always|deny`.
+pub async fn approve(
+    client: &Arc<DaemonClient>,
+    term: &mut dyn Term,
+    id: &str,
+    decision: &str,
+) -> i32 {
+    let w = term.width();
+    let d = match decision {
+        "once" => "allow_once",
+        "always" => "allow_always",
+        "deny" => "deny",
+        _ => {
+            term.err(&para(
+                "Ответ: once (один раз), always (всегда) или deny (запретить).",
+                w,
+            ));
+            return EXIT_USAGE;
+        }
+    };
+    if let Err(f) = require_terminal(term) {
+        return report(term, &f);
+    }
+    match call(
+        client,
+        term,
+        "cli_approve",
+        json!({"id": id, "decision": d}),
+    )
+    .await
+    {
+        Ok(_) => {
+            let said = match d {
+                "allow_once" => "разрешено один раз",
+                "allow_always" => "разрешено всегда",
+                _ => "запрещено",
+            };
+            term.out(&format!("Готово: {said}.\n"));
+            EXIT_OK
+        }
+        Err(Fail::Refused {
+            code: c, message, ..
+        }) if c == code::INVALID_FIELD => {
+            term.err(&para(&message, w));
+            EXIT_USAGE
+        }
+        Err(f) => report(term, &f),
+    }
+}
+
+// ---------------------------------------------------------------- log
+
+/// Options of `log`.
+#[derive(Clone, Debug, Default)]
+pub struct LogOpts {
+    /// `--since`: a period (`1h`) or a time.
+    pub since: Option<String>,
+    /// `--follow`.
+    pub follow: bool,
+    /// `--agent`.
+    pub agent: Option<String>,
+    /// `--result ok|denied|error`.
+    pub result: Option<String>,
+    /// `--limit`.
+    pub limit: Option<u32>,
+    /// Test only: how many polls `--follow` makes before it stops (`None`: until the terminal ends).
+    pub follow_polls: Option<u32>,
+}
+
+/// `vaultwarden-mcp-broker log`.
+pub async fn log(client: &Arc<DaemonClient>, term: &mut dyn Term, opts: &LogOpts) -> i32 {
+    let w = term.width();
+    let mut since = None;
+    if let Some(s) = &opts.since {
+        match parse_since(s, SystemTime::now()) {
+            Ok(t) => since = Some(rfc3339(t)),
+            Err(m) => {
+                term.err(&para(&m, w));
+                return EXIT_USAGE;
+            }
+        }
+    }
+    let mut params = json!({"limit": opts.limit.unwrap_or(200)});
+    if let Some(o) = params.as_object_mut() {
+        if let Some(s) = &since {
+            o.insert("since".into(), json!(s));
+        }
+        if let Some(a) = &opts.agent {
+            o.insert("agent".into(), json!(a));
+        }
+        if let Some(r) = &opts.result {
+            o.insert("result".into(), json!(r));
+        }
+    }
+    let r = match call(client, term, "cli_log", params.clone()).await {
+        Ok(r) => r,
+        Err(Fail::Refused {
+            code: c, message, ..
+        }) if c == code::INVALID_FIELD => {
+            term.err(&para(&message, w));
+            return EXIT_USAGE;
+        }
+        Err(f) => return report(term, &f),
+    };
+    // the daemon gives the newest first; a person reads from the oldest
+    let mut events: Vec<Value> = r
+        .get("events")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    events.reverse();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut last_t = since.clone();
+    if events.is_empty() && !opts.follow {
+        term.out(&para("Записей в журнале за этот период нет.", w));
+    }
+    for e in &events {
+        if !term.out(&format!("{}\n", event_line(e))) {
+            return EXIT_OK;
+        }
+        seen.insert(e.to_string());
+        if let Some(t) = e.get("t").and_then(Value::as_str)
+            && last_t.as_deref().is_none_or(|l| t > l)
+        {
+            last_t = Some(t.to_string());
+        }
+    }
+    if !opts.follow {
+        return EXIT_OK;
+    }
+    // follow: new events every second; the events of the last second are read again and the repeats dropped
+    let mut polls = 0u32;
+    loop {
+        if let Some(max) = opts.follow_polls {
+            if polls >= max {
+                return EXIT_OK;
+            }
+            polls += 1;
+        }
+        match term.read_line(Some(Duration::from_secs(1))) {
+            Line::Eof => return EXIT_OK,
+            Line::Text(_) | Line::Timeout => {}
+        }
+        let from = last_t
+            .as_deref()
+            .and_then(daemon::clock::parse_rfc3339)
+            .map(|t| rfc3339(t - Duration::from_secs(1)));
+        let mut p = params.clone();
+        if let (Some(o), Some(f)) = (p.as_object_mut(), from) {
+            o.insert("since".into(), json!(f));
+        }
+        let Ok(r) = call(client, term, "cli_log", p).await else {
+            continue;
+        };
+        let mut fresh: Vec<Value> = r
+            .get("events")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        fresh.reverse();
+        for e in fresh {
+            let key = e.to_string();
+            if !seen.insert(key) {
+                continue;
+            }
+            if !term.out(&format!("{}\n", event_line(&e))) {
+                return EXIT_OK;
+            }
+            if let Some(t) = e.get("t").and_then(Value::as_str)
+                && last_t.as_deref().is_none_or(|l| t > l)
+            {
+                last_t = Some(t.to_string());
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- decisions
+
+/// What `decisions` does.
+#[derive(Clone, Debug)]
+pub enum DecisionsCmd {
+    /// The list.
+    List,
+    /// Revokes one decision.
+    Revoke(String),
+    /// Revokes all of them.
+    RevokeAll,
+}
+
+/// `vaultwarden-mcp-broker decisions [list|revoke <id>|revoke-all]`.
+pub async fn decisions(client: &Arc<DaemonClient>, term: &mut dyn Term, cmd: &DecisionsCmd) -> i32 {
+    let w = term.width();
+    match cmd {
+        DecisionsCmd::List => {
+            let r = match call(client, term, "cli_decisions", json!({})).await {
+                Ok(r) => r,
+                Err(f) => return report(term, &f),
+            };
+            let list = r
+                .get("decisions")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            if list.is_empty() {
+                term.out(&para("Решений «Разрешать всегда» нет.", w));
+                return EXIT_OK;
+            }
+            term.out(&para(
+                "Решения «Разрешать всегда» (отозвать: vaultwarden-mcp-broker decisions revoke <номер>):",
+                w,
+            ));
+            for d in list {
+                term.out(&format!(
+                    "{}  {}",
+                    s_of(&d, "id"),
+                    field(
+                        "агент",
+                        &format!(
+                            "{}, запись «{}», область {}, с {}",
+                            s_of(&d, "client"),
+                            s_of(&d, "item"),
+                            s_of(&d, "scope"),
+                            human_time(s_of(&d, "created"))
+                        ),
+                        w.saturating_sub(14)
+                    )
+                ));
+            }
+            EXIT_OK
+        }
+        DecisionsCmd::Revoke(id) => {
+            if let Err(f) = require_terminal(term) {
+                return report(term, &f);
+            }
+            match call(client, term, "cli_decision_revoke", json!({"id": id})).await {
+                Ok(_) => {
+                    term.out("Решение отозвано: следующий вызов агента спросит снова.\n");
+                    EXIT_OK
+                }
+                Err(f) => report(term, &f),
+            }
+        }
+        DecisionsCmd::RevokeAll => {
+            if let Err(f) = require_terminal(term) {
+                return report(term, &f);
+            }
+            let n = match call(client, term, "cli_decisions", json!({})).await {
+                Ok(r) => r
+                    .get("decisions")
+                    .and_then(Value::as_array)
+                    .map_or(0, Vec::len),
+                Err(f) => return report(term, &f),
+            };
+            if n == 0 {
+                term.out(&para("Решений «Разрешать всегда» нет.", w));
+                return EXIT_OK;
+            }
+            if !confirm(
+                term,
+                &format!("Отозвать все решения «Разрешать всегда» ({n})?"),
+                false,
+            ) {
+                term.out("Ничего не изменено.\n");
+                return EXIT_FAIL;
+            }
+            match call(client, term, "cli_decision_revoke", json!({"all": true})).await {
+                Ok(r) => {
+                    term.out(&format!(
+                        "Отозвано решений: {}.\n",
+                        r.get("revoked").and_then(Value::as_u64).unwrap_or(0)
+                    ));
+                    EXIT_OK
+                }
+                Err(f) => report(term, &f),
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- settings
+
+fn setting_rows(v: &Value) -> Vec<(&'static str, String, &'static str)> {
+    let s = v.get("settings").cloned().unwrap_or(Value::Null);
+    let onoff = |k: &str| if b_of(&s, k) { "true" } else { "false" }.to_string();
+    vec![
+        ("server", s_of(&s, "server").to_string(), "адрес хранилища"),
+        (
+            "email",
+            s_of(&s, "email").to_string(),
+            "почта учётной записи",
+        ),
+        (
+            "retention_days",
+            s.get("retention_days")
+                .and_then(Value::as_u64)
+                .unwrap_or(0)
+                .to_string(),
+            "срок хранения пароля по умолчанию, дней (0: до перезапуска брокера)",
+        ),
+        (
+            "ask_on_first_use",
+            onoff("ask_on_first_use"),
+            "спрашивать при первом использовании",
+        ),
+        (
+            "bind_host",
+            onoff("bind_host"),
+            "пароль уходит только на адрес из записи",
+        ),
+        (
+            "idle_lock_minutes",
+            s.get("idle_lock_minutes")
+                .and_then(Value::as_u64)
+                .unwrap_or(0)
+                .to_string(),
+            "автоблокировка через N минут без использования (0: выключена)",
+        ),
+        (
+            "headless",
+            s_of(&s, "headless").to_string(),
+            "машина без экрана: auto, true или false",
+        ),
+    ]
+}
+
+/// What `settings` does.
+#[derive(Clone, Debug)]
+pub enum SettingsCmd {
+    /// Shows all settings or one.
+    Get(Option<String>),
+    /// Changes one.
+    Set(String, String),
+}
+
+/// `vaultwarden-mcp-broker settings [get [<key>]|set <key> <value>]`.
+pub async fn settings(client: &Arc<DaemonClient>, term: &mut dyn Term, cmd: &SettingsCmd) -> i32 {
+    let st = Style::new(term.color());
+    let w = term.width();
+    match cmd {
+        SettingsCmd::Get(key) => {
+            let r = match call(client, term, "cli_settings_get", json!({})).await {
+                Ok(r) => r,
+                Err(f) => return report(term, &f),
+            };
+            let rows = setting_rows(&r);
+            if let Some(k) = key {
+                return match rows.iter().find(|(name, _, _)| name == k) {
+                    Some((_, v, _)) => {
+                        term.out(&format!("{v}\n"));
+                        EXIT_OK
+                    }
+                    None => {
+                        term.err(&para("Такой настройки нет.", w));
+                        EXIT_USAGE
+                    }
+                };
+            }
+            for (name, v, what) in rows {
+                term.out(&field(
+                    name,
+                    &format!("{} ({what})", if v.is_empty() { "—" } else { &v }),
+                    w,
+                ));
+            }
+            if b_of(&r, "headless_now") {
+                term.out("Сейчас машина работает без экрана.\n");
+            }
+            EXIT_OK
+        }
+        SettingsCmd::Set(key, value) => {
+            if let Err(f) = require_terminal(term) {
+                return report(term, &f);
+            }
+            let mut params = json!({"key": key, "value": value});
+            let mut phrase_sent = false;
+            loop {
+                match call(client, term, "cli_settings_set", params.clone()).await {
+                    Ok(_) => {
+                        term.out(&format!(
+                            "{}\n",
+                            st.good(&format!("Настройка {key} изменена."))
+                        ));
+                        return EXIT_OK;
+                    }
+                    Err(Fail::Refused {
+                        code: c,
+                        message,
+                        data,
+                    }) if c == code::CONFIRMATION_REQUIRED || c == code::INVALID_CONFIRM_PHRASE => {
+                        if c == code::INVALID_CONFIRM_PHRASE || phrase_sent {
+                            term.err(&styled(&message, w, |l| st.alarm(l)));
+                            return EXIT_FAIL;
+                        }
+                        match data.get("kind").and_then(Value::as_str) {
+                            Some("phrase") => {
+                                let phrase =
+                                    data.get("phrase").and_then(Value::as_str).unwrap_or("");
+                                let risk = data.get("risk").and_then(Value::as_str).unwrap_or("");
+                                term.out(&styled("Защита будет ослаблена.", w, |l| st.alarm(l)));
+                                term.out(&para(risk, w));
+                                term.out(&para(
+                                    &format!("Чтобы подтвердить, введите фразу: {phrase}"),
+                                    w,
+                                ));
+                                term.out("> ");
+                                let typed = match term.read_line(None) {
+                                    Line::Text(t) => t,
+                                    _ => return EXIT_FAIL,
+                                };
+                                if let Some(o) = params.as_object_mut() {
+                                    o.insert("confirm_phrase".into(), json!(typed));
+                                }
+                                phrase_sent = true;
+                            }
+                            Some("server_change") => {
+                                term.out(&styled(&message, w, |l| st.warn(l)));
+                                if !confirm(term, "Сменить адрес?", false) {
+                                    return EXIT_FAIL;
+                                }
+                                if let Some(o) = params.as_object_mut() {
+                                    o.insert("confirm_server_change".into(), json!(true));
+                                }
+                            }
+                            _ => {
+                                term.err(&para(&message, w));
+                                return EXIT_FAIL;
+                            }
+                        }
+                    }
+                    Err(Fail::Refused {
+                        code: c, message, ..
+                    }) if c == code::INVALID_FIELD || c == code::LOCKED_REQUIRED => {
+                        term.err(&para(&message, w));
+                        return if c == code::INVALID_FIELD {
+                            EXIT_USAGE
+                        } else {
+                            EXIT_FAIL
+                        };
+                    }
+                    Err(f) => return report(term, &f),
+                }
+            }
+        }
+    }
+}

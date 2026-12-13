@@ -1,0 +1,517 @@
+// Мок-демон для разработки и E2E: повторяет контракт docs/daemon-api.md и раздаёт ui/dist с теми же заголовками.
+// Запуск: `npm run mock` (порт 4780, переменная MOCK_PORT). Сценарии задаются через POST /__mock/reset
+// (см. docs/ui.md). Реальных секретов нет: пароль мока и коды — тестовые значения.
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const DIST = process.env.MOCK_DIST ?? path.resolve(here, '../dist');
+const PORT = Number(process.env.MOCK_PORT ?? 4780);
+
+export const GOOD_TOKEN = 'good-token';
+export const SESSION = 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90';
+export const CONFIRM_CODE = '482917';
+export const PASSWORD = 'correct-horse';
+export const CODE = '123456';
+
+const CSP =
+  "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+const iso = (ms) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
+
+function defaults() {
+  const now = Date.now();
+  return {
+    locked: false,
+    lock_reason: null,
+    configured: true,
+    server: 'https://vault.example.com',
+    email: 'user@example.com',
+    retention_days: 7,
+    memory_only: false,
+    restore_pending: false,
+    expiresAt: now + 7 * 86400_000,
+    clients: 2,
+    agents: [
+      { id: 'claude-code', name: 'Claude Code', found: true },
+      { id: 'codex', name: 'Codex', found: true },
+      { id: 'qwen-code', name: 'Qwen Code', found: false },
+    ],
+    capabilities: undefined,
+    policy: { max_retention_days: 30, choices: [0, 1, 3, 7, 14, 30], invalid: false, default_server: '' },
+    settings: { retention_days: 7, ask_on_first_use: true, bind_host: true, idle_lock_minutes: 0 },
+    windowOpenedByAgent: null, // id агента, открывшего окно этой сессии
+    tamperNotice: null,
+    sessionStale: false, // сессия старше 10 минут: ослабление защиты запрещено
+    confirmIssued: null,
+    confirmTries: 0,
+    approvals: [],
+    approvalTimeoutSec: 300,
+    decisions: [],
+    audit: [],
+    auditCount: 0,
+    password: PASSWORD,
+    twofactor: null, // { providers: ['authenticator'], code: '123456' }
+    pending: null, // начатый вход, ждущий код
+    emailSent: 0,
+    delays: {},
+    failNext: [], // [{ path, status, code, message, field?, headers? }]
+    expired: false, // все /api/* отвечают 401
+    version: '0.1.0',
+    port: 47821,
+    connected: {},
+    wrapped: {},
+    calls: [],
+    warning: null,
+  };
+}
+
+let S = defaults();
+let tokenUsed = false;
+let seq = 1;
+
+function seedAudit(n) {
+  const agents = ['claude-code', 'codex', 'qwen-code'];
+  const out = [];
+  const base = Date.now() - 60_000;
+  for (let i = 0; i < n; i += 1) {
+    const agent = agents[i % agents.length];
+    const t = iso(base - i * 61_000);
+    if (i % 5 === 3) out.push({ t, tool: 'approval', client: agent, agent, action: 'http_request', host: 'tracker.example.test', placeholders: [`Tracker example:password`], decision: 'allow_once', status: 'ok', note: 'http:tracker.example.test' });
+    else if (i % 7 === 6) out.push({ t, tool: 'exec', client: agent, agent, placeholders: ['Git token:token'], decision: 'allow_always_stored', status: 'ok', ms: 340 });
+    else if (i % 11 === 10) out.push({ t, tool: 'http_request', client: agent, agent, method: 'POST', host: 'evil.example', path: '/', placeholders: ['Tracker example:password'], decision: 'deny', status: 'denied', error: 'denied host' });
+    else out.push({ t, tool: 'http_request', client: agent, agent, method: 'GET', host: 'tracker.example.test', path: `/api/v1/issue/PROJ-${1000 + i}`, placeholders: ['Tracker example:password'], decision: 'uri_match', status: 'ok', http_status: 200, ms: 120 + i });
+  }
+  return out;
+}
+
+function reset(scn) {
+  S = { ...defaults(), ...scn };
+  if (scn.locked && !('lock_reason' in scn)) S.lock_reason = 'not_unlocked';
+  if (S.locked) S.expiresAt = null;
+  if (typeof scn.expires_at === 'string') S.expiresAt = Date.parse(scn.expires_at);
+  if (S.auditCount) S.audit = [...(scn.audit ?? []), ...seedAudit(S.auditCount)];
+  if (S.lockedRefusals) {
+    const t = iso(Date.now() - 90_000);
+    S.audit.unshift({ t, tool: 'http_request', client: 'claude-code', agent: 'claude-code', method: 'GET', host: 'tracker.example.test', status: 'error', error: 'secret locked', ref: 'Tracker PAT:password' });
+  }
+  tokenUsed = false;
+  seq = 1;
+}
+
+function status() {
+  const unlocked = !S.locked;
+  const st = {
+    state: unlocked ? 'unlocked' : 'locked',
+    lock_reason: unlocked ? null : (S.lock_reason ?? 'not_unlocked'),
+    expires_at: unlocked && !S.memory_only && S.expiresAt ? iso(S.expiresAt) : null,
+    retention_days: unlocked ? (S.memory_only ? 0 : S.retention_days) : null,
+    memory_only: unlocked ? S.memory_only : false,
+    restore_pending: S.restore_pending,
+    server: S.server,
+    email: S.email,
+    configured: S.configured && Boolean(S.server) && Boolean(S.email),
+    version: S.version,
+    pending_approvals: liveApprovals().length,
+    clients: S.clients,
+    agents: S.agents,
+    policy: S.policy,
+    window: { port: S.port },
+    window_opened_by_agent: S.windowOpenedByAgent,
+    tamper_notice: S.tamperNotice,
+    protection: { ask_on_first_use: S.settings.ask_on_first_use, bind_host: S.settings.bind_host },
+  };
+  if (S.capabilities) st.capabilities = S.capabilities;
+  return st;
+}
+
+/** Агенты для списка подключения (как GET /api/clients демона с этапом R3c). */
+function clientViews() {
+  const views = S.agents.map((a) => {
+    const connected = Boolean(S.connected[a.id]);
+    const repair = S.repair?.includes(a.id);
+    return {
+      id: a.id,
+      name: a.name,
+      installed: a.found,
+      connected,
+      version: a.found ? '1.2.3' : null,
+      reason: a.found ? null : 'Не найден на этом компьютере',
+      state: !a.found ? 'not_installed' : repair && !connected ? 'repair' : connected ? 'connected' : 'not_connected',
+      manual: null,
+    };
+  });
+  views.push({
+    id: 'agent-registry',
+    name: 'Agent registry',
+    installed: true,
+    connected: false,
+    version: null,
+    reason: 'Этот агент добавляет подключения только после подтверждения человеком: скопируйте запись ниже и добавьте её в самом агенте',
+    state: 'manual',
+    manual: { title: 'Запись для подключения в Agent registry', text: '{"command": "vaultwarden-mcp-broker", "args": ["mcp"]}' },
+  });
+  return views;
+}
+
+function wrapServers() {
+  return [
+    { id: 'claude-code:playwright', agent: 'claude-code', agent_name: 'Claude Code', name: 'playwright', label: 'Браузер агента', command: 'npx @playwright/mcp@latest', wrapped: Boolean(S.wrapped['claude-code:playwright']), supported: true, reason: null },
+    { id: 'qwen-code:playwright', agent: 'qwen-code', agent_name: 'Qwen Code', name: 'playwright', label: 'Браузер агента', command: 'npx @playwright/mcp@latest --token …', wrapped: false, supported: false, reason: 'Для Qwen Code обёртка пока недоступна' },
+  ];
+}
+
+function liveApprovals() {
+  const now = Date.now();
+  S.approvals = S.approvals.filter((a) => a.expiresMs > now);
+  return S.approvals;
+}
+
+function approvalOut(a) {
+  const action = a.action ?? 'http_request';
+  return {
+    id: a.id,
+    client: a.client,
+    agent: 'agent' in a ? a.agent : a.client,
+    item: a.item,
+    fields: a.fields ?? ['password'],
+    ...(a.host ? { host: a.host } : {}),
+    action,
+    scope: a.scope ?? (a.host ? `http:${a.host}` : action),
+    method: action === 'http_request' ? (a.method ?? 'GET') : null,
+    path: action === 'http_request' ? (a.path ?? '/api/v1/myself') : null,
+    command_preview: a.command_preview ?? null,
+    file_path: a.file_path ?? null,
+    template_preview: a.template_preview ?? null,
+    always_allowed: a.always_allowed ?? action === 'http_request',
+    host_mismatch: a.host_mismatch ?? false,
+    record_hosts: a.record_hosts ?? (action === 'http_request' && a.host ? [a.host] : []),
+    created: iso(a.createdMs),
+    expires_at: iso(a.expiresMs),
+    seconds_left: Math.max(0, Math.round((a.expiresMs - Date.now()) / 1000)),
+    total_seconds: Math.round((a.expiresMs - a.createdMs) / 1000),
+  };
+}
+
+function err(res, statusCode, code, message, field, headers = {}) {
+  send(res, statusCode, { error: { code, message, ...(field ? { field } : {}) } }, headers);
+}
+
+function baseHeaders(extra = {}) {
+  return {
+    'content-security-policy': CSP,
+    'x-content-type-options': 'nosniff',
+    'referrer-policy': 'no-referrer',
+    'cache-control': 'no-store',
+    'x-frame-options': 'DENY',
+    ...extra,
+  };
+}
+
+function send(res, statusCode, body, headers = {}) {
+  res.writeHead(statusCode, baseHeaders({ 'content-type': 'application/json; charset=utf-8', ...headers }));
+  res.end(JSON.stringify(body));
+}
+
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.json': 'application/json', '.png': 'image/png' };
+
+function serveStatic(req, res, urlPath) {
+  const rel = decodeURIComponent(urlPath).replace(/^\/+/, '');
+  let file = path.join(DIST, rel || 'index.html');
+  if (!file.startsWith(DIST)) return err(res, 404, 'not_found', 'Не найдено');
+  if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+    if (path.extname(rel)) return err(res, 404, 'not_found', 'Не найдено');
+    file = path.join(DIST, 'index.html');
+  }
+  if (!fs.existsSync(file)) return err(res, 404, 'not_found', 'Нет сборки интерфейса: выполните npm run build');
+  res.writeHead(200, baseHeaders({ 'content-type': TYPES[path.extname(file)] ?? 'application/octet-stream' }));
+  res.end(fs.readFileSync(file));
+}
+
+function readBody(req) {
+  return new Promise((resolve) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      const raw = Buffer.concat(chunks).toString('utf8');
+      try {
+        resolve(raw ? JSON.parse(raw) : {});
+      } catch {
+        resolve(null);
+      }
+    });
+  });
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function checkServer(v) {
+  if (!v.startsWith('https://') && !/^http:\/\/(localhost|127\.0\.0\.1)/.test(v)) return 'Адрес сервера должен начинаться с https://';
+  try {
+    new URL(v);
+  } catch {
+    return 'Адрес сервера записан неверно';
+  }
+  return null;
+}
+
+function settingsOut() {
+  return {
+    settings: { server: S.server, email: S.email, ...S.settings },
+    policy: S.policy,
+    retention_choices: [0, 1, 3, 7, 14, 30],
+  };
+}
+
+function finishUnlock(days) {
+  S.locked = false;
+  S.lock_reason = null;
+  S.pending = null;
+  S.memory_only = days === 0;
+  S.retention_days = days;
+  S.expiresAt = days === 0 ? null : Date.now() + days * 86400_000;
+  S.audit.unshift({ t: iso(Date.now()), tool: 'vault', note: `unlock retention_days=${days}`, status: 'ok' });
+  return { result: 'unlocked', warning: S.warning, status: status() };
+}
+
+async function api(req, res, u, body) {
+  const route = `${req.method} ${u.pathname}`;
+  S.calls.push({ method: req.method, path: u.pathname + u.search, body });
+  const d = S.delays[u.pathname];
+  if (d) await sleep(d);
+  const fi = S.failNext.findIndex((f) => f.path === u.pathname && (!f.method || f.method === req.method));
+  if (fi >= 0) {
+    const [f] = S.failNext.splice(fi, 1);
+    if (f.drop) return req.socket.destroy();
+    return err(res, f.status, f.code, f.message, f.field, f.headers);
+  }
+
+  if (route === 'POST /api/session') {
+    if (body?.token === GOOD_TOKEN && !tokenUsed) {
+      tokenUsed = true;
+      S.expired = false;
+      return send(res, 200, { result: 'ok', session: SESSION });
+    }
+    return err(res, 401, 'bad_token', 'Ссылка для входа недействительна или уже использована. Откройте «Vaultwarden MCP Broker» из меню «Пуск»');
+  }
+  // сессия — только заголовок X-Broker-Session; cookie не принимается (как в демоне, SB-07)
+  if (S.expired || req.headers['x-broker-session'] !== SESSION) return err(res, 401, 'unauthorized', 'Нужен вход. Откройте окно: меню «Пуск» → «Vaultwarden MCP Broker»');
+  if (!['GET', 'DELETE'].includes(req.method) && !String(req.headers['content-type'] ?? '').startsWith('application/json')) {
+    return err(res, 415, 'unsupported_media_type', 'Ожидается application/json');
+  }
+  if (body === null) return err(res, 400, 'bad_request', 'Некорректный запрос');
+
+  const seg = u.pathname.replace(/^\/api\//, '').split('/');
+  if (route === 'DELETE /api/session') {
+    S.expired = true;
+    return send(res, 200, { result: 'ok' });
+  }
+  if (route === 'GET /api/status') return send(res, 200, status());
+  if (route === 'POST /api/server/check') {
+    const m = checkServer(String(body.server ?? '').trim());
+    if (m) return err(res, 400, 'invalid_field', m, 'server');
+    const url = String(body.server);
+    if (/down|offline/.test(url)) return send(res, 200, { result: 'ok', reachable: false, kind: null, version: null, message: 'Сервер не отвечает. Проверьте адрес и подключение к сети (для сервера в закрытой сети нужен VPN)' });
+    if (/weird|unknown/.test(url)) return send(res, 200, { result: 'ok', reachable: true, kind: 'unknown', version: null, message: 'Сервер отвечает, но не похож на хранилище паролей. Проверьте адрес' });
+    return send(res, 200, { result: 'ok', reachable: true, kind: 'vaultwarden', version: '1.32.0', message: 'Сервер найден: это хранилище паролей Vaultwarden' });
+  }
+  if (route === 'POST /api/settings/confirm') {
+    const refused = weakenRefusal();
+    if (refused) return err(res, 403, refused.code, refused.message);
+    S.confirmIssued = S.confirmCodeValue ?? CONFIRM_CODE;
+    S.confirmTries = 0;
+    return send(res, 200, { code: S.confirmIssued, expires_in: 120 });
+  }
+  if (route === 'POST /api/unlock') return unlock(res, body);
+  if (route === 'POST /api/unlock/email') {
+    if (!S.pending) return err(res, 409, 'no_pending_unlock', 'Вход не начат или истёк. Введите пароль от хранилища заново');
+    S.emailSent += 1;
+    return send(res, 200, { result: 'sent' });
+  }
+  if (route === 'POST /api/lock') {
+    S.locked = true;
+    S.lock_reason = 'manual';
+    S.audit.unshift({ t: iso(Date.now()), tool: 'vault', note: 'lock', status: 'ok' });
+    return send(res, 200, { result: 'locked', status: status() });
+  }
+  if (route === 'PUT /api/retention') {
+    if (S.locked) return err(res, 409, 'locked', 'Хранилище заблокировано');
+    const days = body.days;
+    if (!S.policy.choices.includes(days)) return err(res, 400, 'invalid_field', 'Такого срока хранения нет', 'days');
+    if (S.memory_only) return err(res, 400, 'invalid_field', 'Ключ хранится только в памяти: срок нельзя продлить без ввода пароля', 'days');
+    if (days !== 0 && days >= S.retention_days) return err(res, 400, 'invalid_field', 'Срок можно только сократить; чтобы продлить, разблокируйте хранилище заново', 'days');
+    S.retention_days = days;
+    S.memory_only = days === 0;
+    if (days !== 0) S.expiresAt = Date.now() + days * 86400_000;
+    return send(res, 200, { result: 'ok', status: status() });
+  }
+  if (route === 'GET /api/approvals') return send(res, 200, { approvals: liveApprovals().map(approvalOut) });
+  if (req.method === 'POST' && seg[0] === 'approvals' && seg[1]) {
+    if (!['allow_once', 'allow_always', 'deny'].includes(body.decision)) return err(res, 400, 'invalid_field', 'Решение: allow_once, allow_always или deny', 'decision');
+    const i = liveApprovals().findIndex((a) => a.id === seg[1]);
+    if (i < 0) return err(res, 404, 'not_found', 'Запрос уже обработан или истёк');
+    const [a] = S.approvals.splice(i, 1);
+    S.audit.unshift({ t: iso(Date.now()), tool: 'approval', client: a.client, agent: a.agent ?? a.client, action: a.action ?? 'http_request', host: a.host, placeholders: [`${a.item}:${(a.fields ?? ['password'])[0]}`], decision: body.decision, status: body.decision === 'deny' ? 'denied' : 'ok', note: a.scope ?? `http:${a.host}` });
+    if (body.decision === 'allow_always') S.decisions.push({ id: `d${seq++}`, client: a.client, item: a.item, scope: a.scope ?? `http:${a.host}`, decision: 'allow_always', created: iso(Date.now()) });
+    return send(res, 200, { result: 'ok' });
+  }
+  if (route === 'GET /api/audit') {
+    const limit = u.searchParams.has('limit') ? Number(u.searchParams.get('limit')) : 200;
+    if (!(limit >= 1)) return err(res, 400, 'invalid_field', 'Число от 1 до 1000', 'limit');
+    let ev = S.audit;
+    const since = u.searchParams.get('since');
+    if (since) {
+      if (Number.isNaN(Date.parse(since))) return err(res, 400, 'invalid_field', 'Время в формате 2026-12-12T10:00:00Z', 'since');
+      ev = ev.filter((e) => Date.parse(e.t) > Date.parse(since));
+    }
+    return send(res, 200, { events: ev.slice(0, Math.min(limit, 1000)) });
+  }
+  if (route === 'GET /api/settings') return send(res, 200, settingsOut());
+  if (route === 'PUT /api/settings') {
+    const fields = Object.fromEntries(Object.entries(body).filter(([k]) => k !== 'confirm_code' && k !== 'confirm_server_change'));
+    const next = { server: S.server, email: S.email, ...S.settings, ...fields };
+    if (typeof body.server === 'string') { const m = checkServer(body.server.trim()); if (m) return err(res, 400, 'invalid_field', m, 'server'); }
+    if (typeof body.email === 'string' && !EMAIL.test(body.email.trim())) return err(res, 400, 'invalid_field', 'Почта записана неверно', 'email');
+    if ('retention_days' in body && !S.policy.choices.includes(body.retention_days)) return err(res, 400, 'invalid_field', `Срок хранения ключа: ${S.policy.choices.join(', ')}. Администратор разрешил не больше ${S.policy.max_retention_days} дн.`, 'retention_days');
+    if ('idle_lock_minutes' in body && !(body.idle_lock_minutes === 0 || (body.idle_lock_minutes >= 1 && body.idle_lock_minutes <= 1440))) return err(res, 400, 'invalid_field', 'Автоблокировка: от 1 до 1440 минут или 0, чтобы выключить', 'idle_lock_minutes');
+    if (!S.locked && ((body.server && body.server.trim() !== S.server) || (body.email && body.email.trim() !== S.email))) return err(res, 409, 'locked_required', 'Чтобы сменить сервер или почту, сначала заблокируйте хранилище');
+    if (S.server && typeof body.server === 'string' && body.server.trim() !== S.server) {
+      const refused = S.windowOpenedByAgent ? weakenRefusal() : null;
+      if (refused) return err(res, 403, refused.code, refused.message);
+      if (!body.confirm_server_change) return err(res, 409, 'confirmation_required', `Вы меняете адрес сервера: пароль от хранилища будет отправляться на «${body.server.trim()}», а не на «${S.server}». Подтвердите смену адреса`, 'server');
+    }
+    const weakens = (S.settings.ask_on_first_use && body.ask_on_first_use === false) || (S.settings.bind_host && body.bind_host === false);
+    if (weakens) {
+      const refused = weakenRefusal();
+      if (refused) return err(res, 403, refused.code, refused.message);
+      if (!body.confirm_code) return err(res, 409, 'confirmation_required', 'Это изменение ослабляет защиту. Запросите код подтверждения, он покажется в окне, и введите его');
+      if (!S.confirmIssued || body.confirm_code !== S.confirmIssued || (S.confirmTries += 1) > 3) {
+        S.confirmIssued = null;
+        return err(res, 403, 'invalid_confirm_code', 'Код подтверждения неверный или истёк. Запросите новый');
+      }
+      S.confirmIssued = null;
+    }
+    S.server = next.server.trim();
+    S.email = next.email.trim();
+    S.settings = { retention_days: next.retention_days, ask_on_first_use: next.ask_on_first_use, bind_host: next.bind_host, idle_lock_minutes: next.idle_lock_minutes };
+    return send(res, 200, settingsOut());
+  }
+  if (route === 'GET /api/decisions') return send(res, 200, { decisions: S.decisions });
+  if (req.method === 'DELETE' && seg[0] === 'decisions' && seg[1]) {
+    const i = S.decisions.findIndex((x) => x.id === seg[1]);
+    if (i < 0) return err(res, 404, 'not_found', 'Такого решения нет');
+    S.decisions.splice(i, 1);
+    return send(res, 200, { result: 'ok' });
+  }
+  if (route === 'GET /api/connections') return send(res, 200, { connections: [] });
+  if (seg[0] === 'wrap') {
+    if (!S.capabilities?.wrap) return err(res, 503, 'unavailable', 'Подключение агентов в этой сборке брокера недоступно');
+    if (req.method === 'GET') return send(res, 200, { servers: wrapServers() });
+    const w = wrapServers().find((x) => x.id === body.id);
+    if (!w) return err(res, 404, 'not_found', 'Такой записи нет');
+    S.wrapped[w.id] = Boolean(body.enabled);
+    return send(res, 200, { result: body.enabled ? 'wrapped' : 'unwrapped', message: `${w.label}: ${body.enabled ? 'защита включена' : 'защита выключена'}. Перезапустите агента` });
+  }
+  if (seg[0] === 'clients') {
+    if (!S.capabilities?.clients) return err(res, 503, 'unavailable', 'Подключение агентов в этой сборке брокера недоступно');
+    if (req.method === 'GET' && !seg[1]) return send(res, 200, { clients: clientViews() });
+    const view = clientViews().find((c) => c.id === seg[1]);
+    if (!view) return err(res, 404, 'not_found', 'Такого агента нет');
+    if (req.method === 'POST' && seg[2] === 'connect') {
+      if (view.state === 'not_installed') return err(res, 409, 'not_installed', `${view.name} не найден на этом компьютере`);
+      if (view.state === 'manual') return err(res, 409, 'manual_required', 'Этого агента подключают вручную: скопируйте запись ниже');
+      const already = view.state === 'connected';
+      S.connected[seg[1]] = true;
+      return send(res, 200, { result: already ? 'already_connected' : 'connected', message: already ? `${view.name} уже подключён` : `${view.name} подключён. Перезапустите агента, чтобы он увидел брокер`, client: clientViews().find((c) => c.id === seg[1]) });
+    }
+    if (req.method === 'POST' && seg[2] === 'disconnect') {
+      delete S.connected[seg[1]];
+      return send(res, 200, { result: 'disconnected', message: `${view.name} отключён`, client: clientViews().find((c) => c.id === seg[1]) });
+    }
+  }
+  return err(res, 404, 'not_found', 'Не найдено');
+}
+
+function weakenRefusal() {
+  if (S.windowOpenedByAgent) return { code: 'session_opened_by_agent', message: 'Это окно открыл агент, а не вы: здесь такие изменения отключены. Закройте окно и откройте его сами: меню «Пуск» → «Vaultwarden MCP Broker»' };
+  if (S.sessionStale) return { code: 'fresh_session_required', message: 'Это изменение ослабляет защиту и требует свежей сессии окна (не старше 10 минут). Закройте окно и откройте его заново: меню «Пуск» → «Vaultwarden MCP Broker»' };
+  return null;
+}
+
+function unlock(res, b) {
+  if (b.password) {
+    const server = b.server || S.server;
+    const email = b.email || S.email;
+    if (S.server && b.server && b.server.trim().replace(/\/+$/, '').toLowerCase() !== S.server.replace(/\/+$/, '').toLowerCase()) {
+      if (S.windowOpenedByAgent) return err(res, 403, 'session_opened_by_agent', 'Это окно открыл агент, а не вы: смена адреса сервера в нём отключена');
+      if (!b.confirm_server_change) return err(res, 409, 'confirmation_required', `Пароль от хранилища будет отправлен на «${b.server.trim()}», а сохранённый адрес сервера — «${S.server}». Подтвердите смену адреса`, 'server');
+    }
+    if (!server.startsWith('https://') && !/^http:\/\/(localhost|127\.0\.0\.1)/.test(server)) return err(res, 400, 'invalid_field', 'Адрес сервера должен начинаться с https://', 'server');
+    if (!EMAIL.test(email)) return err(res, 400, 'invalid_field', 'Почта записана неверно', 'email');
+    const days = b.retention_days ?? S.settings.retention_days;
+    if (!S.policy.choices.includes(days)) return err(res, 400, 'invalid_field', `Срок хранения не больше ${S.policy.max_retention_days} дн. (ограничение администратора)`, 'retention_days');
+    if (b.password !== S.password) return err(res, 422, 'invalid_credentials', 'Неверный пароль от хранилища или код подтверждения');
+    S.server = server;
+    S.email = email;
+    if (!S.twofactor) return send(res, 200, finishUnlock(days));
+    S.pending = { days, attempt: 1 };
+    if (!b.twofactor) return send(res, 200, { result: 'twofactor_required', providers: S.twofactor.providers, attempt: 1, retry: false, message: 'Введите код подтверждения' });
+  }
+  if (!S.pending) return err(res, 409, 'no_pending_unlock', 'Вход не начат или истёк. Введите мастер-пароль заново');
+  if (!b.twofactor) return err(res, 400, 'invalid_field', 'Введите пароль от хранилища', 'password');
+  if (!['authenticator', 'email'].includes(b.twofactor.provider)) return err(res, 400, 'invalid_field', 'Способ подтверждения: authenticator или email', 'twofactor.provider');
+  if (!S.twofactor.providers.includes(b.twofactor.provider)) return err(res, 400, 'invalid_field', 'Этот способ подтверждения для учётной записи не включён', 'twofactor');
+  if (b.twofactor.code === S.twofactor.code) return send(res, 200, finishUnlock(S.pending.days));
+  S.pending.attempt += 1;
+  if (S.pending.attempt > 3) {
+    S.pending = null;
+    return err(res, 422, 'invalid_credentials', 'Неверный пароль от хранилища или код подтверждения');
+  }
+  return send(res, 200, { result: 'twofactor_required', providers: S.twofactor.providers, attempt: S.pending.attempt, retry: true, message: 'Код не подошёл. Введите код ещё раз' });
+}
+
+async function control(req, res, u, body) {
+  if (u.pathname === '/__mock/reset') {
+    reset(body ?? {});
+    return send(res, 200, { result: 'ok' });
+  }
+  if (u.pathname === '/__mock/approval') {
+    const now = Date.now();
+    const a = { id: `ap${seq++}`, client: 'claude-code', item: 'Tracker PAT', host: 'tracker.example.test', action: 'http_request', fields: ['password'], ...body, createdMs: now, expiresMs: now + (body?.timeoutSec ?? S.approvalTimeoutSec) * 1000 };
+    S.approvals.push(a);
+    return send(res, 200, { id: a.id });
+  }
+  if (u.pathname === '/__mock/expire') {
+    S.expired = true;
+    return send(res, 200, { result: 'ok' });
+  }
+  if (u.pathname === '/__mock/state') return send(res, 200, { calls: S.calls, emailSent: S.emailSent, approvals: S.approvals.length, locked: S.locked, settings: S.settings, decisions: S.decisions });
+  if (u.pathname === '/__mock/set') {
+    Object.assign(S, body);
+    return send(res, 200, { result: 'ok' });
+  }
+  return err(res, 404, 'not_found', 'Не найдено');
+}
+
+export function start(port = PORT) {
+  const server = http.createServer(async (req, res) => {
+    const u = new URL(req.url ?? '/', 'http://localhost');
+    try {
+      if (u.pathname.startsWith('/__mock/')) return await control(req, res, u, await readBody(req));
+      if (u.pathname.startsWith('/api/')) return await api(req, res, u, ['GET', 'DELETE'].includes(req.method ?? '') ? {} : await readBody(req));
+      return serveStatic(req, res, u.pathname);
+    } catch (e) {
+      console.warn('mock error', e);
+      res.statusCode = 500;
+      res.end();
+    }
+  });
+  return new Promise((resolve) => server.listen(port, '127.0.0.1', () => resolve(server)));
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  start().then(() => console.warn(`mock daemon: http://127.0.0.1:${PORT}/#token=${GOOD_TOKEN}  (пароль ${PASSWORD}, код 2FA ${CODE})`));
+}

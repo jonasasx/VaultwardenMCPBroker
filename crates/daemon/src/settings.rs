@@ -1,0 +1,637 @@
+//! Settings (`settings.json`), the administrator's policy (`policy.json`) and the "always" decisions
+//! (`decisions.json`).
+
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError, RwLock};
+use std::time::SystemTime;
+
+use engine::{Decision, DecisionStore};
+use serde::{Deserialize, Serialize};
+
+use crate::clock::{Clock, rfc3339};
+use crate::fsutil;
+use crate::integrity::{Integrity, Verdict};
+
+/// Retention periods the unlock dialog offers, in days (`0`: until the daemon stops).
+pub const RETENTION_CHOICES: [u32; 6] = [0, 1, 3, 7, 14, 30];
+/// Ceiling when there is no `policy.json`.
+pub const DEFAULT_MAX_RETENTION_DAYS: u32 = 30;
+
+// ---------------------------------------------------------------- policy
+
+/// What the administrator allows.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Policy {
+    /// Longest retention of the key, in days.
+    pub max_retention_days: u32,
+    /// The file exists but cannot be read: the ceiling falls to zero (fail closed).
+    pub invalid: bool,
+    /// The administrator accepts a server that asks for a weak key derivation (PBKDF2 below 100 000 passes,
+    /// Argon2id with little memory or few passes). Off by default: such parameters are what a hostile server
+    /// would set to get a cheaply guessable hash of the master password.
+    pub allow_weak_kdf: bool,
+    /// The server the connection form offers when none is saved yet (`policy.json`: `default_server`); empty
+    /// when the administrator gave none or the value is not a valid address.
+    pub default_server: String,
+}
+
+impl Default for Policy {
+    fn default() -> Self {
+        Policy {
+            max_retention_days: DEFAULT_MAX_RETENTION_DAYS,
+            invalid: false,
+            allow_weak_kdf: false,
+            default_server: String::new(),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct PolicyFile {
+    max_retention_days: Option<u32>,
+    allow_weak_kdf: Option<bool>,
+    default_server: Option<String>,
+}
+
+impl Policy {
+    /// Reads `policy.json`. No file: the default ceiling. A damaged file: ceiling zero.
+    #[must_use]
+    pub fn load(path: &Path) -> Policy {
+        match std::fs::read(path) {
+            Ok(b) => match serde_json::from_slice::<PolicyFile>(&b) {
+                Ok(p) => Policy {
+                    max_retention_days: p.max_retention_days.unwrap_or(DEFAULT_MAX_RETENTION_DAYS),
+                    invalid: false,
+                    allow_weak_kdf: p.allow_weak_kdf.unwrap_or(false),
+                    default_server: p
+                        .default_server
+                        .map(|u| u.trim().trim_end_matches('/').to_string())
+                        .filter(|u| check_server(u).is_ok())
+                        .unwrap_or_default(),
+                },
+                Err(_) => Policy {
+                    max_retention_days: 0,
+                    invalid: true,
+                    allow_weak_kdf: false,
+                    default_server: String::new(),
+                },
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Policy::default(),
+            Err(_) => Policy {
+                max_retention_days: 0,
+                invalid: true,
+                allow_weak_kdf: false,
+                default_server: String::new(),
+            },
+        }
+    }
+
+    /// Whether `days` is a permitted retention.
+    #[must_use]
+    pub fn allows(&self, days: u32) -> bool {
+        RETENTION_CHOICES.contains(&days) && days <= self.max_retention_days
+    }
+
+    /// The permitted values.
+    #[must_use]
+    pub fn choices(&self) -> Vec<u32> {
+        RETENTION_CHOICES
+            .into_iter()
+            .filter(|d| *d <= self.max_retention_days)
+            .collect()
+    }
+
+    /// The largest permitted value not above `wanted`.
+    #[must_use]
+    pub fn clamp(&self, wanted: u32) -> u32 {
+        self.choices()
+            .into_iter()
+            .rfind(|d| *d <= wanted)
+            .unwrap_or(0)
+    }
+}
+
+// ---------------------------------------------------------------- settings
+
+/// Whether this machine has no screen: the daemon then opens no browser and tells agents to ask the user to run
+/// `vaultwarden-mcp-broker watch` or `vaultwarden-mcp-broker unlock` in a terminal.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HeadlessMode {
+    /// Decide by the session: no desktop (Windows session 0), no `DISPLAY` (Linux) means no screen.
+    #[default]
+    #[serde(rename = "auto")]
+    Auto,
+    /// No screen, whatever the session says.
+    #[serde(rename = "true")]
+    On,
+    /// A screen is there, whatever the session says.
+    #[serde(rename = "false")]
+    Off,
+}
+
+impl HeadlessMode {
+    /// Parses `auto`, `true` or `false`.
+    #[must_use]
+    pub fn parse(s: &str) -> Option<HeadlessMode> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "auto" => Some(HeadlessMode::Auto),
+            "true" => Some(HeadlessMode::On),
+            "false" => Some(HeadlessMode::Off),
+            _ => None,
+        }
+    }
+
+    /// The name used in `settings.json`, the API and the CLI.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            HeadlessMode::Auto => "auto",
+            HeadlessMode::On => "true",
+            HeadlessMode::Off => "false",
+        }
+    }
+
+    /// Whether the machine counts as one without a screen (`auto` looks at the session).
+    #[must_use]
+    pub fn resolve(self) -> bool {
+        self.resolve_with(None)
+    }
+
+    /// Like [`HeadlessMode::resolve`]; `screen` replaces the look at the session (tests, and a daemon that is told).
+    #[must_use]
+    pub fn resolve_with(self, screen: Option<bool>) -> bool {
+        match self {
+            HeadlessMode::On => true,
+            HeadlessMode::Off => false,
+            HeadlessMode::Auto => !screen.unwrap_or_else(crate::sys::graphical_session),
+        }
+    }
+}
+
+/// The `headless` mode written in a settings file (the installer reads it before a daemon exists); `Auto` when
+/// the file or the field is missing.
+#[must_use]
+pub fn headless_mode_in(path: &Path) -> HeadlessMode {
+    std::fs::read(path)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .and_then(|v| {
+            v.get("headless")
+                .and_then(|h| h.as_str().and_then(HeadlessMode::parse))
+        })
+        .unwrap_or_default()
+}
+
+/// The user's settings.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// File format version.
+    pub version: u32,
+    /// Vaultwarden server URL.
+    pub server: String,
+    /// Account e-mail.
+    pub email: String,
+    /// Retention offered by default in the unlock dialog.
+    pub retention_days: u32,
+    /// Ask on the first use of a (client, record, scope).
+    pub ask_on_first_use: bool,
+    /// Release a value over HTTP only to a host from the record's URIs.
+    pub bind_host: bool,
+    /// Lock after this many idle minutes (`0`: never).
+    pub idle_lock_minutes: u32,
+    /// Device identifier presented to the server (kept so that Vaultwarden lists one device).
+    pub device_id: String,
+    /// A machine without a screen (`auto`, `true`, `false`).
+    pub headless: HeadlessMode,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            version: 1,
+            server: String::new(),
+            email: String::new(),
+            retention_days: 7,
+            ask_on_first_use: true,
+            bind_host: true,
+            idle_lock_minutes: 0,
+            device_id: String::new(),
+            headless: HeadlessMode::Auto,
+        }
+    }
+}
+
+/// A rejected settings value, with the field and a Russian message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Invalid {
+    /// Field name.
+    pub field: &'static str,
+    /// Text for the user.
+    pub message: String,
+}
+
+/// Checks a server URL: `https://`, or `http://` to a loopback host.
+///
+/// # Errors
+/// A message for the user.
+pub fn check_server(url: &str) -> Result<(), String> {
+    let bad = || "Адрес сервера должен начинаться с https://".to_string();
+    let url = url.trim();
+    let (scheme, rest) = url.split_once("://").ok_or_else(bad)?;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty()
+        || authority.contains('@')
+        || authority
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err("Адрес сервера записан неверно".into());
+    }
+    match scheme.to_ascii_lowercase().as_str() {
+        "https" => Ok(()),
+        "http" => {
+            let host = if let Some(r) = authority.strip_prefix('[') {
+                r.split(']').next().unwrap_or("")
+            } else {
+                authority.rsplit_once(':').map_or(authority, |(h, _)| h)
+            };
+            if host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "::1" {
+                Ok(())
+            } else {
+                Err("Адрес сервера должен начинаться с https://".into())
+            }
+        }
+        _ => Err(bad()),
+    }
+}
+
+/// Checks an e-mail loosely (the server decides whether the account exists).
+///
+/// # Errors
+/// A message for the user.
+pub fn check_email(email: &str) -> Result<(), String> {
+    let e = email.trim();
+    let ok = e.len() <= 254
+        && e.split_once('@').is_some_and(|(l, d)| {
+            !l.is_empty() && d.contains('.') && !e.contains(char::is_whitespace)
+        });
+    if ok {
+        Ok(())
+    } else {
+        Err("Почта записана неверно".into())
+    }
+}
+
+impl Settings {
+    /// Validates the values the user can change.
+    ///
+    /// # Errors
+    /// The first invalid field.
+    pub fn validate(&self, policy: &Policy) -> Result<(), Invalid> {
+        if !self.server.is_empty() {
+            check_server(&self.server).map_err(|message| Invalid {
+                field: "server",
+                message,
+            })?;
+        }
+        if !self.email.is_empty() {
+            check_email(&self.email).map_err(|message| Invalid {
+                field: "email",
+                message,
+            })?;
+        }
+        if !policy.allows(self.retention_days) {
+            return Err(Invalid {
+                field: "retention_days",
+                message: format!(
+                    "Срок хранения пароля: {}. Администратор разрешил не больше {} дн.",
+                    RETENTION_CHOICES.map(|d| d.to_string()).join(", "),
+                    policy.max_retention_days
+                ),
+            });
+        }
+        if self.idle_lock_minutes > 1440 {
+            return Err(Invalid {
+                field: "idle_lock_minutes",
+                message: "Автоблокировка: от 1 до 1440 минут или 0, чтобы выключить".into(),
+            });
+        }
+        Ok(())
+    }
+}
+
+/// The settings file in memory.
+pub struct SettingsStore {
+    path: PathBuf,
+    cur: RwLock<Settings>,
+    integrity: Option<std::sync::Arc<Integrity>>,
+}
+
+/// The file name the checksum is recorded under.
+const SETTINGS_FILE: &str = "settings.json";
+const DECISIONS_FILE: &str = "decisions.json";
+
+/// What the daemon says when it finds `settings.json` changed outside of itself.
+pub const SETTINGS_TAMPERED: &str = "Файл настроек был изменён не через брокер, настройки сброшены к безопасным значениям (спрашивать при первом использовании, привязка к хосту). Проверьте адрес сервера и почту и введите их заново.";
+/// What the daemon says when it finds `decisions.json` changed outside of itself.
+pub const DECISIONS_TAMPERED: &str =
+    "Файл решений «Всегда» был изменён не через брокер, все решения «Всегда» сброшены.";
+
+impl SettingsStore {
+    /// Loads `path`; a missing or unreadable file gives the defaults (the next save rewrites it).
+    #[must_use]
+    pub fn load(path: impl Into<PathBuf>, policy: &Policy) -> Self {
+        Self::load_checked(path, policy, None).0
+    }
+
+    /// Like [`SettingsStore::load`], and checks the file against its checksum. A file changed outside of the
+    /// daemon is replaced by the defaults; the second part of the answer is the notice for the user.
+    #[must_use]
+    pub fn load_checked(
+        path: impl Into<PathBuf>,
+        policy: &Policy,
+        integrity: Option<std::sync::Arc<Integrity>>,
+    ) -> (Self, Option<String>) {
+        let path = path.into();
+        let bytes = std::fs::read(&path).ok();
+        let mut notice = None;
+        let mut s: Settings = Settings::default();
+        let tampered = integrity
+            .as_ref()
+            .is_some_and(|i| i.check(SETTINGS_FILE, bytes.as_deref()) == Verdict::Tampered);
+        if tampered {
+            notice = Some(SETTINGS_TAMPERED.to_string());
+        } else if let Some(b) = &bytes {
+            s = serde_json::from_slice(b).unwrap_or_default();
+        }
+        if !policy.allows(s.retention_days) {
+            s.retention_days = policy.clamp(s.retention_days);
+        }
+        let store = SettingsStore {
+            path,
+            cur: RwLock::new(s),
+            integrity,
+        };
+        if tampered {
+            // the safe settings replace the edited file and are recorded
+            let cur = store.get();
+            let _ = store.set(cur);
+        } else if let (Some(i), Some(b)) = (&store.integrity, &bytes) {
+            i.record(SETTINGS_FILE, b);
+        }
+        (store, notice)
+    }
+
+    /// A copy of the current settings.
+    #[must_use]
+    pub fn get(&self) -> Settings {
+        self.cur
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Replaces the settings and saves them.
+    ///
+    /// # Errors
+    /// When the file cannot be written.
+    pub fn set(&self, s: Settings) -> std::io::Result<()> {
+        let bytes = serde_json::to_vec_pretty(&s).map_err(std::io::Error::other)?;
+        fsutil::write_private(&self.path, &bytes)?;
+        if let Some(i) = &self.integrity {
+            i.record(SETTINGS_FILE, &bytes);
+        }
+        *self.cur.write().unwrap_or_else(PoisonError::into_inner) = s;
+        Ok(())
+    }
+}
+
+impl engine::SettingsSource for SettingsStore {
+    fn settings(&self) -> engine::Settings {
+        let s = self.get();
+        engine::Settings {
+            ask_on_first_use: s.ask_on_first_use,
+            bind_host: s.bind_host,
+        }
+    }
+}
+
+// ---------------------------------------------------------------- decisions
+
+/// One stored "always" decision.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredDecision {
+    /// Identifier for revocation.
+    pub id: String,
+    /// The agent.
+    pub client: String,
+    /// The record.
+    pub item: String,
+    /// Scope: `http:host`, `exec`, `write_file`, `mcp:name`.
+    pub scope: String,
+    /// Always `allow_always`.
+    pub decision: String,
+    /// When the user decided, RFC 3339.
+    pub created: String,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+struct DecisionsFile {
+    version: u32,
+    items: Vec<StoredDecision>,
+}
+
+/// `decisions.json`: the "always" decisions, one per (client, record, scope).
+pub struct DecisionsFileStore {
+    path: PathBuf,
+    items: Mutex<Vec<StoredDecision>>,
+    clock: std::sync::Arc<dyn Clock>,
+    integrity: Option<std::sync::Arc<Integrity>>,
+}
+
+impl DecisionsFileStore {
+    /// Loads `path` (missing or damaged file: empty).
+    #[must_use]
+    pub fn load(path: impl Into<PathBuf>, clock: std::sync::Arc<dyn Clock>) -> Self {
+        Self::load_checked(path, clock, None).0
+    }
+
+    /// Like [`DecisionsFileStore::load`], and checks the file against its checksum: a file changed outside of
+    /// the daemon is emptied. Decisions for `exec`, `write_file` and wrapped MCP tools (an older version
+    /// stored them) are dropped: "always" exists for HTTP hosts only. The second part is the notice.
+    #[must_use]
+    pub fn load_checked(
+        path: impl Into<PathBuf>,
+        clock: std::sync::Arc<dyn Clock>,
+        integrity: Option<std::sync::Arc<Integrity>>,
+    ) -> (Self, Option<String>) {
+        let path = path.into();
+        let bytes = std::fs::read(&path).ok();
+        let tampered = integrity
+            .as_ref()
+            .is_some_and(|i| i.check(DECISIONS_FILE, bytes.as_deref()) == Verdict::Tampered);
+        let mut items: Vec<StoredDecision> = if tampered {
+            Vec::new()
+        } else {
+            bytes
+                .as_deref()
+                .and_then(|b| serde_json::from_slice::<DecisionsFile>(b).ok())
+                .map(|f| f.items)
+                .unwrap_or_default()
+        };
+        let before = items.len();
+        items.retain(|d| d.scope.starts_with("http:"));
+        let pruned = items.len() != before;
+        let store = DecisionsFileStore {
+            path,
+            items: Mutex::new(items.clone()),
+            clock,
+            integrity,
+        };
+        if tampered || pruned {
+            store.save(&items);
+        } else if let (Some(i), Some(b)) = (&store.integrity, &bytes) {
+            i.record(DECISIONS_FILE, b);
+        }
+        (store, tampered.then(|| DECISIONS_TAMPERED.to_string()))
+    }
+
+    fn save(&self, items: &[StoredDecision]) {
+        let f = DecisionsFile {
+            version: 1,
+            items: items.to_vec(),
+        };
+        if let Ok(b) = serde_json::to_vec_pretty(&f)
+            && fsutil::write_private(&self.path, &b).is_ok()
+            && let Some(i) = &self.integrity
+        {
+            i.record(DECISIONS_FILE, &b);
+        }
+    }
+
+    /// All stored decisions.
+    #[must_use]
+    pub fn list(&self) -> Vec<StoredDecision> {
+        self.items
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Revokes a decision; false when there is none with this id.
+    pub fn revoke(&self, id: &str) -> bool {
+        let mut g = self.items.lock().unwrap_or_else(PoisonError::into_inner);
+        let before = g.len();
+        g.retain(|d| d.id != id);
+        let removed = g.len() != before;
+        if removed {
+            self.save(&g);
+        }
+        removed
+    }
+}
+
+impl DecisionStore for DecisionsFileStore {
+    fn get(&self, client: &str, item: &str, scope: &str) -> Option<Decision> {
+        self.items
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .any(|d| d.client == client && d.item == item && d.scope == scope)
+            .then_some(Decision::AllowAlways)
+    }
+
+    fn put(&self, client: &str, item: &str, scope: &str, d: Decision) {
+        // "always" is for an HTTP host only
+        if d != Decision::AllowAlways || !engine::always_allowed_scope(scope) {
+            return;
+        }
+        let mut g = self.items.lock().unwrap_or_else(PoisonError::into_inner);
+        if g.iter()
+            .any(|x| x.client == client && x.item == item && x.scope == scope)
+        {
+            return;
+        }
+        let now: SystemTime = self.clock.now();
+        g.push(StoredDecision {
+            id: fsutil::random_hex(6).unwrap_or_default(),
+            client: client.to_string(),
+            item: item.to_string(),
+            scope: scope.to_string(),
+            decision: "allow_always".into(),
+            created: rfc3339(now),
+        });
+        self.save(&g);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::clock::SystemClock;
+
+    #[test]
+    fn policy_ceiling() {
+        let dir = engine::testkit::tmp_dir();
+        assert_eq!(Policy::load(&dir.join("none.json")).max_retention_days, 30);
+        std::fs::write(dir.join("p.json"), r#"{"max_retention_days":7}"#).unwrap();
+        let p = Policy::load(&dir.join("p.json"));
+        assert!(p.allows(7) && p.allows(0) && !p.allows(14) && !p.allows(5));
+        assert_eq!(p.choices(), vec![0, 1, 3, 7]);
+        assert_eq!(p.clamp(30), 7);
+        std::fs::write(dir.join("bad.json"), "{{").unwrap();
+        let b = Policy::load(&dir.join("bad.json"));
+        assert!(b.invalid && b.choices() == vec![0]);
+    }
+
+    #[test]
+    fn settings_roundtrip_and_validation() {
+        let dir = engine::testkit::tmp_dir();
+        let pol = Policy::default();
+        let st = SettingsStore::load(dir.join("settings.json"), &pol);
+        let mut s = st.get();
+        assert!(
+            s.ask_on_first_use && s.bind_host && s.retention_days == 7 && s.idle_lock_minutes == 0
+        );
+        s.server = "https://vw.example".into();
+        s.email = "a@b.example".into();
+        st.set(s.clone()).unwrap();
+        let again = SettingsStore::load(dir.join("settings.json"), &pol);
+        assert_eq!(again.get(), s);
+        s.server = "http://evil.example".into();
+        assert_eq!(s.validate(&pol).unwrap_err().field, "server");
+        s.server = "http://127.0.0.1:8000".into();
+        assert!(s.validate(&pol).is_ok());
+        s.retention_days = 5;
+        assert_eq!(s.validate(&pol).unwrap_err().field, "retention_days");
+    }
+
+    #[test]
+    fn decisions_persist_and_revoke() {
+        let dir = engine::testkit::tmp_dir();
+        let c: Arc<dyn Clock> = Arc::new(SystemClock);
+        let d = DecisionsFileStore::load(dir.join("decisions.json"), c.clone());
+        let scope = "http:example.com";
+        assert_eq!(d.get("a", "i", scope), None);
+        d.put("a", "i", scope, Decision::AllowOnce);
+        assert_eq!(d.get("a", "i", scope), None);
+        d.put("a", "i", scope, Decision::AllowAlways);
+        d.put("a", "i", scope, Decision::AllowAlways);
+        assert_eq!(d.list().len(), 1);
+        // exec, write_file and wrapped MCP tools have no "always"
+        for s in ["exec", "write_file", "mcp:playwright"] {
+            d.put("a", "i", s, Decision::AllowAlways);
+            assert_eq!(d.get("a", "i", s), None, "{s}");
+        }
+        assert_eq!(d.list().len(), 1);
+        let d2 = DecisionsFileStore::load(dir.join("decisions.json"), c);
+        assert_eq!(d2.get("a", "i", scope), Some(Decision::AllowAlways));
+        let id = d2.list()[0].id.clone();
+        assert!(d2.revoke(&id));
+        assert!(!d2.revoke(&id));
+        assert_eq!(d2.get("a", "i", scope), None);
+    }
+}

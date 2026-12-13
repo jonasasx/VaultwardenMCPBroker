@@ -1,0 +1,79 @@
+[package]
+name = "daemon"
+description = "vaultwarden-mcp-broker daemon: holds the unlocked vault, serves MCP clients over IPC and the management window over local HTTP"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+# Debug switches that read the environment (`VW_MCP_BROKER_DATA_DIR`, `VW_MCP_BROKER_POLICY`, `VW_MCP_BROKER_UI_DIR`,
+# `VW_MCP_BROKER_NO_BROWSER`, `VW_MCP_BROKER_SKIP_AGENT_CHECK`) and the IPC method `login_token`. A release build has none of them.
+dev-env = []
+# `examples/dev_stack.rs`, `examples/fake_vault.rs`: a daemon on temporary data next to a fake Vaultwarden, for the window's E2E tests.
+testkit = ["dev-env"]
+
+[[example]]
+name = "dev_stack"
+required-features = ["testkit"]
+
+[[example]]
+name = "fake_vault"
+required-features = ["testkit"]
+
+[lints.rust]
+# Unsafe code is confined to `sys` (Windows API: DPAPI, named pipe security, process queries).
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[dependencies]
+engine = { path = "../engine" }
+vwclient = { path = "../vwclient" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-util", "net", "time", "sync", "fs", "process", "signal"] }
+async-trait = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zeroize = { version = "1", features = ["serde"] }
+base64 = { version = "0.23", default-features = false, features = ["std"] }
+getrandom = "0.4"
+sha2 = "0.11"
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+bytes = "1"
+tracing = "0.1"
+dunce = "1"
+aes = "0.9"
+cbc = { version = "0.2", features = ["zeroize"] }
+hmac = { version = "0.13", features = ["zeroize"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Wdk_System_Threading",
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Security_Cryptography",
+    "Win32_System_Memory",
+    "Win32_System_Pipes",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_Threading",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+keyring = { version = "3", default-features = false, features = ["apple-native", "async-secret-service", "tokio", "crypto-rust"] }
+
+[dev-dependencies]
+daemon = { path = ".", features = ["dev-env"] }
+engine = { path = "../engine", features = ["testkit"] }
+vwclient = { path = "../vwclient", features = ["testkit"] }
+reqwest = { version = "0.13", default-features = false, features = ["json"] }

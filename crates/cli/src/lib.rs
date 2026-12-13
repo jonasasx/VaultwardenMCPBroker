@@ -1,0 +1,200 @@
+//! The terminal commands of the broker (docs/cli.md): everything a person does in the window, from a terminal,
+//! for a machine that has no screen, and the transfer of the key of the vault from a laptop to such a machine.
+//!
+//! The commands talk to the daemon over its IPC with the `cli_*` methods and print in Russian, in the words of the
+//! window (docs/ui-glossary.md). A command that changes something belongs to a person: it works only at a
+//! terminal and not from a process that an agent started; the daemon checks the second part itself.
+//! [`term::Term`] stands between the commands and the real terminal, so that tests drive them with a script.
+
+pub mod commands;
+pub mod fake;
+pub mod term;
+pub mod text;
+pub mod transfer;
+pub mod unlock;
+pub mod watch;
+
+use std::sync::Arc;
+
+use daemon::proto::{HUMAN_REQUIRED_TEXT, code};
+use daemon::{CallError, DaemonClient};
+use serde_json::{Value, json};
+use zeroize::Zeroize;
+
+pub use term::{Line, StdTerm, Term};
+
+/// Exit code: the command did what was asked.
+pub const EXIT_OK: i32 = 0;
+/// Exit code: it failed (no daemon, refused by the server, wrong input).
+pub const EXIT_FAIL: i32 = 1;
+/// Exit code: wrong arguments.
+pub const EXIT_USAGE: i32 = 2;
+/// Exit code: the command belongs to a person at a terminal and this was not one.
+pub const EXIT_HUMAN: i32 = 3;
+
+/// What stops a call.
+#[derive(Debug)]
+pub enum Fail {
+    /// The daemon does not run (and the command did not start it).
+    NoDaemon,
+    /// The connection broke.
+    Io,
+    /// A command of a person at a terminal was started without one, or by an agent.
+    Human,
+    /// The daemon refused and explained.
+    Refused {
+        /// Code of the refusal.
+        code: String,
+        /// Text for the person.
+        message: String,
+        /// Further fields.
+        data: Value,
+    },
+}
+
+impl Fail {
+    /// The code of a refusal.
+    #[must_use]
+    pub fn code(&self) -> Option<&str> {
+        match self {
+            Fail::Refused { code, .. } => Some(code),
+            Fail::Human => Some(code::HUMAN_REQUIRED),
+            Fail::NoDaemon | Fail::Io => None,
+        }
+    }
+
+    /// A field of the data of a refusal.
+    #[must_use]
+    pub fn data(&self, k: &str) -> Option<&Value> {
+        match self {
+            Fail::Refused { data, .. } => data.get(k),
+            _ => None,
+        }
+    }
+}
+
+/// What to say when the daemon does not run.
+pub const NO_DAEMON_TEXT: &str = "Брокер не запущен. Запустите его командой «vaultwarden-mcp-broker daemon» (на машине с экраном ещё и «vaultwarden-mcp-broker open»).";
+
+/// The state of the terminal that goes with every call: the daemon admits a command of a person only when the
+/// standard input and output are a terminal.
+fn tty_of(term: &dyn Term) -> Value {
+    json!({"stdin": term.is_input_tty(), "stdout": term.is_output_tty()})
+}
+
+/// Overwrites the strings inside a JSON value with zeros.
+pub fn wipe(v: &mut Value) {
+    match v {
+        Value::String(s) => s.zeroize(),
+        Value::Array(a) => a.iter_mut().for_each(wipe),
+        Value::Object(o) => o.iter_mut().for_each(|(_, x)| wipe(x)),
+        _ => {}
+    }
+}
+
+/// One call of a `cli_*` method. `tty` is added to the parameters, and the strings of the parameters are wiped
+/// when the call is over.
+///
+/// # Errors
+/// See [`Fail`].
+pub async fn call(
+    client: &Arc<DaemonClient>,
+    term: &dyn Term,
+    method: &str,
+    params: Value,
+) -> Result<Value, Fail> {
+    let mut params = params;
+    if let Some(o) = params.as_object_mut() {
+        o.insert("tty".into(), tty_of(term));
+    }
+    let answer = client.call_with::<Value>(method, &params).await;
+    // a password, a code or a key in the parameters does not stay in the memory of this process
+    wipe(&mut params);
+    match answer {
+        Ok(v) => Ok(v),
+        Err(CallError::NoDaemon) => Err(Fail::NoDaemon),
+        Err(CallError::Io) => Err(Fail::Io),
+        Err(CallError::Detail {
+            code: c,
+            message,
+            data,
+        }) => {
+            if c == code::HUMAN_REQUIRED {
+                Err(Fail::Human)
+            } else {
+                Err(Fail::Refused {
+                    code: c,
+                    message,
+                    data,
+                })
+            }
+        }
+        Err(CallError::Daemon(c)) => Err(Fail::Refused {
+            message: daemon::proto::message(&c).to_string(),
+            code: c,
+            data: json!({}),
+        }),
+    }
+}
+
+/// Prints the reason of a failure and gives the exit code.
+pub fn report(term: &mut dyn Term, f: &Fail) -> i32 {
+    let st = text::Style::new(term.color());
+    let w = term.width();
+    match f {
+        Fail::NoDaemon => {
+            term.err(&text::para(NO_DAEMON_TEXT, w));
+            EXIT_FAIL
+        }
+        Fail::Io => {
+            term.err(&text::para("Брокер не ответил. Повторите команду.", w));
+            EXIT_FAIL
+        }
+        Fail::Human => {
+            term.err(&text::styled(HUMAN_REQUIRED_TEXT, w, |l| st.alarm(l)));
+            EXIT_HUMAN
+        }
+        Fail::Refused {
+            code: c, message, ..
+        } => {
+            let m = if message.is_empty() {
+                daemon::proto::message(c).to_string()
+            } else {
+                message.clone()
+            };
+            term.err(&text::para(&m, w));
+            if c == code::HUMAN_REQUIRED {
+                EXIT_HUMAN
+            } else {
+                EXIT_FAIL
+            }
+        }
+    }
+}
+
+/// Refuses a command of a person when the standard input or output is not a terminal. The text is the same as the
+/// daemon's: the person is told to open a terminal and start the command there.
+///
+/// # Errors
+/// [`Fail::Human`].
+pub fn require_terminal(term: &dyn Term) -> Result<(), Fail> {
+    if term.is_input_tty() && term.is_output_tty() {
+        Ok(())
+    } else {
+        Err(Fail::Human)
+    }
+}
+
+/// Asks a yes or no question; the answer to a bare Enter is `default`. «д», «да», «y», «yes» are yes.
+pub fn confirm(term: &mut dyn Term, question: &str, default: bool) -> bool {
+    let hint = if default { "[Д/н]" } else { "[д/Н]" };
+    term.out(&format!("{question} {hint}: "));
+    match term.read_line(None) {
+        Line::Text(s) => match s.trim().to_lowercase().as_str() {
+            "" => default,
+            "д" | "да" | "y" | "yes" => true,
+            _ => false,
+        },
+        _ => false,
+    }
+}

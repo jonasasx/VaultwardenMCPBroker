@@ -1,0 +1,48 @@
+[package]
+name = "broker"
+description = "vaultwarden-mcp-broker binary: MCP server and wrap shell over the engine"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "vaultwarden-mcp-broker"
+path = "src/main.rs"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[dependencies]
+engine = { path = "../engine" }
+daemon = { path = "../daemon" }
+installer = { path = "../installer" }
+cli = { path = "../cli" }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-util", "io-std", "signal", "time", "net"] }
+
+[build-dependencies]
+winresource = "0.1"
+
+[dev-dependencies]
+# The tests run a development build of the daemon, the installer and the engine: the features of the libraries
+# are unified with the broker binary that the tests start. `cargo build --release -p broker` has none of them.
+daemon = { path = "../daemon", features = ["dev-env"] }
+installer = { path = "../installer", features = ["dev-env"] }
+cli = { path = "../cli", features = ["dev-env"] }
+engine = { path = "../engine", features = ["testkit", "dev-env"] }
+vwclient = { path = "../vwclient", features = ["testkit"] }
+reqwest = { version = "0.13", default-features = false, features = ["json"] }
+serde_json = "1"
+zeroize = "1"
+sha2 = "0.11"
+toml = "0.9"
+aws-lc-rs = "1"
+tokio-util = { version = "0.7", default-features = false }
+
+[[bench]]
+name = "bench"
+harness = false

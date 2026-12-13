@@ -1,0 +1,27 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.1"
+license = "MIT OR Apache-2.0"
+authors = ["Ivan Volynkin"]
+repository = "https://github.com/jonasasx/vaultwarden-mcp-broker"
+homepage = "https://github.com/jonasasx/vaultwarden-mcp-broker"
+description = "MCP broker for Vaultwarden: AI agents use passwords and tokens without seeing them"
+publish = false
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+opt-level = 3
+
+# PBKDF2 600k, Argon2id and RSA key generation are unusably slow at opt-level 0, and generic crypto code is
+# compiled in the calling crate: dependencies and vwclient are optimized in debug and test builds.
+[profile.dev.package."*"]
+opt-level = 3
+[profile.dev.package.vwclient]
+opt-level = 2

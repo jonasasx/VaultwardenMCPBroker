@@ -1,0 +1,20 @@
+name: Feature request
+description: Suggest an improvement
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What do you want to do and cannot?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: What should change. If it touches the protection (approvals, host binding, scrubbing), say how the protection stays intact.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you considered

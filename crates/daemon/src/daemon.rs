@@ -1,0 +1,391 @@
+//! Start and stop of a daemon: one instance per user (an exclusive lock file), the IPC listener, the window
+//! server, the timer.
+
+use std::fs::File;
+use std::io;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::json;
+use tokio::sync::Notify;
+use tokio::task::JoinHandle;
+
+use crate::app::App;
+use crate::approvals::{Approvals, DEFAULT_TIMEOUT};
+use crate::audit::AuditLog;
+use crate::clock::{Clock, SystemClock, rfc3339};
+use crate::fsutil;
+use crate::gate::Gate;
+use crate::http;
+use crate::integrations::Integrations;
+use crate::integrity::Integrity;
+use crate::ipc::Listener;
+use crate::ipc_server;
+use crate::paths::{Paths, policy_path};
+use crate::protector::{Protector, platform_protector};
+use crate::session_store::SessionStore;
+use crate::settings::{DecisionsFileStore, Policy, SettingsStore};
+use crate::sys;
+use crate::vault::Vault;
+use crate::window::{
+    BrowserOpener, NoBrowser, NoNotifier, Notifier, Opener, SystemNotifier, Window,
+};
+
+/// The longest start-up wait for the stored key to come back before the daemon serves anyway.
+const RESTORE_WAIT: Duration = Duration::from_secs(10);
+
+/// Everything configurable about a daemon. [`DaemonConfig::new`] gives the production defaults for a data
+/// directory; tests override single fields.
+pub struct DaemonConfig {
+    /// Data directory.
+    pub paths: Paths,
+    /// `policy.json`.
+    pub policy_path: PathBuf,
+    /// IPC endpoint (default: derived from the data directory).
+    pub endpoint: Option<String>,
+    /// Only a client running this image may use the IPC; `None` disables the check (tests only).
+    pub allowed_image: Option<PathBuf>,
+    /// Opens the browser.
+    pub opener: Arc<dyn Opener>,
+    /// Announces a waiting approval outside the browser.
+    pub notifier: Arc<dyn Notifier>,
+    /// Clock.
+    pub clock: Arc<dyn Clock>,
+    /// Protection of the stored key (default: the platform's).
+    pub protector: Option<Box<dyn Protector>>,
+    /// Preferred port of the window.
+    pub http_port: u16,
+    /// How long an approval request waits.
+    pub approval_timeout: Duration,
+    /// Whether the session has a screen, when it is not to be looked up (tests); `None`: ask the system.
+    pub screen: Option<bool>,
+    /// How long a request on a machine without a screen waits for somebody to watch the queue.
+    pub headless_grace: Duration,
+    /// Period of the background timer; `None`: the caller drives `Vault::tick` itself.
+    pub tick_every: Option<Duration>,
+    /// Restore the stored key at start (and wait for it).
+    pub restore: bool,
+    /// Agents and wrapping for the window.
+    pub integrations: Option<Arc<dyn Integrations>>,
+    /// Protection of the key of the files' checksums (default: the platform's, with an entropy file of its own).
+    pub integrity_protector: Option<Box<dyn Protector>>,
+    /// Development builds only: serve the window also to a caller that has an agent among its parent
+    /// processes. Always false in a release build.
+    pub skip_agent_check: bool,
+}
+
+impl DaemonConfig {
+    /// Production defaults for `paths`.
+    #[must_use]
+    pub fn new(paths: Paths) -> Self {
+        // debug switches: a development build or tests only
+        let dev = |name: &str| {
+            cfg!(any(test, feature = "dev-env"))
+                && std::env::var_os(name).is_some_and(|v| !v.is_empty())
+        };
+        let no_browser = dev("VW_MCP_BROKER_NO_BROWSER");
+        DaemonConfig {
+            paths,
+            policy_path: policy_path(),
+            endpoint: None,
+            allowed_image: sys::current_exe().ok(),
+            opener: if no_browser {
+                Arc::new(NoBrowser)
+            } else {
+                Arc::new(BrowserOpener)
+            },
+            notifier: if no_browser || cfg!(any(test, feature = "dev-env")) {
+                Arc::new(NoNotifier)
+            } else {
+                Arc::new(SystemNotifier)
+            },
+            clock: Arc::new(SystemClock),
+            protector: None,
+            http_port: http::DEFAULT_PORT,
+            approval_timeout: DEFAULT_TIMEOUT,
+            screen: None,
+            headless_grace: crate::approvals::HEADLESS_GRACE,
+            tick_every: Some(Duration::from_secs(10)),
+            restore: true,
+            integrations: None,
+            integrity_protector: None,
+            skip_agent_check: dev("VW_MCP_BROKER_SKIP_AGENT_CHECK"),
+        }
+    }
+}
+
+/// Why a daemon did not start.
+#[derive(Debug)]
+pub enum StartError {
+    /// Another daemon of this user already runs.
+    AlreadyRunning,
+    /// Any other failure.
+    Io(io::Error),
+}
+
+impl std::fmt::Display for StartError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            StartError::AlreadyRunning => f.write_str("daemon is already running"),
+            StartError::Io(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl std::error::Error for StartError {}
+
+impl From<io::Error> for StartError {
+    fn from(e: io::Error) -> Self {
+        StartError::Io(e)
+    }
+}
+
+/// A running daemon.
+pub struct Daemon {
+    /// The shared state (tests reach into it).
+    pub app: Arc<App>,
+    /// Port of the window server.
+    pub http_port: u16,
+    /// The IPC endpoint.
+    pub endpoint: String,
+    stops: Vec<Arc<Notify>>,
+    tasks: Vec<JoinHandle<()>>,
+    lock_file: Option<File>,
+}
+
+impl Daemon {
+    /// Starts a daemon.
+    ///
+    /// # Errors
+    /// [`StartError::AlreadyRunning`] when the lock is held; I/O errors otherwise.
+    pub async fn start(cfg: DaemonConfig) -> Result<Daemon, StartError> {
+        let paths = cfg.paths.clone();
+        fsutil::ensure_private_dir(&paths.dir)?;
+        let lock_file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(paths.lock())?;
+        match lock_file.try_lock() {
+            Ok(()) => {}
+            Err(std::fs::TryLockError::WouldBlock) => return Err(StartError::AlreadyRunning),
+            Err(std::fs::TryLockError::Error(e)) => return Err(StartError::Io(e)),
+        }
+        let clock = cfg.clock;
+        let policy = Policy::load(&cfg.policy_path);
+        let audit = Arc::new(AuditLog::new(paths.audit_dir(), Arc::clone(&clock)));
+        audit.prune();
+        // the files of settings and decisions are checked against the checksums of the daemon's own writes
+        let integrity_protector = cfg
+            .integrity_protector
+            .unwrap_or_else(|| platform_protector(&paths.dir.join("integrity.entropy")));
+        let integrity = Arc::new(Integrity::open(&paths, Some(integrity_protector)));
+        let (settings, settings_notice) =
+            SettingsStore::load_checked(paths.settings(), &policy, Some(Arc::clone(&integrity)));
+        let settings = Arc::new(settings);
+        let (decisions, decisions_notice) = DecisionsFileStore::load_checked(
+            paths.decisions(),
+            Arc::clone(&clock),
+            Some(Arc::clone(&integrity)),
+        );
+        let decisions = Arc::new(decisions);
+        let tamper_notice = match (settings_notice, decisions_notice) {
+            (Some(a), Some(b)) => Some(format!("{a} {b}")),
+            (a, b) => a.or(b),
+        };
+        if let Some(n) = &tamper_notice {
+            audit.daemon_event(
+                "integrity",
+                &[
+                    (
+                        "note",
+                        json!("a state file was changed outside the daemon: reset"),
+                    ),
+                    ("status", json!("error")),
+                    ("detail", json!(n)),
+                ],
+            );
+        }
+        let protector = cfg
+            .protector
+            .unwrap_or_else(|| platform_protector(&paths.entropy()));
+        let store = SessionStore::new(paths.session(), protector);
+        let vault = Vault::new(
+            Arc::clone(&clock),
+            Arc::clone(&settings),
+            policy.clone(),
+            store,
+            Arc::clone(&audit),
+        );
+        let window = Arc::new(Window::new(Arc::clone(&clock), cfg.opener));
+        window.set_audit(Arc::clone(&audit));
+        window.set_notifier(cfg.notifier);
+        {
+            // no screen: by the setting, or by the session when the setting says `auto`
+            let st = Arc::clone(&settings);
+            let screen = cfg.screen;
+            window.set_headless_source(Arc::new(move || st.get().headless.resolve_with(screen)));
+        }
+        let approvals = Arc::new(Approvals::new(
+            Arc::clone(&clock),
+            cfg.approval_timeout,
+            Arc::clone(&window),
+            Arc::clone(&audit),
+        ));
+        approvals.set_headless_grace(cfg.headless_grace);
+        let gate = Gate::new(
+            Arc::clone(&vault),
+            Arc::clone(&settings),
+            Arc::clone(&decisions),
+            Arc::clone(&approvals),
+            Arc::clone(&audit),
+            Arc::clone(&window),
+            Arc::clone(&clock),
+        );
+        let endpoint = cfg.endpoint.unwrap_or_else(|| paths.endpoint());
+        let mut app = App::new(
+            clock,
+            paths.clone(),
+            settings,
+            policy,
+            vault,
+            decisions,
+            approvals,
+            audit,
+            Arc::clone(&window),
+            gate,
+            cfg.allowed_image,
+        );
+        app.skip_agent_check = cfg.skip_agent_check;
+        let app = Arc::new(app);
+        if let Some(n) = tamper_notice {
+            app.set_tamper_notice(n);
+        }
+
+        if let Some(i) = cfg.integrations {
+            app.set_integrations(i);
+        }
+        let listener = Listener::bind(&endpoint).map_err(|e| {
+            if e.kind() == io::ErrorKind::AddrInUse || e.kind() == io::ErrorKind::PermissionDenied {
+                StartError::AlreadyRunning
+            } else {
+                StartError::Io(e)
+            }
+        })?;
+        let http_listener = http::bind(cfg.http_port).await?;
+        let http_port = http_listener.local_addr()?.port();
+        window.set_port(http_port);
+
+        let info = json!({
+            "pid": std::process::id(),
+            "http_port": http_port,
+            "endpoint": endpoint,
+            "started": rfc3339(app.clock.now()),
+            "version": app.version,
+        });
+        fsutil::write_private(&paths.info(), info.to_string().as_bytes())?;
+
+        app.audit.daemon_event(
+            "daemon",
+            &[("note", json!("start")), ("version", json!(app.version))],
+        );
+        // The stored key is restored before anyone is served: a client that connects meanwhile waits in the
+        // pipe backlog instead of being told "locked" for a vault that is about to open.
+        if cfg.restore
+            && tokio::time::timeout(RESTORE_WAIT, app.vault.restore())
+                .await
+                .is_err()
+        {
+            app.vault.mark_server_unreachable();
+        }
+        let (s_ipc, s_http, s_tick) = (
+            Arc::new(Notify::new()),
+            Arc::new(Notify::new()),
+            Arc::new(Notify::new()),
+        );
+        let mut tasks = vec![
+            tokio::spawn(ipc_server::serve(
+                Arc::clone(&app),
+                listener,
+                Arc::clone(&s_ipc),
+            )),
+            tokio::spawn(http::serve(
+                Arc::clone(&app),
+                http_listener,
+                Arc::clone(&s_http),
+            )),
+        ];
+        let mut stops = vec![s_ipc, s_http];
+        if let Some(period) = cfg.tick_every {
+            let vault = Arc::clone(&app.vault);
+            let audit = Arc::clone(&app.audit);
+            let stop = Arc::clone(&s_tick);
+            tasks.push(tokio::spawn(async move {
+                let mut n: u64 = 0;
+                loop {
+                    tokio::select! {
+                        () = stop.notified() => return,
+                        () = tokio::time::sleep(period) => {}
+                    }
+                    vault.tick().await;
+                    n += 1;
+                    if n.is_multiple_of(8640) {
+                        audit.prune();
+                    }
+                }
+            }));
+            stops.push(s_tick);
+        }
+        Ok(Daemon {
+            app,
+            http_port,
+            endpoint,
+            stops,
+            tasks,
+            lock_file: Some(lock_file),
+        })
+    }
+
+    /// Orderly stop: the key leaves memory, `session.bin` stays so that the next start restores it.
+    pub async fn stop(mut self) {
+        self.app
+            .stopping
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        for s in &self.stops {
+            s.notify_one();
+        }
+        for t in self.tasks.drain(..) {
+            let _ = tokio::time::timeout(Duration::from_secs(2), t).await;
+        }
+        self.app.vault.shutdown();
+        self.app
+            .audit
+            .daemon_event("daemon", &[("note", json!("stop"))]);
+        let _ = std::fs::remove_file(self.app.paths.info());
+        drop(self.lock_file.take());
+    }
+
+    /// Stops the tasks at once, without any cleanup: what a crash looks like from the outside (tests).
+    pub fn crash(mut self) {
+        for t in self.tasks.drain(..) {
+            t.abort();
+        }
+        self.app.vault.shutdown();
+        drop(self.lock_file.take());
+    }
+}
+
+/// The `vaultwarden-mcp-broker daemon` entry point: runs until Ctrl-C.
+///
+/// # Errors
+/// When the daemon cannot start.
+pub async fn run(cfg: DaemonConfig) -> Result<(), StartError> {
+    let d = Daemon::start(cfg).await?;
+    // a process without a console never gets Ctrl-C: wait for the OS to end it
+    if tokio::signal::ctrl_c().await.is_err() {
+        std::future::pending::<()>().await;
+    }
+    d.stop().await;
+    Ok(())
+}

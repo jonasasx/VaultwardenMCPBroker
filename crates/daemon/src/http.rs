@@ -1,0 +1,941 @@
+//! The local HTTP server of the management window: `127.0.0.1` only, Host and Origin checks, a one-time login
+//! token exchanged for a session id that the page keeps in memory and sends in `X-Broker-Session` (no cookie: a
+//! cookie is not bound to a port and would go to any other local server), JSON API in Russian. Contract:
+//! `docs/daemon-api.md`.
+
+use std::convert::Infallible;
+use std::sync::Arc;
+use std::time::Duration;
+
+use bytes::Bytes;
+use engine::Decision;
+use http_body_util::{BodyExt, Full};
+use hyper::body::Incoming;
+use hyper::header::{CONTENT_TYPE, HeaderValue};
+use hyper::server::conn::http1;
+use hyper::service::service_fn;
+use hyper::{Method, Request, Response, StatusCode};
+use hyper_util::rt::{TokioIo, TokioTimer};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tokio::net::TcpListener;
+use tokio::sync::{Notify, Semaphore};
+use zeroize::Zeroizing;
+
+use crate::app::{App, found_agents};
+use crate::clock::parse_rfc3339;
+use crate::settings::{Invalid, RETENTION_CHOICES};
+use crate::vault::{Factor, UnlockOutcome, UnlockRequest, VaultError};
+use crate::window::SessionInfo;
+
+/// Largest request body.
+pub const MAX_BODY: usize = 64 * 1024;
+/// The request header that carries the window session. A page of another origin cannot send a custom header
+/// without a CORS preflight, which this server never allows.
+pub const SESSION_HEADER: &str = "x-broker-session";
+
+/// A request is answered within this time, whatever its body does.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(90);
+/// The body of a request must arrive without a pause longer than this.
+const BODY_IDLE: Duration = Duration::from_secs(15);
+/// The port tried first.
+pub const DEFAULT_PORT: u16 = 47_821;
+
+pub(crate) type Resp = Response<Full<Bytes>>;
+
+const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+/// Binds `127.0.0.1:preferred`, or a free port when it is taken.
+///
+/// # Errors
+/// When no port can be bound.
+pub async fn bind(preferred: u16) -> std::io::Result<TcpListener> {
+    match TcpListener::bind(("127.0.0.1", preferred)).await {
+        Ok(l) => Ok(l),
+        Err(_) if preferred != 0 => TcpListener::bind(("127.0.0.1", 0)).await,
+        Err(e) => Err(e),
+    }
+}
+
+/// Serves the window until `stop` fires.
+pub async fn serve(app: Arc<App>, listener: TcpListener, stop: Arc<Notify>) {
+    let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
+    let limit = Arc::new(Semaphore::new(64));
+    let mut conns = tokio::task::JoinSet::new();
+    loop {
+        let (stream, peer) = tokio::select! {
+            () = stop.notified() => {
+                conns.abort_all();
+                while conns.join_next().await.is_some() {}
+                return;
+            }
+            Some(_) = conns.join_next(), if !conns.is_empty() => continue,
+            r = listener.accept() => match r {
+                Ok(x) => x,
+                Err(_) => {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    continue;
+                }
+            },
+        };
+        if !peer.ip().is_loopback() {
+            continue;
+        }
+        let Ok(permit) = Arc::clone(&limit).try_acquire_owned() else {
+            continue;
+        };
+        let app = Arc::clone(&app);
+        conns.spawn(async move {
+            let svc = service_fn(move |req| {
+                let app = Arc::clone(&app);
+                async move {
+                    let r = tokio::time::timeout(REQUEST_TIMEOUT, handle(app, port, req))
+                        .await
+                        .unwrap_or_else(|_| {
+                            err(
+                                StatusCode::REQUEST_TIMEOUT,
+                                "timeout",
+                                "Запрос выполнялся слишком долго",
+                            )
+                        });
+                    Ok::<_, Infallible>(r)
+                }
+            });
+            let _ = http1::Builder::new()
+                .timer(TokioTimer::new())
+                .header_read_timeout(Duration::from_secs(10))
+                .serve_connection(TokioIo::new(stream), svc)
+                .await;
+            drop(permit);
+        });
+    }
+}
+
+fn with_headers(mut r: Resp) -> Resp {
+    let h = r.headers_mut();
+    h.insert("content-security-policy", HeaderValue::from_static(CSP));
+    h.insert(
+        "x-content-type-options",
+        HeaderValue::from_static("nosniff"),
+    );
+    h.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
+    h.insert("cache-control", HeaderValue::from_static("no-store"));
+    h.insert("x-frame-options", HeaderValue::from_static("DENY"));
+    r
+}
+
+pub(crate) fn json_resp(status: StatusCode, v: &Value) -> Resp {
+    let mut r = Response::new(Full::new(Bytes::from(v.to_string())));
+    *r.status_mut() = status;
+    r.headers_mut().insert(
+        CONTENT_TYPE,
+        HeaderValue::from_static("application/json; charset=utf-8"),
+    );
+    with_headers(r)
+}
+
+pub(crate) fn err(status: StatusCode, code: &str, message: &str) -> Resp {
+    json_resp(
+        status,
+        &json!({"error": {"code": code, "message": message}}),
+    )
+}
+
+fn err_field(status: StatusCode, code: &str, field: &str, message: &str) -> Resp {
+    json_resp(
+        status,
+        &json!({"error": {"code": code, "message": message, "field": field}}),
+    )
+}
+
+fn static_resp(a: crate::assets::Asset) -> Resp {
+    let mut r = Response::new(Full::new(Bytes::from(a.body)));
+    r.headers_mut()
+        .insert(CONTENT_TYPE, HeaderValue::from_static(a.content_type));
+    with_headers(r)
+}
+
+fn invalid_resp(i: &Invalid) -> Resp {
+    err_field(
+        StatusCode::BAD_REQUEST,
+        "invalid_field",
+        i.field,
+        &i.message,
+    )
+}
+
+fn vault_err(e: &VaultError) -> Resp {
+    match e {
+        VaultError::Locked => err(StatusCode::CONFLICT, "locked", "Хранилище заблокировано"),
+        VaultError::AuthFailed => err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_credentials",
+            "Неверный пароль от хранилища или код подтверждения",
+        ),
+        VaultError::Unavailable => err(
+            StatusCode::BAD_GATEWAY,
+            "server_unreachable",
+            "Сервер хранилища недоступен. Проверьте адрес сервера и сеть",
+        ),
+        VaultError::TwoFactorUnsupported(_) => err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "twofactor_unsupported",
+            "На учётной записи включён способ подтверждения, который брокер не поддерживает. Включите код из приложения-аутентификатора или код по почте",
+        ),
+        VaultError::NewDevice => err(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "new_device",
+            "Сервер просит подтвердить новое устройство. Подтвердите вход по почте и повторите",
+        ),
+        VaultError::NoPending => err(
+            StatusCode::CONFLICT,
+            "no_pending_unlock",
+            "Вход не начат или истёк. Введите пароль от хранилища заново",
+        ),
+        VaultError::Invalid(i) => invalid_resp(i),
+        VaultError::NotFound
+        | VaultError::Ambiguous
+        | VaultError::BadResponse
+        | VaultError::Internal(_) => err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal",
+            "Внутренняя ошибка брокера. Повторите действие",
+        ),
+    }
+}
+
+fn allowed_hosts(port: u16) -> [String; 2] {
+    [format!("127.0.0.1:{port}"), format!("localhost:{port}")]
+}
+
+fn header<'a>(req: &'a Request<Incoming>, name: &str) -> Option<&'a str> {
+    req.headers().get(name).and_then(|v| v.to_str().ok())
+}
+
+pub(crate) async fn read_body(req: Request<Incoming>) -> Result<Zeroizing<Vec<u8>>, Resp> {
+    let too_large = || {
+        err(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "too_large",
+            "Слишком большой запрос",
+        )
+    };
+    if let Some(n) = header(&req, "content-length").and_then(|v| v.parse::<usize>().ok())
+        && n > MAX_BODY
+    {
+        return Err(too_large());
+    }
+    let mut body = req.into_body();
+    let mut buf = Zeroizing::new(Vec::new());
+    while let Ok(Some(frame)) = tokio::time::timeout(BODY_IDLE, body.frame()).await {
+        let Ok(frame) = frame else {
+            return Err(err(
+                StatusCode::BAD_REQUEST,
+                "bad_request",
+                "Некорректный запрос",
+            ));
+        };
+        if let Ok(data) = frame.into_data() {
+            if buf.len() + data.len() > MAX_BODY {
+                return Err(too_large());
+            }
+            buf.extend_from_slice(&data);
+        }
+    }
+    Ok(buf)
+}
+
+pub(crate) fn parse<T: for<'de> Deserialize<'de>>(b: &[u8]) -> Result<T, Resp> {
+    serde_json::from_slice(b).map_err(|_| {
+        err(
+            StatusCode::BAD_REQUEST,
+            "bad_request",
+            "Некорректный запрос",
+        )
+    })
+}
+
+async fn handle(app: Arc<App>, port: u16, req: Request<Incoming>) -> Resp {
+    // DNS rebinding: a page from another name that resolves to 127.0.0.1 carries its own Host
+    let hosts = allowed_hosts(port);
+    let host = header(&req, "host").unwrap_or("").to_lowercase();
+    if !hosts.contains(&host) {
+        return err(
+            StatusCode::FORBIDDEN,
+            "forbidden_host",
+            "Обращение по этому адресу не разрешено. Откройте «Vaultwarden MCP Broker» из меню «Пуск»",
+        );
+    }
+    let method = req.method().clone();
+    // CSRF: a state-changing request must come from our own page
+    if let Some(origin) = header(&req, "origin") {
+        let ok = hosts.iter().any(|h| origin == format!("http://{h}"));
+        if !ok {
+            return err(
+                StatusCode::FORBIDDEN,
+                "forbidden_origin",
+                "Запрос с чужой страницы отклонён",
+            );
+        }
+    } else if method != Method::GET && method != Method::HEAD {
+        return err(
+            StatusCode::FORBIDDEN,
+            "forbidden_origin",
+            "Запрос без источника отклонён",
+        );
+    }
+    if let Some(site) = header(&req, "sec-fetch-site")
+        && site != "same-origin"
+        && site != "none"
+    {
+        return err(
+            StatusCode::FORBIDDEN,
+            "forbidden_origin",
+            "Запрос с чужой страницы отклонён",
+        );
+    }
+    let path = req.uri().path().to_string();
+    let query = req.uri().query().unwrap_or("").to_string();
+
+    if (method == Method::GET || method == Method::HEAD) && !path.starts_with("/api/") {
+        // the interface: files, and `index.html` for client-side routes
+        if let Some(a) = crate::assets::serve(&path) {
+            return static_resp(a);
+        }
+    }
+    if !path.starts_with("/api/") {
+        return err(StatusCode::NOT_FOUND, "not_found", "Не найдено");
+    }
+    if method != Method::GET && method != Method::DELETE {
+        let ct = header(&req, "content-type").unwrap_or("");
+        if !ct.starts_with("application/json") {
+            return err(
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "unsupported_media_type",
+                "Ожидается application/json",
+            );
+        }
+    }
+
+    // the only call that needs no session: exchanging the one-time token
+    if path == "/api/session" && method == Method::POST {
+        let body = match read_body(req).await {
+            Ok(b) => b,
+            Err(r) => return r,
+        };
+        #[derive(Deserialize)]
+        struct B {
+            token: Zeroizing<String>,
+        }
+        let b: B = match parse(&body) {
+            Ok(b) => b,
+            Err(r) => return r,
+        };
+        return match app.window.redeem(&b.token) {
+            Some(sid) => json_resp(StatusCode::OK, &json!({"result": "ok", "session": sid})),
+            None => err(
+                StatusCode::UNAUTHORIZED,
+                "bad_token",
+                "Ссылка для входа недействительна или уже использована. Откройте «Vaultwarden MCP Broker» из меню «Пуск»",
+            ),
+        };
+    }
+
+    let sid = header(&req, SESSION_HEADER).unwrap_or("").to_string();
+    let Some(info) = (!sid.is_empty())
+        .then(|| app.window.session(&sid))
+        .flatten()
+    else {
+        return err(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+            "Нужен вход. Откройте окно: меню «Пуск» → «Vaultwarden MCP Broker»",
+        );
+    };
+
+    let segs: Vec<&str> = path.trim_start_matches("/api/").split('/').collect();
+    match (&method, segs.as_slice()) {
+        (&Method::DELETE, ["session"]) => {
+            app.window.end_session(&sid);
+            json_resp(StatusCode::OK, &json!({"result": "ok"}))
+        }
+        (&Method::GET, ["status"]) => json_resp(StatusCode::OK, &status_json(&app, Some(&info))),
+        (&Method::POST, ["unlock"]) => unlock(&app, req, &info).await,
+        (&Method::POST, ["unlock", "email"]) => match app.vault.send_email_code().await {
+            Ok(()) => json_resp(StatusCode::OK, &json!({"result": "sent"})),
+            Err(e) => vault_err(&e),
+        },
+        (&Method::POST, ["server", "check"]) => server_check(&app, req).await,
+        (&Method::POST, ["lock"]) => {
+            app.vault.lock(crate::vault::LockReason::Manual);
+            json_resp(
+                StatusCode::OK,
+                &json!({"result": "locked", "status": status_json(&app, Some(&info))}),
+            )
+        }
+        (&Method::PUT, ["retention"]) => {
+            let body = match read_body(req).await {
+                Ok(b) => b,
+                Err(r) => return r,
+            };
+            #[derive(Deserialize)]
+            struct B {
+                days: u32,
+            }
+            let b: B = match parse(&body) {
+                Ok(b) => b,
+                Err(r) => return r,
+            };
+            match app.vault.shorten_retention(b.days) {
+                Ok(()) => json_resp(
+                    StatusCode::OK,
+                    &json!({"result": "ok", "status": status_json(&app, Some(&info))}),
+                ),
+                Err(e) => vault_err(&e),
+            }
+        }
+        (&Method::GET, ["approvals"]) => {
+            json_resp(StatusCode::OK, &json!({"approvals": app.approvals.list()}))
+        }
+        (&Method::POST, ["approvals", id]) => {
+            let id = (*id).to_string();
+            let body = match read_body(req).await {
+                Ok(b) => b,
+                Err(r) => return r,
+            };
+            #[derive(Deserialize)]
+            struct B {
+                decision: String,
+            }
+            let b: B = match parse(&body) {
+                Ok(b) => b,
+                Err(r) => return r,
+            };
+            let d = match b.decision.as_str() {
+                "allow_once" => Decision::AllowOnce,
+                "allow_always" => {
+                    // "always" exists for an HTTP request to a host only
+                    if app
+                        .approvals
+                        .action_of(&id)
+                        .is_some_and(|a| !engine::always_allowed(&a))
+                    {
+                        return err_field(
+                            StatusCode::BAD_REQUEST,
+                            "invalid_field",
+                            "decision",
+                            "Для команды, записи файла и вызова инструмента «Всегда» недоступно: разрешите «Один раз» или запретите",
+                        );
+                    }
+                    Decision::AllowAlways
+                }
+                "deny" => Decision::Deny,
+                _ => {
+                    return err_field(
+                        StatusCode::BAD_REQUEST,
+                        "invalid_field",
+                        "decision",
+                        "Решение: allow_once, allow_always или deny",
+                    );
+                }
+            };
+            if app.approvals.decide(&id, d) {
+                json_resp(StatusCode::OK, &json!({"result": "ok"}))
+            } else {
+                err(
+                    StatusCode::NOT_FOUND,
+                    "not_found",
+                    "Запрос уже обработан или истёк",
+                )
+            }
+        }
+        (&Method::GET, ["audit"]) => audit(&app, &query),
+        (&Method::GET, ["settings"]) => json_resp(StatusCode::OK, &settings_json(&app)),
+        (&Method::POST, ["settings", "confirm"]) => settings_confirm(&app, &sid, &info),
+        (&Method::PUT, ["settings"]) => put_settings(&app, req, &sid, &info).await,
+        (&Method::GET, ["decisions"]) => {
+            json_resp(StatusCode::OK, &json!({"decisions": app.decisions.list()}))
+        }
+        (&Method::DELETE, ["decisions", id]) => {
+            if app.decisions.revoke(id) {
+                app.audit.daemon_event(
+                    "approval",
+                    &[("decision", json!("revoked")), ("note", json!(id))],
+                );
+                json_resp(StatusCode::OK, &json!({"result": "ok"}))
+            } else {
+                err(StatusCode::NOT_FOUND, "not_found", "Такого решения нет")
+            }
+        }
+        (&Method::GET, ["connections"]) => {
+            json_resp(StatusCode::OK, &json!({"connections": app.clients()}))
+        }
+        (_, ["clients", ..] | ["wrap"]) => {
+            crate::http_integrations::handle(&app, &method, &segs, req).await
+        }
+        _ => err(StatusCode::NOT_FOUND, "not_found", "Не найдено"),
+    }
+}
+
+/// `POST /api/server/check`: is there a Vaultwarden at this address? Nothing secret is sent.
+async fn server_check(app: &Arc<App>, req: Request<Incoming>) -> Resp {
+    let body = match read_body(req).await {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    #[derive(Deserialize)]
+    struct B {
+        server: String,
+    }
+    let b: B = match parse(&body) {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    if let Err(wait) = app.check_limiter.hit(app.clock.now()) {
+        return err(
+            StatusCode::TOO_MANY_REQUESTS,
+            "rate_limited",
+            &format!("Слишком много проверок адреса. Подождите {wait} с и повторите"),
+        );
+    }
+    let server = b.server.trim().trim_end_matches('/').to_string();
+    match app.vault.probe_server(&server).await {
+        Ok(p) => {
+            let (kind, message) = match p.kind {
+                vwclient::ServerKind::Vaultwarden => (
+                    "vaultwarden",
+                    "Сервер найден: это хранилище паролей Vaultwarden",
+                ),
+                vwclient::ServerKind::Bitwarden => (
+                    "bitwarden",
+                    "Сервер найден и похож на хранилище паролей Bitwarden",
+                ),
+                vwclient::ServerKind::Unknown => (
+                    "unknown",
+                    "Сервер отвечает, но не похож на хранилище паролей. Проверьте адрес",
+                ),
+            };
+            json_resp(
+                StatusCode::OK,
+                &json!({"result": "ok", "reachable": true, "kind": kind, "version": p.version, "message": message}),
+            )
+        }
+        Err(VaultError::Unavailable) => json_resp(
+            StatusCode::OK,
+            &json!({
+                "result": "ok", "reachable": false, "kind": null, "version": null,
+                "message": "Сервер не отвечает. Проверьте адрес и подключение к сети (для сервера в закрытой сети нужен VPN)"
+            }),
+        ),
+        Err(e) => vault_err(&e),
+    }
+}
+
+fn status_json(app: &App, session: Option<&SessionInfo>) -> Value {
+    let v = app.vault.status();
+    let s = app.settings.get();
+    json!({
+        "window_opened_by_agent": session.and_then(|i| i.opened_by_agent.clone()),
+        "mode": {"headless": app.window.is_headless(), "setting": s.headless.as_str()},
+        "tamper_notice": app.tamper_notice(),
+        "state": if v.unlocked { "unlocked" } else { "locked" },
+        "lock_reason": v.lock_reason,
+        "expires_at": v.expires_at,
+        "retention_days": v.retention_days,
+        "memory_only": v.memory_only,
+        "restore_pending": v.restore_pending,
+        "server": v.server,
+        "email": v.email,
+        "configured": !s.server.is_empty() && !s.email.is_empty(),
+        "version": app.version,
+        "pending_approvals": app.approvals.count(),
+        "clients": app.clients().len(),
+        "agents": found_agents(),
+        "capabilities": app.capabilities(),
+        "policy": policy_json(app),
+        "window": {"port": app.window.port()},
+        "protection": {"ask_on_first_use": s.ask_on_first_use, "bind_host": s.bind_host},
+    })
+}
+
+fn policy_json(app: &App) -> Value {
+    json!({
+        "max_retention_days": app.policy.max_retention_days,
+        "choices": app.policy.choices(),
+        "invalid": app.policy.invalid,
+        "default_server": app.policy.default_server,
+    })
+}
+
+fn settings_json(app: &App) -> Value {
+    let s = app.settings.get();
+    json!({
+        "settings": {
+            "server": s.server,
+            "email": s.email,
+            "retention_days": s.retention_days,
+            "ask_on_first_use": s.ask_on_first_use,
+            "bind_host": s.bind_host,
+            "idle_lock_minutes": s.idle_lock_minutes,
+            "headless": s.headless.as_str(),
+        },
+        "policy": policy_json(app),
+        "retention_choices": RETENTION_CHOICES,
+    })
+}
+
+/// The window that asks for a change that weakens the protection: opened by the user (not by an agent) and
+/// young. A refusal explains how to get such a window.
+fn require_user_window(app: &App, info: &SessionInfo) -> Result<(), Resp> {
+    if info.opened_by_agent.is_some() {
+        return Err(err(
+            StatusCode::FORBIDDEN,
+            "session_opened_by_agent",
+            "Это окно открыл агент, а не вы: здесь такие изменения отключены. Закройте окно и откройте его сами: меню «Пуск» → «Vaultwarden MCP Broker»",
+        ));
+    }
+    if !app.window.is_fresh(info) {
+        return Err(err(
+            StatusCode::FORBIDDEN,
+            "fresh_session_required",
+            "Это изменение ослабляет защиту и требует свежей сессии окна (не старше 10 минут). Закройте окно и откройте его заново: меню «Пуск» → «Vaultwarden MCP Broker»",
+        ));
+    }
+    Ok(())
+}
+
+/// `POST /api/settings/confirm`: a one-time code for a change that weakens the protection. The window shows it
+/// to the user, who types it back with the change.
+fn settings_confirm(app: &App, sid: &str, info: &SessionInfo) -> Resp {
+    if let Err(r) = require_user_window(app, info) {
+        return r;
+    }
+    let code = app.window.issue_confirm(sid);
+    json_resp(
+        StatusCode::OK,
+        &json!({"code": code, "expires_in": crate::window::CONFIRM_TTL.as_secs()}),
+    )
+}
+
+async fn put_settings(
+    app: &Arc<App>,
+    req: Request<Incoming>,
+    sid: &str,
+    info: &SessionInfo,
+) -> Resp {
+    let body = match read_body(req).await {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    #[derive(Deserialize, Default)]
+    #[serde(default)]
+    struct B {
+        server: Option<String>,
+        email: Option<String>,
+        retention_days: Option<u32>,
+        ask_on_first_use: Option<bool>,
+        bind_host: Option<bool>,
+        idle_lock_minutes: Option<u32>,
+        headless: Option<String>,
+        confirm_code: Option<String>,
+        confirm_server_change: Option<bool>,
+    }
+    let b: B = match parse(&body) {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    let (confirm_code, confirm_server) = (
+        b.confirm_code.clone().unwrap_or_default(),
+        b.confirm_server_change.unwrap_or(false),
+    );
+    let mut s = app.settings.get();
+    let old = s.clone();
+    if let Some(v) = b.server {
+        s.server = v.trim().to_string();
+    }
+    if let Some(v) = b.email {
+        s.email = v.trim().to_string();
+    }
+    if let Some(v) = b.retention_days {
+        s.retention_days = v;
+    }
+    if let Some(v) = b.ask_on_first_use {
+        s.ask_on_first_use = v;
+    }
+    if let Some(v) = b.bind_host {
+        s.bind_host = v;
+    }
+    if let Some(v) = b.idle_lock_minutes {
+        s.idle_lock_minutes = v;
+    }
+    if let Some(v) = &b.headless {
+        match crate::settings::HeadlessMode::parse(v) {
+            Some(m) => s.headless = m,
+            None => {
+                return invalid_resp(&Invalid {
+                    field: "headless",
+                    message: "Режим без экрана: auto, true или false".into(),
+                });
+            }
+        }
+    }
+    if let Err(i) = s.validate(&app.policy) {
+        return invalid_resp(&i);
+    }
+    if (s.server != old.server || s.email != old.email) && app.vault.status().unlocked {
+        return err(
+            StatusCode::CONFLICT,
+            "locked_required",
+            "Чтобы сменить сервер или почту, сначала заблокируйте хранилище",
+        );
+    }
+    // a changed server address: the master password goes there from now on
+    if !old.server.is_empty() && s.server != old.server {
+        if info.opened_by_agent.is_some() {
+            return require_user_window(app, info)
+                .err()
+                .unwrap_or_else(|| err(StatusCode::FORBIDDEN, "forbidden", "Запрещено"));
+        }
+        if !confirm_server {
+            return err_field(
+                StatusCode::CONFLICT,
+                "confirmation_required",
+                "server",
+                &format!(
+                    "Вы меняете адрес сервера: пароль от хранилища будет отправляться на «{}», а не на «{}». Подтвердите смену адреса",
+                    s.server, old.server
+                ),
+            );
+        }
+    }
+    // a change that takes protection away: a window the user opened, a fresh session, a code from the window
+    let weakens = (old.ask_on_first_use && !s.ask_on_first_use) || (old.bind_host && !s.bind_host);
+    if weakens {
+        if let Err(r) = require_user_window(app, info) {
+            return r;
+        }
+        if confirm_code.is_empty() {
+            return err(
+                StatusCode::CONFLICT,
+                "confirmation_required",
+                "Это изменение ослабляет защиту. Запросите код подтверждения, он покажется в окне, и введите его",
+            );
+        }
+        if !app.window.consume_confirm(sid, &confirm_code) {
+            return err(
+                StatusCode::FORBIDDEN,
+                "invalid_confirm_code",
+                "Код подтверждения неверный или истёк. Запросите новый",
+            );
+        }
+    }
+    if app.settings.set(s.clone()).is_err() {
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal",
+            "Не удалось сохранить настройки",
+        );
+    }
+    if s.ask_on_first_use != old.ask_on_first_use || s.bind_host != old.bind_host {
+        app.audit.daemon_event(
+            "settings",
+            &[(
+                "note",
+                json!(format!(
+                    "ask_on_first_use={} bind_host={}",
+                    s.ask_on_first_use, s.bind_host
+                )),
+            )],
+        );
+    }
+    json_resp(StatusCode::OK, &settings_json(app))
+}
+
+fn audit(app: &App, query: &str) -> Resp {
+    let mut since = None;
+    let mut limit = 200usize;
+    for (k, v) in query.split('&').filter_map(|p| p.split_once('=')) {
+        match k {
+            "since" if !v.is_empty() => {
+                let decoded = v
+                    .replace("%3A", ":")
+                    .replace("%3a", ":")
+                    .replace("%2B", "+")
+                    .replace("%2b", "+");
+                match parse_rfc3339(&decoded) {
+                    Some(t) => since = Some(t),
+                    None => {
+                        return err_field(
+                            StatusCode::BAD_REQUEST,
+                            "invalid_field",
+                            "since",
+                            "Время в формате 2026-12-12T10:00:00Z",
+                        );
+                    }
+                }
+            }
+            "limit" => match v.parse::<usize>() {
+                Ok(n) if n > 0 => limit = n.min(1000),
+                _ => {
+                    return err_field(
+                        StatusCode::BAD_REQUEST,
+                        "invalid_field",
+                        "limit",
+                        "Число от 1 до 1000",
+                    );
+                }
+            },
+            _ => {}
+        }
+    }
+    json_resp(
+        StatusCode::OK,
+        &json!({"events": app.audit.read(since, limit)}),
+    )
+}
+
+async fn unlock(app: &Arc<App>, req: Request<Incoming>, info: &SessionInfo) -> Resp {
+    let body = match read_body(req).await {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    #[derive(Deserialize)]
+    struct Tf {
+        provider: String,
+        code: Zeroizing<String>,
+    }
+    #[derive(Deserialize, Default)]
+    #[serde(default)]
+    struct B {
+        server: String,
+        email: String,
+        password: Option<Zeroizing<String>>,
+        twofactor: Option<Tf>,
+        retention_days: Option<u32>,
+        confirm_server_change: Option<bool>,
+    }
+    let b: B = match parse(&body) {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    drop(body);
+    // an address other than the saved one gets the master password: the user confirms it, and an agent's window
+    // cannot do that
+    {
+        let saved = app.settings.get().server;
+        let given = b.server.trim().trim_end_matches('/').to_lowercase();
+        if !given.is_empty()
+            && !saved.is_empty()
+            && given != saved.trim_end_matches('/').to_lowercase()
+        {
+            if info.opened_by_agent.is_some() {
+                return require_user_window(app, info)
+                    .err()
+                    .unwrap_or_else(|| err(StatusCode::FORBIDDEN, "forbidden", "Запрещено"));
+            }
+            if !b.confirm_server_change.unwrap_or(false) {
+                return err_field(
+                    StatusCode::CONFLICT,
+                    "confirmation_required",
+                    "server",
+                    &format!(
+                        "Пароль от хранилища будет отправлен на «{}», а сохранённый адрес сервера — «{}». Подтвердите смену адреса",
+                        b.server.trim(),
+                        saved
+                    ),
+                );
+            }
+        }
+    }
+    let tf = match b.twofactor {
+        Some(t) => match Factor::parse(&t.provider) {
+            Some(f) => Some((f, t.code)),
+            None => {
+                return err_field(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_field",
+                    "twofactor.provider",
+                    "Способ подтверждения: authenticator или email",
+                );
+            }
+        },
+        None => None,
+    };
+    let result = match b.password.filter(|p| !p.is_empty()) {
+        Some(password) => {
+            if let Err(wait) = app.unlock_limiter.hit(app.clock.now()) {
+                let mut r = err(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "rate_limited",
+                    &format!("Слишком много попыток ввода пароля. Подождите {wait} с и повторите"),
+                );
+                if let Ok(v) = HeaderValue::from_str(&wait.to_string()) {
+                    r.headers_mut().insert("retry-after", v);
+                }
+                return r;
+            }
+            let s = app.settings.get();
+            let server = if b.server.is_empty() {
+                s.server
+            } else {
+                b.server
+            };
+            let email = if b.email.is_empty() { s.email } else { b.email };
+            let retention_days = b.retention_days.unwrap_or(s.retention_days);
+            let first = app
+                .vault
+                .begin_unlock(UnlockRequest {
+                    server,
+                    email,
+                    password,
+                    retention_days,
+                })
+                .await;
+            match (first, tf) {
+                (Ok(UnlockOutcome::TwoFactor { .. }), Some((f, code))) => {
+                    app.vault.continue_unlock(f, code).await
+                }
+                (r, _) => r,
+            }
+        }
+        None => match tf {
+            Some((f, code)) => app.vault.continue_unlock(f, code).await,
+            None => {
+                return err_field(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_field",
+                    "password",
+                    "Введите пароль от хранилища",
+                );
+            }
+        },
+    };
+    match result {
+        Ok(UnlockOutcome::Unlocked { warning }) => json_resp(
+            StatusCode::OK,
+            &json!({"result": "unlocked", "warning": warning, "status": status_json(app, Some(info))}),
+        ),
+        Ok(UnlockOutcome::TwoFactor {
+            providers,
+            attempt,
+            retry,
+        }) => json_resp(
+            StatusCode::OK,
+            &json!({
+                "result": "twofactor_required",
+                "providers": providers,
+                "attempt": attempt,
+                "retry": retry,
+                "message": if retry { "Код не подошёл. Введите код ещё раз" } else { "Введите код подтверждения" },
+            }),
+        ),
+        Err(VaultError::AuthFailed) => {
+            app.audit.daemon_event(
+                "vault",
+                &[("note", json!("unlock_failed")), ("status", json!("error"))],
+            );
+            vault_err(&VaultError::AuthFailed)
+        }
+        Err(e) => vault_err(&e),
+    }
+}

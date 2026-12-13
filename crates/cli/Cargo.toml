@@ -1,0 +1,39 @@
+[package]
+name = "cli"
+description = "vaultwarden-mcp-broker terminal commands: unlock, watch, approve, log, decisions, settings, send and receive for machines without a screen"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+# Debug switches that read the environment (`VW_MCP_BROKER_ASSUME_TTY`, `VW_MCP_BROKER_SSH`). A release build has none of them.
+dev-env = ["daemon/dev-env"]
+
+[lints.rust]
+# Unsafe code is confined to `console` (the console modes and the width of the window on Windows).
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[dependencies]
+daemon = { path = "../daemon" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-util", "process", "time", "sync"] }
+serde_json = "1"
+zeroize = "1"
+base64 = { version = "0.23", default-features = false, features = ["std"] }
+rpassword = "7"
+aws-lc-rs = "1"
+argon2 = { version = "0.6", default-features = false, features = ["alloc", "zeroize"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console"] }
+
+[dev-dependencies]
+cli = { path = ".", features = ["dev-env"] }
+daemon = { path = "../daemon", features = ["dev-env"] }
+engine = { path = "../engine", features = ["testkit"] }
+vwclient = { path = "../vwclient", features = ["testkit"] }
+reqwest = { version = "0.13", default-features = false, features = ["json"] }

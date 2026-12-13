@@ -1,0 +1,46 @@
+name: Bug report
+description: Something does not work as described
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not post passwords, tokens, vault contents or audit logs with real names of items.
+        For a security problem use the private form: see SECURITY.md.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `vaultwarden-mcp-broker version`
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      placeholder: Windows 11 24H2
+    validations:
+      required: true
+  - type: input
+    id: server
+    attributes:
+      label: Vault server and version
+      placeholder: Vaultwarden 1.37.5
+  - type: input
+    id: agent
+    attributes:
+      label: Agent
+      placeholder: Claude Code, Codex, Qwen Code, ...
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what you saw instead
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Details
+      description: Text of the error, output of `vaultwarden-mcp-broker status`. Remove anything private.
+      render: text

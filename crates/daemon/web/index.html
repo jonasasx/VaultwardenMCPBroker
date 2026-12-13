@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vaultwarden MCP Broker</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main>
+<h1>Vaultwarden MCP Broker работает</h1>
+<p id="msg" role="status"></p>
+
+<section id="unlock-box" hidden>
+<h2>Разблокировать хранилище</h2>
+<form id="unlock-form" autocomplete="off">
+<label>Сервер Vaultwarden <input id="server" type="url" placeholder="https://vault.example.com" required></label>
+<label>Почта <input id="email" type="email" required></label>
+<label>Мастер-пароль <input id="password" type="password" autocomplete="current-password" required></label>
+<label>Срок хранения ключа
+<select id="retention"></select></label>
+<button type="submit">Разблокировать</button>
+</form>
+<form id="tf-form" autocomplete="off" hidden>
+<label>Способ подтверждения <select id="tf-provider"></select></label>
+<label>Код <input id="tf-code" inputmode="numeric" autocomplete="one-time-code"></label>
+<button type="button" id="tf-send" hidden>Отправить код на почту</button>
+<button type="submit">Подтвердить</button>
+</form>
+</section>
+
+<section id="unlocked-box" hidden>
+<h2>Хранилище разблокировано</h2>
+<p id="until"></p>
+<button id="lock-btn" type="button">Заблокировать</button>
+</section>
+
+<section id="approvals-box" hidden>
+<h2>Запросы на подтверждение</h2>
+<ul id="approvals"></ul>
+</section>
+</main>
+<script src="/app.js"></script>
+</body>
+</html>

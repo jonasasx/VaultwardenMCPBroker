@@ -1,0 +1,152 @@
+@import 'tailwindcss';
+
+@custom-variant dark (&:is(.dark *));
+
+/* Custom data-state variants, которые используют компоненты @base-ui/react. */
+@custom-variant data-open {
+  &:where([data-state='open']),
+  &:where([data-open]:not([data-open='false'])) {
+    @slot;
+  }
+}
+@custom-variant data-closed {
+  &:where([data-state='closed']),
+  &:where([data-closed]:not([data-closed='false'])) {
+    @slot;
+  }
+}
+@custom-variant data-disabled {
+  &:where([data-disabled='true']),
+  &:where([data-disabled]:not([data-disabled='false'])) {
+    @slot;
+  }
+}
+
+/* Токены темы: светлая — :root, тёмная — .dark. Компоненты берут только семантические токены
+   (bg-card, text-muted-foreground, bg-primary), литеральные цвета ломают тёмную тему. */
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-warning-strong: var(--warning-strong);
+  --color-info: var(--info);
+  --color-info-foreground: var(--info-foreground);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+:root {
+  color-scheme: light;
+  --background: #ffffff;
+  --foreground: #1f2328;
+  --card: #ffffff;
+  --card-foreground: #1f2328;
+  --primary: #1aa3ad;
+  --primary-foreground: #06232a;
+  --secondary: #eef1f4;
+  --secondary-foreground: #1f2328;
+  --muted: #f1f4f7;
+  --muted-foreground: #59636e;
+  --accent: #e9eef3;
+  --accent-foreground: #1f2328;
+  --destructive: #cf222e;
+  --destructive-foreground: #ffffff;
+  --success: #1a7f37;
+  --success-foreground: #ffffff;
+  --warning: #e5a54b;
+  --warning-foreground: #1f2328;
+  /* Текст предупреждения НА ФОНЕ, а не на заливке бейджа: #e5a54b на белом даёт 2,14:1.
+     Найдено повторным дизайн-ревью на объяснении, почему выключено применение по плану. */
+  --warning-strong: #8a5a04;
+  --info: #0969da;
+  --info-foreground: #ffffff;
+  --border: #d4dae0;
+  --input: #d4dae0;
+  --ring: #1aa3ad;
+  --radius: 0.5rem;
+}
+
+.dark {
+  color-scheme: dark;
+  --background: #0d1117;
+  --foreground: #e6edf3;
+  --card: #161b22;
+  --card-foreground: #e6edf3;
+  --primary: #4dc9d4;
+  --primary-foreground: #07242a;
+  --secondary: #21262d;
+  --secondary-foreground: #e6edf3;
+  --muted: #21262d;
+  --muted-foreground: #8b949e;
+  --accent: #1c2333;
+  --accent-foreground: #e6edf3;
+  --destructive: #f85149;
+  --destructive-foreground: #07242a;
+  --success: #3fb950;
+  --success-foreground: #07242a;
+  --warning: #e5a54b;
+  --warning-foreground: #0d1117;
+  /* В тёмной теме заливочный оттенок читается на фоне сам (8,2:1). */
+  --warning-strong: #e5a54b;
+  --info: #58a6ff;
+  --info-foreground: #07242a;
+  --border: #30363d;
+  --input: #30363d;
+  --ring: #4dc9d4;
+}
+
+@layer base {
+  html {
+    /* Скроллбар всегда резервирует свою полосу — иначе переход со страницы без скролла на
+       страницу со скроллом (или наоборот) сдвигает контент по горизонтали на ширину полосы. */
+    overflow-y: scroll;
+  }
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+  /* Tailwind v4 Preflight не ставит cursor:pointer на <button> (нативный дефолт браузера —
+     cursor:default) — без этого правила все кнопки, включая общий Button-компонент, показывают
+     обычную стрелку. Ссылки (<a>) уже получают pointer от браузера сами, здесь не тронуты.
+     [role="button"] — для кликабельных элементов не на <button> (см. ClinicLabel.tsx). */
+  button:not(:disabled),
+  [role='button']:not([aria-disabled='true']) {
+    cursor: pointer;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

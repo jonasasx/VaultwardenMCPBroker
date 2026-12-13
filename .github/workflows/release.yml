@@ -1,0 +1,551 @@
+# Release pipeline: build -> (optional code signing) -> publish.
+#
+#   git tag vX.Y.Z && git push origin vX.Y.Z      builds, then waits for approval in environment `release`
+#   Actions -> release -> Run workflow             dry run: everything except creating the GitHub Release
+#   weekly schedule / "refresh_manifest" input     re-signs latest.json with a new expiry (no new build)
+#
+# Layout of the jobs and where secrets live:
+#   build          no secrets. Builds the UI and the binary on every platform, checks `build-info` and the version.
+#   sign-windows   only when vars.WINDOWS_SIGNING == 'true'. Secrets of the Authenticode service.
+#   sign-macos     only when vars.MACOS_SIGNING == 'true'. Secrets of the Developer ID certificate and notarization.
+#   publish        UPDATE_SIGNING_KEY (the manifest signing key). Environment `release` (manual approval).
+#   refresh        UPDATE_SIGNING_KEY. Environment `release`, or vars.REFRESH_ENVIRONMENT for unattended runs.
+# The signing jobs and publish use the environment `release`; its protection rules (required reviewers,
+# deployment only from tags v*) are what stops an unreviewed branch from reaching the secrets.
+# This workflow never runs on pull requests and never checks out code from a fork.
+#
+# Names are not hard-coded: BIN_NAME (release file names), CARGO_BIN (the file cargo produces), CARGO_PACKAGE
+# and the repository come from repository variables and the GitHub context, so a rename or a transfer of the
+# repository needs no change here. See docs/releasing.md.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Tag, branch or commit to build (default: the ref the workflow is run from)"
+        required: false
+        default: ""
+        type: string
+      dry_run:
+        description: "Dry run: build, sign and verify, but do not create a GitHub Release"
+        required: false
+        default: true
+        type: boolean
+      refresh_manifest:
+        description: "Only re-sign latest.json of the latest release with a new expiry (no build)"
+        required: false
+        default: false
+        type: boolean
+  schedule:
+    # keeps latest.json of the latest release valid (it expires, see docs/releasing.md)
+    - cron: "23 4 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: false
+
+env:
+  BIN_NAME: ${{ vars.BIN_NAME || 'vaultwarden-mcp-broker' }}
+  CARGO_BIN: ${{ vars.CARGO_BIN || vars.BIN_NAME || 'vaultwarden-mcp-broker' }}
+  CARGO_PACKAGE: ${{ vars.CARGO_PACKAGE || 'broker' }}
+  REPO: ${{ github.repository }}
+  # keep in sync with ci.yml
+  RUST_TOOLCHAIN: "1.94.1"
+  NODE_VERSION: "22"
+  PYTHONDONTWRITEBYTECODE: "1"
+
+jobs:
+  build:
+    name: build (${{ matrix.target }})
+    if: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.refresh_manifest) }}
+    runs-on: ${{ matrix.runner }}
+    # Windows is the only supported platform for now. The other legs build (they do on the test stand) but
+    # their tests fail, so they are not trusted: a failed leg does not fail the release, its file is just
+    # left out of the manifest (docs/releasing.md lists the port work).
+    continue-on-error: ${{ matrix.experimental }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: windows-x64, runner: windows-latest, os: windows, arch: x64, ext: ".exe", experimental: false }
+          - { target: linux-x64, runner: ubuntu-22.04, os: linux, arch: x64, ext: "", experimental: true }
+          - { target: macos-arm64, runner: macos-15, os: macos, arch: arm64, ext: "", experimental: true }
+          # macos-13 and macos-14 are no longer offered; macos-15 is Apple silicon, macos-15-intel the Intel runner
+          - { target: macos-x64, runner: macos-15-intel, os: macos, arch: x64, ext: "", experimental: true }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch; the version comes from the input
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: release-${{ matrix.target }}
+
+      # The interface is embedded into the binary at build time (crates/daemon/build.rs).
+      - name: Build the UI
+        working-directory: ui
+        run: |
+          npm ci
+          npm run build
+
+      # Only this command makes a release build: -p, --locked, no --workspace/--all-targets/--features.
+      - name: Build the binary
+        run: cargo build --release --locked -p "$CARGO_PACKAGE"
+
+      - name: Check the build flavour and the version
+        env:
+          EXT: ${{ matrix.ext }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_REF: ${{ inputs.ref }}
+        run: |
+          bin="target/release/${CARGO_BIN}${EXT}"
+          test -f "$bin" || { echo "::error::$bin was not produced"; exit 1; }
+          flavour="$("$bin" build-info)"
+          echo "build-info: $flavour"
+          [ "$flavour" = release ] || { echo "::error::build-info must print 'release', got '$flavour'"; exit 1; }
+          version="$("$bin" version)"
+          echo "version: $version"
+          tag="$(bash release/resolve-tag.sh)"
+          if [ -n "$tag" ] && [ "$version" != "${tag#v}" ]; then
+            echo "::error::the binary reports version $version, the tag is $tag"
+            exit 1
+          fi
+
+      - name: Collect the artifact
+        env:
+          EXT: ${{ matrix.ext }}
+          OS_LABEL: ${{ matrix.os }}
+          ARCH_LABEL: ${{ matrix.arch }}
+        run: |
+          mkdir dist
+          name="${BIN_NAME}-${OS_LABEL}-${ARCH_LABEL}${EXT}"
+          cp "target/release/${CARGO_BIN}${EXT}" "dist/$name"
+          cd dist
+          if command -v sha256sum >/dev/null; then sha256sum "$name" > "$name.sha256"; else shasum -a 256 "$name" > "$name.sha256"; fi
+          cat "$name.sha256"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bin-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  sign-windows:
+    name: sign (windows)
+    needs: build
+    if: ${{ needs.build.result == 'success' && vars.WINDOWS_SIGNING == 'true' }}
+    runs-on: windows-latest
+    environment: release
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write # OIDC login to Azure, no long-lived secret
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bin-windows-x64
+          path: unsigned
+
+      # Azure Artifact Signing (formerly Trusted Signing). Needed: secrets AZURE_CLIENT_ID, AZURE_TENANT_ID,
+      # AZURE_SUBSCRIPTION_ID (app registration with a federated credential for this repository and the
+      # environment `release`); variables AZURE_SIGNING_ENDPOINT, AZURE_SIGNING_ACCOUNT, AZURE_SIGNING_PROFILE.
+      # For SignPath or a certificate on a token, replace the two steps below (docs/releasing.md).
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - uses: Azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          trusted-signing-account-name: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_SIGNING_PROFILE }}
+          files-folder: ${{ github.workspace }}\unsigned
+          files-folder-filter: exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+
+      - name: Check the signature
+        shell: pwsh
+        run: |
+          mkdir signed | Out-Null
+          Get-ChildItem unsigned -Filter *.exe | ForEach-Object {
+            $sig = Get-AuthenticodeSignature $_.FullName
+            if ($sig.Status -ne 'Valid') { throw "$($_.Name): Authenticode status $($sig.Status)" }
+            Write-Host "$($_.Name): signed by $($sig.SignerCertificate.Subject)"
+            Copy-Item $_.FullName signed
+          }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-windows
+          path: signed/*
+          if-no-files-found: error
+          retention-days: 7
+
+  sign-macos:
+    name: sign and notarize (macos)
+    needs: build
+    if: ${{ needs.build.result == 'success' && vars.MACOS_SIGNING == 'true' }}
+    runs-on: macos-15
+    environment: release
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: bin-macos-*
+          merge-multiple: true
+          path: unsigned
+
+      # Needed secrets: MACOS_CERT_P12_BASE64 (Developer ID Application certificate with its private key, .p12,
+      # base64), MACOS_CERT_PASSWORD, APPLE_API_KEY_P8 (App Store Connect API key, the .p8 text),
+      # APPLE_API_KEY_ID, APPLE_API_ISSUER. Variable MACOS_SIGNING_IDENTITY: "Developer ID Application: Name (TEAMID)".
+      - name: Sign and notarize
+        env:
+          CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          IDENTITY: ${{ vars.MACOS_SIGNING_IDENTITY }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(unsigned/*-macos-*)
+          files=("${files[@]/%.sha256/}")
+          [ ${#files[@]} -gt 0 ] || { echo "no macOS binaries to sign"; exit 0; }
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          keychain_pw="$(uuidgen)"
+          security create-keychain -p "$keychain_pw" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$keychain_pw" "$keychain"
+          echo "$CERT_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_pw" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          printf '%s' "$API_KEY_P8" > "$RUNNER_TEMP/api-key.p8"
+          mkdir signed
+          for f in "${files[@]}"; do
+            [[ "$f" == *.sha256 ]] && continue
+            name="$(basename "$f")"
+            cp "$f" "signed/$name"
+            codesign --force --options runtime --timestamp --sign "$IDENTITY" "signed/$name"
+            codesign --verify --strict --verbose=2 "signed/$name"
+            ditto -c -k --keepParent "signed/$name" "$RUNNER_TEMP/$name.zip"
+            xcrun notarytool submit "$RUNNER_TEMP/$name.zip" --key "$RUNNER_TEMP/api-key.p8" \
+              --key-id "$API_KEY_ID" --issuer "$API_ISSUER" --wait
+            # a bare executable cannot be stapled; Gatekeeper looks the ticket up online
+          done
+          rm -f "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP/api-key.p8"
+          security delete-keychain "$keychain"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-macos
+          path: signed/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: publish
+    needs: [build, sign-windows, sign-macos]
+    # Windows build ok (continue-on-error legs never fail `build`), and no signing job that was switched on failed.
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.sign-windows.result != 'failure' && needs.sign-macos.result != 'failure' }}
+    runs-on: ubuntu-latest
+    environment: release
+    timeout-minutes: 30
+    permissions:
+      contents: write # create the release and upload assets
+      id-token: write # provenance attestation
+      attestations: write
+    env:
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: release/requirements.txt
+
+      - run: pip install -r release/requirements.txt
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: bin-*
+          merge-multiple: true
+          path: unsigned
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: ${{ vars.WINDOWS_SIGNING == 'true' || vars.MACOS_SIGNING == 'true' }}
+        with:
+          pattern: signed-*
+          merge-multiple: true
+          path: signed
+
+      - name: Resolve the release (tag, version)
+        id: rel
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_REF: ${{ inputs.ref }}
+        run: |
+          tag="$(bash release/resolve-tag.sh)"
+          version="$(python -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["workspace"]["package"]["version"])')"
+          if [ -n "$tag" ] && [ "${tag#v}" != "$version" ]; then
+            echo "::error::tag $tag does not match the workspace version $version"
+            exit 1
+          fi
+          if [ "$DRY_RUN" != "true" ] && [ -z "$tag" ]; then
+            echo "::error::a real release needs a tag vX.Y.Z (run from a tag, or use dry_run)"
+            exit 1
+          fi
+          echo "tag=${tag:-v$version}" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "dry_run=$DRY_RUN tag=${tag:-<none>} version=$version"
+
+      # Integrity of the hand-over between jobs: every artifact still matches the hash taken where it was built.
+      # Linux and macOS builds are published only after their port is declared ready (docs/releasing.md):
+      # their tests fail today, so a file that merely compiled is not shipped to people.
+      - name: Check the build artifacts and assemble the release files
+        env:
+          PUBLISH_EXPERIMENTAL: ${{ vars.PUBLISH_EXPERIMENTAL }}
+        run: |
+          set -euo pipefail
+          (cd unsigned && for s in *.sha256; do sha256sum -c "$s"; done)
+          mkdir dist
+          find unsigned -type f ! -name '*.sha256' -exec cp {} dist/ \;
+          if [ "$PUBLISH_EXPERIMENTAL" != "true" ]; then
+            for f in dist/*-linux-* dist/*-macos-*; do
+              if [ -e "$f" ]; then echo "not published (port not ready): $(basename "$f")"; rm -f "$f"; fi
+            done
+          fi
+          if [ -d signed ]; then
+            for f in signed/*; do
+              name="$(basename "$f")"
+              test -f "unsigned/$name" || { echo "::error::signed file without a build: $f"; exit 1; }
+              if [ -f "dist/$name" ]; then cp "$f" dist/; fi
+            done
+          fi
+          ls -l dist
+          test -f "dist/${BIN_NAME}-windows-x64.exe"
+
+      - name: SHA256SUMS
+        run: |
+          cd dist
+          LC_ALL=C sha256sum "${BIN_NAME}"-* | LC_ALL=C sort -k2 > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Release notes
+        env:
+          TAG: ${{ steps.rel.outputs.tag }}
+          VERSION: ${{ steps.rel.outputs.version }}
+        run: |
+          set -euo pipefail
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then tip="$TAG"; else tip=HEAD; fi
+          prev="$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$tip^" 2>/dev/null || true)"
+          range="$tip"
+          if [ -n "$prev" ]; then range="$prev..$tip"; fi
+          # the changes alone go into the manifest, the whole text into the release page
+          git log --no-merges --pretty='- %s (%h)' "$range" | head -n 60 > changes.md
+          {
+            echo "## ${BIN_NAME} ${VERSION}"
+            echo
+            echo "### Changes"
+            cat changes.md
+            echo
+            echo "### Checksums (SHA-256)"
+            echo
+            echo '```text'
+            cat dist/SHA256SUMS
+            echo '```'
+            echo
+            echo "### Verify a download"
+            echo
+            echo '```text'
+            echo "gh attestation verify <file> --repo ${REPO}"
+            echo "sha256sum -c SHA256SUMS --ignore-missing"
+            echo "python release/verify_manifest.py latest.json --assets-dir <dir>   # signature, expiry, hashes"
+            echo '```'
+            echo
+            echo "Details: docs/releasing.md"
+          } > notes.md
+          cat notes.md
+
+      - name: Build the update manifest
+        env:
+          TAG: ${{ steps.rel.outputs.tag }}
+          VERSION: ${{ steps.rel.outputs.version }}
+        run: |
+          python release/make_manifest.py \
+            --artifacts-dir dist --bin-name "$BIN_NAME" --version "$VERSION" \
+            --base-url "https://github.com/${REPO}/releases/download/${TAG}" \
+            --notes-file changes.md --require windows-x86_64 \
+            --output dist/latest.json
+
+      # The key is available to this one step only.
+      - name: Sign the manifest
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: python release/sign_manifest.py dist/latest.json
+
+      # Verify exactly what the client will verify, against the public key committed to the repository
+      # (this also catches a signing secret that does not match the published key), then prove that the
+      # check really discriminates by feeding it a damaged copy.
+      - name: Verify the manifest and the files
+        run: |
+          set -euo pipefail
+          keys="${UPDATE_PUBLIC_KEYS_FILE:-release/update-public-keys.json}"
+          python release/verify_manifest.py dist/latest.json --keys "$keys" --assets-dir dist
+          mkdir damaged
+          cp dist/latest.json dist/latest.json.sig damaged/
+          sed -i '0,/"version"/s/"version"/"versio_"/' damaged/latest.json
+          if python release/verify_manifest.py damaged/latest.json --keys "$keys" 2>/dev/null; then
+            echo "::error::a damaged manifest was accepted"
+            exit 1
+          fi
+          echo "damaged manifest rejected, as expected"
+        env:
+          UPDATE_PUBLIC_KEYS_FILE: ${{ vars.UPDATE_PUBLIC_KEYS_FILE }}
+
+      # Attestations need a public repository (or a paid plan). SKIP_ATTESTATION=true is for a private test
+      # repository only; never set it on the real one.
+      - name: Attest build provenance
+        if: ${{ env.DRY_RUN != 'true' && vars.SKIP_ATTESTATION != 'true' }}
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/${{ env.BIN_NAME }}-*
+            dist/SHA256SUMS
+            dist/latest.json
+
+      - name: Keep the files of a dry run
+        if: ${{ env.DRY_RUN == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-dry-run
+          path: |
+            dist/*
+            notes.md
+          retention-days: 7
+
+      # Draft first, publish after every asset is uploaded: `releases/latest/download/latest.json` must never
+      # point at a half-uploaded release.
+      - name: Create the GitHub Release
+        if: ${{ env.DRY_RUN != 'true' }}
+        env:
+          TAG: ${{ steps.rel.outputs.tag }}
+          VERSION: ${{ steps.rel.outputs.version }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            echo "::error::release $TAG already exists; releases are immutable, cut a new version"
+            exit 1
+          fi
+          pre=()
+          if [[ "$VERSION" == *-* ]]; then pre=(--prerelease); else pre=(--latest); fi
+          gh release create "$TAG" dist/* --repo "$REPO" --verify-tag --draft \
+            --title "${BIN_NAME} ${VERSION}" --notes-file notes.md "${pre[@]}"
+          gh release edit "$TAG" --repo "$REPO" --draft=false
+
+      # Download what was published and run the client check on it.
+      - name: Verify the published release
+        if: ${{ env.DRY_RUN != 'true' }}
+        env:
+          TAG: ${{ steps.rel.outputs.tag }}
+          UPDATE_PUBLIC_KEYS_FILE: ${{ vars.UPDATE_PUBLIC_KEYS_FILE }}
+        run: |
+          set -euo pipefail
+          mkdir published
+          gh release download "$TAG" --repo "$REPO" --dir published
+          python release/verify_manifest.py published/latest.json \
+            --keys "${UPDATE_PUBLIC_KEYS_FILE:-release/update-public-keys.json}" --assets-dir published
+
+  refresh:
+    name: refresh manifest
+    if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.refresh_manifest) }}
+    runs-on: ubuntu-latest
+    # A weekly run needs no human: point REFRESH_ENVIRONMENT at an environment without reviewers that holds
+    # its own copy of UPDATE_SIGNING_KEY, or approve this job each time.
+    environment: ${{ vars.REFRESH_ENVIRONMENT || 'release' }}
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RENEW_WITHIN_DAYS: "45"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: release/requirements.txt
+
+      - run: pip install -r release/requirements.txt
+
+      - name: Re-sign latest.json of the latest release
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          UPDATE_PUBLIC_KEYS_FILE: ${{ vars.UPDATE_PUBLIC_KEYS_FILE }}
+          FORCE: ${{ github.event_name == 'workflow_dispatch' }}
+        run: |
+          set -euo pipefail
+          keys="${UPDATE_PUBLIC_KEYS_FILE:-release/update-public-keys.json}"
+          if ! tag="$(gh release view --repo "$REPO" --json tagName --jq .tagName 2>/dev/null)"; then
+            echo "no release yet, nothing to refresh"
+            exit 0
+          fi
+          mkdir current renewed
+          gh release download "$tag" --repo "$REPO" --pattern latest.json --pattern latest.json.sig --dir current
+          # the current manifest must be authentic, but may already be expired
+          report="$(python release/verify_manifest.py current/latest.json --keys "$keys" --ignore-expiry)"
+          echo "$report"
+          expires="$(echo "$report" | python -c 'import json,sys; print(json.load(sys.stdin)["expires_at"])')"
+          if [ "$FORCE" != "true" ] && [ "$(date -u -d "$expires" +%s)" -gt "$(date -u -d "+${RENEW_WITHIN_DAYS} days" +%s)" ]; then
+            echo "valid until $expires, more than ${RENEW_WITHIN_DAYS} days: nothing to do"
+            exit 0
+          fi
+          python release/make_manifest.py --refresh current/latest.json --output renewed/latest.json
+          python release/sign_manifest.py renewed/latest.json
+          python release/verify_manifest.py renewed/latest.json --keys "$keys"
+          gh release upload "$tag" renewed/latest.json renewed/latest.json.sig --repo "$REPO" --clobber
+          echo "latest.json of $tag renewed"

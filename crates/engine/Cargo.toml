@@ -1,0 +1,43 @@
+[package]
+name = "engine"
+description = "Engine of the Vaultwarden MCP broker: placeholders, output scrubbing, approvals, audit, http_request/exec/write_file tools, MCP server and wrap shell"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+# Test helpers (HTTP test server, JSON-RPC process client, fixtures) shared by the tests of `engine` and `broker`.
+testkit = []
+# Debug switches that read the environment (`BROKER_BASH`). A release build has none of them.
+dev-env = []
+
+[lints.rust]
+# Unsafe code is confined to `proc` (Job Object / process groups); see the module comment there.
+unsafe_code = "deny"
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-util", "io-std", "process", "sync", "time", "net", "fs", "signal"] }
+tokio-util = { version = "0.7", default-features = false }
+async-trait = "0.1"
+aho-corasick = "1"
+zeroize = "1"
+sha2 = "0.11"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "system-proxy"] }
+dunce = "1"
+url = "2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_JobObjects", "Win32_System_Threading"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+engine = { path = ".", features = ["testkit", "dev-env"] }
+tokio-util = { version = "0.7", default-features = false }

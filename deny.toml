@@ -1,0 +1,46 @@
+# cargo-deny policy: advisories, licences, sources, duplicate versions.
+# Run: cargo deny check
+
+[graph]
+all-features = false
+
+[advisories]
+# Unmaintained crates reached through the OS keyring backend are reported, not blocking.
+unmaintained = "workspace"
+yanked = "deny"
+ignore = []
+
+[licenses]
+version = 2
+confidence-threshold = 0.9
+unused-allowed-license = "allow"
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "MPL-2.0",
+    "Zlib",
+    "CC0-1.0",
+    # Mozilla root certificate data in webpki-root-certs (via reqwest)
+    "CDLA-Permissive-2.0",
+]
+
+[licenses.private]
+# the workspace crates are not published to a registry
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

@@ -1,0 +1,2 @@
+# Scripts and the signed manifest must keep LF line endings on every platform (a CRLF breaks bash scripts).
+* text eol=lf

@@ -1,0 +1,123 @@
+import { useEffect, useState } from 'react';
+import { BrowserRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { PageSkeleton } from '@/components/Skeleton';
+import { ErrorState, Notice } from '@/components/StateViews';
+import SiteHeader from '@/components/SiteHeader';
+import { GlobalBanners } from '@/components/GlobalBanners';
+import { SessionProblem } from '@/components/SessionProblem';
+import { MSG_UNAUTHORIZED, type ApiError } from '@/lib/api';
+import { bootstrapSession, type Boot } from '@/lib/session';
+import { StatusProvider, useStatus } from '@/lib/StatusContext';
+import HomePage from '@/pages/HomePage';
+import JournalPage from '@/pages/JournalPage';
+import KitPage from '@/pages/KitPage';
+import PermissionsPage from '@/pages/PermissionsPage';
+import SettingsPage from '@/pages/SettingsPage';
+import WizardPage from '@/pages/WizardPage';
+
+export default function App() {
+  return (
+    <BrowserRouter>
+      <Routes>
+        {/* витрина кита не требует брокера */}
+        <Route path="/kit" element={<KitShell />} />
+        <Route path="*" element={<Window />} />
+      </Routes>
+    </BrowserRouter>
+  );
+}
+
+function KitShell() {
+  return (
+    <>
+      <SiteHeader pending={0} showNav={false} />
+      <KitPage />
+    </>
+  );
+}
+
+/** Окно управления: вход по токену из адреса, затем опрос состояния. */
+function Window() {
+  const [boot] = useState<Boot>(() => bootstrapSession());
+  const [exchange, setExchange] = useState<{ done: boolean; error: ApiError | null }>({ done: false, error: null });
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    let alive = true;
+    void boot.ready.then((error) => alive && setExchange({ done: true, error }));
+    return () => {
+      alive = false;
+    };
+  }, [boot]);
+
+  if (!exchange.done) {
+    return (
+      <>
+        <SiteHeader pending={0} showNav={false} />
+        <main className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6">
+          <PageSkeleton label="Открываем окно…" />
+        </main>
+      </>
+    );
+  }
+  if (exchange.error) {
+    return (
+      <>
+        <SiteHeader pending={0} showNav={false} />
+        <SessionProblem title="Окно не открылось" message={exchange.error.message} />
+      </>
+    );
+  }
+  return (
+    <StatusProvider key={attempt}>
+      <Shell view={boot.view} onRetry={() => setAttempt((n) => n + 1)} />
+    </StatusProvider>
+  );
+}
+
+function Shell({ view, onRetry }: { view: Parameters<typeof HomePage>[0]['view']; onRetry: () => void }) {
+  const { status, error, loading, unauthorized, refresh } = useStatus();
+  const loc = useLocation();
+  const wizard = loc.pathname === '/setup';
+
+  if (unauthorized) {
+    return (
+      <>
+        <SiteHeader pending={0} showNav={false} />
+        <SessionProblem title="Окно устарело" message={MSG_UNAUTHORIZED} onRetry={onRetry} />
+      </>
+    );
+  }
+  if (!status) {
+    return (
+      <>
+        <SiteHeader pending={0} showNav={false} />
+        <main className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6">
+          {loading ? <PageSkeleton /> : <ErrorState message={error?.message ?? 'Не удалось получить состояние брокера'} onRetry={() => void refresh()} />}
+        </main>
+      </>
+    );
+  }
+  return (
+    <>
+      <SiteHeader pending={status.pending_approvals} showNav={!wizard} locked={status.state === 'locked' && status.configured} />
+      <GlobalBanners />
+      {error && (
+        <div className="mx-auto w-full max-w-6xl px-4 pt-4 sm:px-6" data-testid="offline-banner">
+          <Notice tone="warning">
+            {error.message}
+            {/[.!?]$/.test(error.message) ? '' : '.'} Повторяем попытку каждые 3 секунды, показаны последние известные данные.
+          </Notice>
+        </div>
+      )}
+      <Routes>
+        <Route path="/" element={<HomePage view={view} />} />
+        <Route path="/setup" element={<WizardPage />} />
+        <Route path="/log" element={<JournalPage />} />
+        <Route path="/permissions" element={<PermissionsPage />} />
+        <Route path="/settings" element={<SettingsPage />} />
+        <Route path="*" element={<HomePage view="status" />} />
+      </Routes>
+    </>
+  );
+}

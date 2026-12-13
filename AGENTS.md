@@ -1,0 +1,54 @@
+# AGENTS.md
+
+Instructions for AI coding agents (and a quick map for people) working in this repository.
+
+## What this is
+
+`vaultwarden-mcp-broker`: a single Rust binary that lets AI agents use passwords and tokens from a Vaultwarden vault without seeing them. The agent writes placeholders such as `{{vw:item:field}}`; the broker substitutes the value at the last step and scrubs it from the output. Windows is the supported platform; Linux and macOS are being ported.
+
+## Layout
+
+Cargo workspace, crates in `crates/`:
+
+| Crate | Role |
+|---|---|
+| `vwclient` | Vaultwarden/Bitwarden protocol client: login, KDF, decryption, sync. No `bw` CLI. `forbid(unsafe_code)`. |
+| `engine` | Placeholders, output scrubbing, approvals, audit, the tools `http_request`, `exec`, `write_file`, the MCP server and the `wrap` shell for other MCP servers. |
+| `daemon` | Holds the unlocked vault and its key lifetime, the policy gate, approvals, IPC for clients, the management window over HTTP on 127.0.0.1. |
+| `cli` | Terminal commands for machines without a screen: `unlock`, `watch`, `approvals`, `approve`, `log`, `decisions`, `settings`, `send`, `receive`. |
+| `installer` | Per-user installation without administrator rights: copy, autostart, uninstall entry, Start menu shortcut, connecting agents through their CLIs, wrapping, update checks. |
+| `broker` | The binary `vaultwarden-mcp-broker` (subcommands `mcp`, `wrap`, `daemon`, `setup`, `update`, `uninstall`, `agents`, the terminal commands). |
+
+Other directories: `ui/` (React 19 + Vite + Tailwind v4, the management window; the daemon embeds `ui/dist`), `release/` (manifest signing and verification scripts, public keys), `docs/` (design and operation notes; currently in Russian, except `releasing.md`), `assets/icon/`, `.github/workflows/` (CI and release).
+
+## Commands
+
+```text
+cd ui && npm ci && npm run build                       # needed before building the daemon with the real window
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --no-fail-fast                  # takes minutes; installer tests need the examples built by the workspace run
+cd ui && npm run lint && npm test                      # UI checks; npm run e2e for Playwright against the mock daemon
+python -m unittest discover -s release/tests -v        # release scripts (pip install -r release/requirements.txt)
+cargo build --release --locked -p broker               # the only way to build a release binary
+```
+
+Use a separate target directory if other builds run on the machine (`CARGO_TARGET_DIR`). Temporary files of the tests go to `VW_MCP_BROKER_TMP`, by default a folder in the system temp directory.
+
+## Security rules
+
+- A secret value never goes into a log, an error text, the audit trail, a parent environment variable or a file. Use the zeroizing types; their `Debug` and `Display` print `[REDACTED]`.
+- Do not add real secrets, accounts, hosts or personal data to code, tests, docs or fixtures. Use `example.com`, `vault.example.test` and obviously fake values.
+- Tests do not use a real Vaultwarden. Live tests are behind the `live` feature and are run by a human who types the password.
+- Never build a release binary with `--workspace`, `--all-targets` or `--features`: the `dev-env` feature enables debug environment switches (`VW_MCP_BROKER_*`) that a shipped binary must not read. `build-info` must print `release`.
+- Do not weaken a protection (host binding, approval on first use, output scrubbing, window-opening checks, path deny lists of `write_file`) without a test that fails when the protection is removed, and a note in `docs/`.
+- Keep `unsafe` confined to the existing modules (`cli/src/term.rs`, `daemon/src/sys.rs`, `engine/src/proc.rs`, `engine/src/ownacl.rs`, `installer/src/console.rs`, `installer/src/shortcut.rs`), each block with a `SAFETY` comment. `vwclient` and `broker` forbid it, the other crates deny it by default.
+- The code that talks to the operating system is Windows-first; mark platform-specific code with `cfg` and keep other platforms compiling.
+- Do not start or install anything on the user's real machine from tests: installer tests use sandbox directories, a test registry root and fake agent CLIs.
+
+## Conventions
+
+- Rust edition 2024. Lints are strict (`clippy -D warnings`); no `unwrap`/`expect` in library code of `vwclient`.
+- User-facing texts in the window and in agent-facing error messages follow `docs/ui-glossary.md`.
+- Commit messages: English, short imperative first line. Do not add co-author trailers for tools.
+- Keep changes small and tested. Update `docs/` when behaviour or the contract of the window API (`docs/daemon-api.md`) changes.

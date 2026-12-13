@@ -1,0 +1,50 @@
+[package]
+name = "installer"
+description = "vaultwarden-mcp-broker installer: copies the program, autostart, uninstall entry, connects agents through their official CLIs"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+# Debug switches that read the environment (`VW_MCP_BROKER_INSTALL_DIR`, `_HOME`, `_CLI_PATH`, `_REGISTRY_ROOT`,
+# `_DATA_DIR`, `_START_MENU_DIR`, `_NO_BROWSER`, `_RELEASE_PUBKEY`). A release build has none of them.
+dev-env = ["daemon/dev-env"]
+
+[lints.rust]
+# Unsafe code is confined to `console` (console attach and message box) and `shortcut` (COM calls of the shell).
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[dependencies]
+daemon = { path = "../daemon" }
+async-trait = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.9"
+sha2 = "0.11"
+aws-lc-rs = "1"
+dunce = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.55"
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Console",
+    "Win32_UI_WindowsAndMessaging",
+] }
+# COM wrappers for the shortcut (`IShellLink`, `IPersistFile`); the rest of the crate uses `windows-sys`.
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_UI_Shell",
+] }
+
+[dev-dependencies]
+installer = { path = ".", features = ["dev-env"] }
+engine = { path = "../engine", features = ["testkit"] }
