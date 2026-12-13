@@ -117,6 +117,11 @@ jobs:
           cargo_home="$(win "${CARGO_HOME:-$HOME/.cargo}")"
           rustup_home="$(win "${RUSTUP_HOME:-$HOME/.rustup}")"
           export RUSTFLAGS="--remap-path-prefix=${ws}=/build --remap-path-prefix=${cargo_home}=/cargo --remap-path-prefix=${rustup_home}=/rustup"
+          if [ "$RUNNER_OS" = Windows ]; then
+            # the C sources of aws-lc print their path in assertions (__FILE__): cl.exe trims a prefix from it
+            export CFLAGS="/d1trimfile:${ws} /d1trimfile:${cargo_home} /d1trimfile:${rustup_home}"
+            export CXXFLAGS="$CFLAGS"
+          fi
           cargo build --release --locked -p "$CARGO_PACKAGE"
 
       - name: No build paths in the binary
