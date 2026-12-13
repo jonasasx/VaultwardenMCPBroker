@@ -190,7 +190,7 @@ async fn restart_restores_without_password() {
         );
         assert!(e.fake.calls("/identity/connect/token") > tokens, "{how}");
         // and the value is really reachable
-        let item = e.app().vault.find_item("spike-broker-test").await.unwrap();
+        let item = e.app().vault.find_item("test-item").await.unwrap();
         let s = e.app().vault.field(&item, "password").unwrap();
         assert_eq!(s.expose(), b"pw-VALUE-1");
     }
@@ -216,7 +216,7 @@ async fn expiry_wipes_memory_and_disk() {
     assert!(!session_file(&e).exists(), "the stored key is gone");
     assert!(!e.data_dir().join("session.entropy").exists());
     assert!(matches!(
-        e.app().vault.find_item("spike-broker-test").await,
+        e.app().vault.find_item("test-item").await,
         Err(daemon::vault::VaultError::Locked)
     ));
 
@@ -243,7 +243,7 @@ async fn expiry_applies_even_without_the_timer() {
     e.clock.advance(Duration::from_secs(25 * 3600));
     // no tick: the first use notices
     assert!(matches!(
-        e.app().vault.find_item("spike-broker-test").await,
+        e.app().vault.find_item("test-item").await,
         Err(daemon::vault::VaultError::Locked)
     ));
     assert!(!session_file(&e).exists());

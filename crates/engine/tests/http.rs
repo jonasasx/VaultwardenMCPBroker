@@ -20,32 +20,32 @@ async fn bearer_basic_query_json() {
     let cases = [
         (
             "bearer",
-            json!({"method": "GET", "url": format!("{a}/bearer"), "headers": {"Authorization": "Bearer {{vw:spike:token}}"}}),
+            json!({"method": "GET", "url": format!("{a}/bearer"), "headers": {"Authorization": "Bearer {{vw:sample-item:token}}"}}),
             r#""ok":"bearer""#,
         ),
         (
             "basic",
-            json!({"method": "GET", "url": format!("{a}/basic"), "basic_auth": {"username": "{{vw:spike:login}}", "password": "{{vw:spike}}"}}),
+            json!({"method": "GET", "url": format!("{a}/basic"), "basic_auth": {"username": "{{vw:sample-item:login}}", "password": "{{vw:sample-item}}"}}),
             r#""ok":"basic""#,
         ),
         (
             "query-in-url",
-            json!({"method": "GET", "url": format!("{a}/query?token={{{{vw:spike:token}}}}")}),
+            json!({"method": "GET", "url": format!("{a}/query?token={{{{vw:sample-item:token}}}}")}),
             r#""ok":"query""#,
         ),
         (
             "query-arg",
-            json!({"method": "GET", "url": format!("{a}/query"), "query": {"token": "{{vw:spike:token}}"}}),
+            json!({"method": "GET", "url": format!("{a}/query"), "query": {"token": "{{vw:sample-item:token}}"}}),
             r#""ok":"query""#,
         ),
         (
             "json",
-            json!({"method": "POST", "url": format!("{a}/json"), "json": {"user": "{{vw:spike:login}}", "nested": [{"password": "{{vw:spike}}"}], "password": "{{vw:spike}}"}}),
+            json!({"method": "POST", "url": format!("{a}/json"), "json": {"user": "{{vw:sample-item:login}}", "nested": [{"password": "{{vw:sample-item}}"}], "password": "{{vw:sample-item}}"}}),
             r#""ok":"json""#,
         ),
         (
             "special-header",
-            json!({"method": "GET", "url": format!("{a}/special"), "headers": {"X-V": "{{vw:spike:special}}"}}),
+            json!({"method": "GET", "url": format!("{a}/special"), "headers": {"X-V": "{{vw:sample-item:special}}"}}),
             r#""ok":"special""#,
         ),
     ];
@@ -60,7 +60,7 @@ async fn bearer_basic_query_json() {
     }
     // the login is not a secret and stays visible; the password is hidden
     let (text, _) = x
-        .call("http_request", json!({"method": "POST", "url": format!("{a}/echo"), "json": {"who": "{{vw:spike:login}}", "pw": "{{vw:spike}}"}}))
+        .call("http_request", json!({"method": "POST", "url": format!("{a}/echo"), "json": {"who": "{{vw:sample-item:login}}", "pw": "{{vw:sample-item}}"}}))
         .await;
     assert!(
         text.contains(T_LOGIN),
@@ -91,8 +91,8 @@ async fn echo_in_nine_encodings() {
     let (text, is_err) = x
         .call(
             "http_request",
-            json!({"method": "GET", "url": format!("{}/echo", x.srv.a_url), "query": {"token": "{{vw:spike:token}}"},
-                   "headers": {"Authorization": "Bearer {{vw:spike:token}}", "X-P": "{{vw:spike}}"}}),
+            json!({"method": "GET", "url": format!("{}/echo", x.srv.a_url), "query": {"token": "{{vw:sample-item:token}}"},
+                   "headers": {"Authorization": "Bearer {{vw:sample-item:token}}", "X-P": "{{vw:sample-item}}"}}),
         )
         .await;
     assert!(!is_err, "{text}");
@@ -106,7 +106,7 @@ async fn echo_in_nine_encodings() {
         }
     }
     assert!(
-        text.contains("[REDACTED:spike:token]"),
+        text.contains("[REDACTED:sample-item:token]"),
         "no mask: {}",
         trunc(&text, 200)
     );
@@ -125,7 +125,7 @@ async fn redirects() {
         .call(
             "http_request",
             json!({"method": "GET", "url": format!("{a}/redirect-other"),
-                   "headers": {"Authorization": "Bearer {{vw:spike:token}}", "X-Api-Key": "{{vw:spike:token}}", "Cookie": "a=b", "X-Custom": "{{vw:spike:token}}"}}),
+                   "headers": {"Authorization": "Bearer {{vw:sample-item:token}}", "X-Api-Key": "{{vw:sample-item:token}}", "Cookie": "a=b", "X-Custom": "{{vw:sample-item:token}}"}}),
         )
         .await;
     assert!(!is_err, "{text}");
@@ -149,7 +149,7 @@ async fn redirects() {
     }
     // the same origin keeps the header
     let (text, _) = x
-        .call("http_request", json!({"method": "GET", "url": format!("{a}/redirect-same"), "headers": {"Authorization": "Bearer {{vw:spike:token}}"}}))
+        .call("http_request", json!({"method": "GET", "url": format!("{a}/redirect-same"), "headers": {"Authorization": "Bearer {{vw:sample-item:token}}"}}))
         .await;
     assert!(
         squash(&text).contains(r#""ok":"bearer""#),
@@ -158,7 +158,7 @@ async fn redirects() {
     // a 307 to another origin with a secret body is not followed
     let before = x.srv.log_for("B");
     let (text, _) = x
-        .call("http_request", json!({"method": "POST", "url": format!("{a}/redirect-other-307"), "json": {"password": "{{vw:spike}}"}}))
+        .call("http_request", json!({"method": "POST", "url": format!("{a}/redirect-other-307"), "json": {"password": "{{vw:sample-item}}"}}))
         .await;
     assert_eq!(
         x.srv.log_for("B"),
@@ -175,12 +175,12 @@ async fn limits_and_errors() {
     let a = x.srv.a_url.clone();
     // big answer: the token at the start is scrubbed, the body is cut
     let (text, is_err) = x
-        .call("http_request", json!({"method": "GET", "url": format!("{a}/big?kb=5120"), "headers": {"X-T": "{{vw:spike:token}}"}, "max_bytes": 50000}))
+        .call("http_request", json!({"method": "GET", "url": format!("{a}/big?kb=5120"), "headers": {"X-T": "{{vw:sample-item:token}}"}, "max_bytes": 50000}))
         .await;
     assert!(
         !is_err
             && text.contains(r#""truncated": true"#)
-            && text.contains("[REDACTED:spike:token]")
+            && text.contains("[REDACTED:sample-item:token]")
             && !text.contains(T_TOKEN),
         "big: {is_err} {}",
         trunc(&text, 200)
@@ -200,7 +200,7 @@ async fn limits_and_errors() {
     // timeout
     let t0 = Instant::now();
     let (text, is_err) = x
-        .call("http_request", json!({"method": "GET", "url": format!("{a}/slow?ms=5000"), "timeout_ms": 700, "headers": {"X-T": "{{vw:spike:token}}"}}))
+        .call("http_request", json!({"method": "GET", "url": format!("{a}/slow?ms=5000"), "timeout_ms": 700, "headers": {"X-T": "{{vw:sample-item:token}}"}}))
         .await;
     assert!(
         is_err && text.contains("таймаут") && t0.elapsed() < Duration::from_secs(3),
@@ -210,12 +210,12 @@ async fn limits_and_errors() {
     // unknown record and field: the same text without names, no request goes out
     let n = x.srv.log().len();
     let (t1, e1) = x.call("http_request", json!({"method": "GET", "url": format!("{a}/bearer"), "headers": {"Authorization": "Bearer {{vw:нет-такой-записи}}"}})).await;
-    let (t2, e2) = x.call("http_request", json!({"method": "GET", "url": format!("{a}/bearer"), "headers": {"Authorization": "Bearer {{vw:spike:нет-поля}}"}})).await;
+    let (t2, e2) = x.call("http_request", json!({"method": "GET", "url": format!("{a}/bearer"), "headers": {"Authorization": "Bearer {{vw:sample-item:нет-поля}}"}})).await;
     assert!(
         e1 && e2
             && !t1.contains("нет-такой-записи")
             && !t2.contains("нет-поля")
-            && !t2.contains("spike"),
+            && !t2.contains("sample-item"),
         "unknown: {t1:?} {t2:?}"
     );
     assert_eq!(
@@ -232,7 +232,7 @@ async fn limits_and_errors() {
     let (text, is_err) = x
         .call(
             "http_request",
-            json!({"method": "GET", "url": "http://{{vw:spike:token}}.evil.example/"}),
+            json!({"method": "GET", "url": "http://{{vw:sample-item:token}}.evil.example/"}),
         )
         .await;
     assert!(is_err && text.contains("хосте"), "host placeholder: {text}");
@@ -240,7 +240,7 @@ async fn limits_and_errors() {
     let (text, is_err) = x
         .call(
             "http_request",
-            json!({"method": "GET", "url": "http://127.0.0.1:1/q?token={{vw:spike:token}}"}),
+            json!({"method": "GET", "url": "http://127.0.0.1:1/q?token={{vw:sample-item:token}}"}),
         )
         .await;
     require_no_leak("bound host", &text);
@@ -289,7 +289,7 @@ async fn parallel_20() {
         let x = Arc::clone(&x);
         set.spawn(async move {
             let (text, is_err) = x
-                .call("http_request", json!({"method": "GET", "url": format!("{}/n?i={i}", x.srv.a_url), "headers": {"Authorization": "Bearer {{vw:spike:token}}"}}))
+                .call("http_request", json!({"method": "GET", "url": format!("{}/n?i={i}", x.srv.a_url), "headers": {"Authorization": "Bearer {{vw:sample-item:token}}"}}))
                 .await;
             let body = text.split("--- body ---\n").nth(1).unwrap_or("");
             let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
@@ -328,7 +328,7 @@ async fn host_binding() {
     );
     // a matching URI: no question
     let (text, is_err) = x
-        .call("http_request", json!({"method": "GET", "url": format!("{}/seen", x.srv.b_url), "headers": {"Authorization": "Bearer {{vw:spike:token}}"}}))
+        .call("http_request", json!({"method": "GET", "url": format!("{}/seen", x.srv.b_url), "headers": {"Authorization": "Bearer {{vw:sample-item:token}}"}}))
         .await;
     assert!(
         !is_err && x.approver.count() == 0,
@@ -358,7 +358,7 @@ async fn no_uri_asks_the_approver() {
         no_uri: true,
         ..TOpt::default()
     });
-    let args = json!({"method": "GET", "url": format!("{}/bearer", x.srv.a_url), "headers": {"Authorization": "Bearer {{vw:spike:token}}"}});
+    let args = json!({"method": "GET", "url": format!("{}/bearer", x.srv.a_url), "headers": {"Authorization": "Bearer {{vw:sample-item:token}}"}});
     // allow_once: asked every time
     x.approver.set_decision(Decision::AllowOnce);
     for _ in 0..2 {
@@ -370,7 +370,7 @@ async fn no_uri_asks_the_approver() {
     let host = host_of(&x.srv.a_url);
     assert!(
         rq.client == "test-agent"
-            && rq.item == "spike"
+            && rq.item == "sample-item"
             && rq.action == ACTION_HTTP
             && rq.host == host
             && rq.scope == format!("http:{host}"),
@@ -383,7 +383,7 @@ async fn no_uri_asks_the_approver() {
         x.call("http_request", args.clone()).await;
     }
     assert_eq!(x.approver.count(), 1, "allow_always");
-    x.call("http_request", json!({"method": "GET", "url": format!("{}/seen", x.srv.b_url), "headers": {"X-T": "{{vw:spike:token}}"}})).await;
+    x.call("http_request", json!({"method": "GET", "url": format!("{}/seen", x.srv.b_url), "headers": {"X-T": "{{vw:sample-item:token}}"}})).await;
     assert_eq!(x.approver.count(), 2, "another host must be asked");
     // deny: nothing goes out
     let z = TEnv::with(&TOpt {
@@ -392,7 +392,7 @@ async fn no_uri_asks_the_approver() {
         ..TOpt::default()
     });
     z.approver.set_decision(Decision::Deny);
-    let args = json!({"method": "GET", "url": format!("{}/bearer", z.srv.a_url), "headers": {"Authorization": "Bearer {{vw:spike:token}}"}});
+    let args = json!({"method": "GET", "url": format!("{}/bearer", z.srv.a_url), "headers": {"Authorization": "Bearer {{vw:sample-item:token}}"}});
     let (text, is_err) = z.call("http_request", args.clone()).await;
     assert!(
         is_err && text.contains("не разрешил") && z.srv.log().is_empty(),

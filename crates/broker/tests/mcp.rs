@@ -103,7 +103,7 @@ fn tools_end_to_end_and_audit() {
     let a = &srv.a_url;
     let (text, is_err) = c.client.call_tool(
         "http_request",
-        &json!({"method": "GET", "url": format!("{a}/bearer"), "headers": {"Authorization": "Bearer {{vw:spike:token}}"}}),
+        &json!({"method": "GET", "url": format!("{a}/bearer"), "headers": {"Authorization": "Bearer {{vw:sample-item:token}}"}}),
     );
     assert!(
         !is_err && text.contains(r#""ok":"bearer""#),
@@ -111,7 +111,7 @@ fn tools_end_to_end_and_audit() {
     );
     let (text, is_err) = c.client.call_tool(
         "exec",
-        &json!({"shell": "bash", "command": format!("curl -s -H \"Authorization: Bearer {{{{vw:spike:token}}}}\" {a}/bearer")}),
+        &json!({"shell": "bash", "command": format!("curl -s -H \"Authorization: Bearer {{{{vw:sample-item:token}}}}\" {a}/bearer")}),
     );
     assert!(
         !is_err && text.contains(r#"{"ok":"bearer"}"#),
@@ -120,7 +120,7 @@ fn tools_end_to_end_and_audit() {
     let p = c.dir.join("f.env");
     let (text, is_err) = c.client.call_tool(
         "write_file",
-        &json!({"path": p, "template": "T={{vw:spike:token}}"}),
+        &json!({"path": p, "template": "T={{vw:sample-item:token}}"}),
     );
     assert!(!is_err, "write_file: {text}");
     assert_eq!(std::fs::read_to_string(&p).unwrap(), format!("T={T_TOKEN}"));
@@ -150,7 +150,7 @@ fn tools_end_to_end_and_audit() {
             && e["method"] == "GET"
             && e["host"] == host_of(a)
             && e["path"] == "/bearer"
-            && e["placeholders"] == json!(["spike:token"])
+            && e["placeholders"] == json!(["sample-item:token"])
             && e["decision"] == "uri_match"
             && e["http_status"] == 200,
         "http_request event: {e}"
@@ -160,7 +160,7 @@ fn tools_end_to_end_and_audit() {
     c2.client.initialize();
     let (text, is_err) = c2.client.call_tool(
         "exec",
-        &json!({"shell": "bash", "command": "true \"{{vw:spike:token}}\""}),
+        &json!({"shell": "bash", "command": "true \"{{vw:sample-item:token}}\""}),
     );
     assert!(
         is_err && text.contains("не разрешил"),
@@ -176,7 +176,7 @@ fn large_message_and_cancel() {
     let big = "A".repeat(2 << 20);
     let (text, is_err) = c.client.call_tool(
         "http_request",
-        &json!({"method": "POST", "url": format!("{}/echo", srv.a_url), "body": format!("{big}{{{{vw:spike:token}}}}"), "max_bytes": 1000}),
+        &json!({"method": "POST", "url": format!("{}/echo", srv.a_url), "body": format!("{big}{{{{vw:sample-item:token}}}}"), "max_bytes": 1000}),
     );
     assert!(
         !is_err && text.contains(r#""status": 200"#),
@@ -226,7 +226,7 @@ fn plain_bash_does_not_substitute() {
         return;
     }
     let script = format!(
-        "curl -s -H \"Authorization: Bearer {{{{vw:spike:token}}}}\" {a}/bearer; curl -s -u '{{{{vw:spike:login}}}}:{{{{vw:spike}}}}' {a}/basic",
+        "curl -s -H \"Authorization: Bearer {{{{vw:sample-item:token}}}}\" {a}/bearer; curl -s -u '{{{{vw:sample-item:login}}}}:{{{{vw:sample-item}}}}' {a}/basic",
         a = srv.a_url
     );
     let out = std::process::Command::new(&bash)
@@ -239,7 +239,7 @@ fn plain_bash_does_not_substitute() {
     assert_eq!(logs.len(), 2, "requests: {out}");
     assert_eq!(
         logs[0].header("authorization"),
-        Some("Bearer {{vw:spike:token}}"),
+        Some("Bearer {{vw:sample-item:token}}"),
         "the literal must reach the server as is"
     );
     assert!(
@@ -297,7 +297,7 @@ fn reduced_environment() {
     c.initialize();
     let (text, is_err) = c.call_tool(
         "exec",
-        &json!({"shell": "powershell", "command": format!("curl.exe -s -H \"Authorization: Bearer {{{{vw:spike:token}}}}\" {}/bearer", srv.a_url)}),
+        &json!({"shell": "powershell", "command": format!("curl.exe -s -H \"Authorization: Bearer {{{{vw:sample-item:token}}}}\" {}/bearer", srv.a_url)}),
     );
     assert!(
         !is_err && text.contains(r#"{"ok":"bearer"}"#),
@@ -332,7 +332,7 @@ fn onedrive_folder_is_refused() {
     let p = od.join("doc").join("f.env");
     let (text, is_err) = c.call_tool(
         "write_file",
-        &json!({"path": p, "template": "T={{vw:spike:token}}"}),
+        &json!({"path": p, "template": "T={{vw:sample-item:token}}"}),
     );
     assert!(
         is_err && text.contains("путь отклонён") && text.contains("OneDrive"),
@@ -343,7 +343,7 @@ fn onedrive_folder_is_refused() {
     let ok = dir.join("elsewhere").join("f.env");
     let (text, is_err) = c.call_tool(
         "write_file",
-        &json!({"path": ok, "template": "T={{vw:spike:token}}"}),
+        &json!({"path": ok, "template": "T={{vw:sample-item:token}}"}),
     );
     assert!(!is_err, "{text}");
 }

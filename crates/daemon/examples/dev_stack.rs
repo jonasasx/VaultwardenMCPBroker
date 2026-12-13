@@ -84,7 +84,7 @@ async fn control(
         (&Method::POST, "/resolve") => {
             let p = json!({
                 "client": body.get("client").and_then(Value::as_str).unwrap_or("claude-code"),
-                "item": body.get("item").and_then(Value::as_str).unwrap_or("spike-broker-test"),
+                "item": body.get("item").and_then(Value::as_str).unwrap_or("test-item"),
                 "field": body.get("field").and_then(Value::as_str).unwrap_or("password"),
                 "call_id": body.get("call_id").and_then(Value::as_u64).unwrap_or(1),
                 "action": body.get("action").and_then(Value::as_str).unwrap_or("exec"),

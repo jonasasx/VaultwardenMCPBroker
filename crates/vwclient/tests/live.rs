@@ -8,7 +8,7 @@
 //! PowerShell: `$env:VW_URL='https://...'; $env:VW_EMAIL='...'; cargo test -p vwclient --features live --test live -- --nocapture`
 //!
 //! The master password and the two-factor code are typed on the console with echo off (`--nocapture` is needed
-//! to see the prompts). The test reads only the item named exactly `spike-broker-test` (dummy data: custom field
+//! to see the prompts). The test reads only the item named exactly `test-item` (dummy data: custom field
 //! `token`, a note, a URI) and prints lengths, never values. Nothing is written to the vault.
 
 use std::time::{Duration, Instant};
@@ -66,7 +66,7 @@ async fn live() {
     eprintln!("Sync: {:?}", client.stats());
 
     // ErrNotFound / Ambiguous texts name nothing
-    let item = client.find_one("spike-broker-test").expect("find_one");
+    let item = client.find_one("test-item").expect("find_one");
     eprintln!(
         "item: type={:?} org={} uris={} hosts={:?}",
         item.kind,

@@ -60,7 +60,7 @@ fn ask_exec(
     tokio::spawn(async move {
         c.call(
             "resolve",
-            json!({"client": "alpha", "item": "spike-broker-test", "field": "password",
+            json!({"client": "alpha", "item": "test-item", "field": "password",
                    "call_id": call, "action": "exec", "host": ""}),
         )
         .await
@@ -325,7 +325,7 @@ async fn approvals_are_answered_once_always_and_deny() {
     let card = &cards[0];
     assert_eq!(card["action"], "exec");
     assert_eq!(card["always_allowed"], false);
-    assert_eq!(card["item"], "spike-broker-test");
+    assert_eq!(card["item"], "test-item");
     // the same state the window shows
     let w = e.web_login().await;
     let (_, v, _) = w.req("GET", "/api/approvals", None).await;
@@ -392,7 +392,7 @@ async fn always_is_stored_listed_and_revoked_from_the_terminal() {
         tokio::spawn(async move {
             c.call::<ResolveResult>(
                 "resolve",
-                json!({"client": "alpha", "item": "spike-broker-test", "field": "token", "call_id": call,
+                json!({"client": "alpha", "item": "test-item", "field": "token", "call_id": call,
                        "action": "http_request", "host": "api.other.test",
                        "details": {"scheme": "https", "method": "GET", "path": "/v1/x"}}),
             )
@@ -827,7 +827,7 @@ async fn a_locked_vault_on_a_machine_without_a_screen_opens_no_browser_and_tells
     let r: Result<ResolveResult, _> = c
         .call(
             "resolve",
-            json!({"client": "alpha", "item": "spike-broker-test", "field": "password", "call_id": 1, "action": "exec"}),
+            json!({"client": "alpha", "item": "test-item", "field": "password", "call_id": 1, "action": "exec"}),
         )
         .await;
     assert_eq!(code_of(&r), "locked_headless");
@@ -838,7 +838,7 @@ async fn a_locked_vault_on_a_machine_without_a_screen_opens_no_browser_and_tells
     let r: Result<ResolveResult, _> = c
         .call(
             "resolve",
-            json!({"client": "alpha", "item": "spike-broker-test", "field": "password", "call_id": 2, "action": "exec"}),
+            json!({"client": "alpha", "item": "test-item", "field": "password", "call_id": 2, "action": "exec"}),
         )
         .await;
     assert_eq!(code_of(&r), "locked");
@@ -898,7 +898,7 @@ async fn the_agent_sees_the_words_for_the_machine_without_a_screen() {
     let err = resolver
         .resolve_in(
             &Ref {
-                item: "spike-broker-test".into(),
+                item: "test-item".into(),
                 field: "password".into(),
             },
             &CallContext {
@@ -1005,7 +1005,7 @@ async fn the_key_moves_to_another_daemon_and_works_there() {
     let v: ResolveResult = b
         .call(
             "resolve",
-            json!({"client": "a", "item": "spike-broker-test", "field": "password", "call_id": 1, "action": "exec"}),
+            json!({"client": "a", "item": "test-item", "field": "password", "call_id": 1, "action": "exec"}),
         )
         .await
         .unwrap();

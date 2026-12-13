@@ -24,7 +24,7 @@ use crate::{
 
 /// Made-up values (the tests hold no real secrets).
 pub const T_PASSWORD: &str = "SPIKE-pw-12345";
-pub const T_LOGIN: &str = "spike-user";
+pub const T_LOGIN: &str = "test-user";
 pub const T_TOKEN: &str = "SPIKE-tok-AbC987xyz";
 pub const T_SPECIAL: &str = "p&w|\"x^%y!<>$z'q";
 pub const T_NOURI_PW: &str = "NOURI-pw-998877";
@@ -622,7 +622,7 @@ impl TEnv {
         let srv = TestSrv::new();
         let resolver = FakeResolver::new()
             .with_item(
-                "spike",
+                "sample-item",
                 &[
                     ("password", T_PASSWORD),
                     ("login", T_LOGIN),
@@ -638,7 +638,7 @@ impl TEnv {
             resolver
         } else {
             resolver
-                .with_uris("spike", &[srv.a_url.as_str(), srv.b_url.as_str()])
+                .with_uris("sample-item", &[srv.a_url.as_str(), srv.b_url.as_str()])
                 .with_uris("locked", &["https://example.invalid/"])
         };
         let (resolver, approver, auditor, decisions) = (
@@ -707,7 +707,7 @@ impl Drop for TEnv {
 #[must_use]
 pub fn write_secrets_file(dir: &Path, srv: &TestSrv) -> PathBuf {
     let tbl = json!({
-        "spike": {"password": T_PASSWORD, "login": T_LOGIN, "username": T_LOGIN, "token": T_TOKEN, "special": T_SPECIAL, "totp": "123456", "_uris": [srv.a_url, srv.b_url]},
+        "sample-item": {"password": T_PASSWORD, "login": T_LOGIN, "username": T_LOGIN, "token": T_TOKEN, "special": T_SPECIAL, "totp": "123456", "_uris": [srv.a_url, srv.b_url]},
         "nouri": {"password": T_NOURI_PW, "token": T_NOURI_TOK},
         "locked": {"token": T_LOCKED_TOK, "_hosts": ["example.invalid"]},
     });

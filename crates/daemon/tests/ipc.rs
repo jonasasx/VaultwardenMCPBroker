@@ -93,7 +93,7 @@ async fn verified_client_gets_the_value_and_a_foreign_process_does_not() {
     assert_eq!(st, 200);
     let r = resolve(
         &c,
-        params("a", "spike-broker-test", "password", 1, "exec", ""),
+        params("a", "test-item", "password", 1, "exec", ""),
     )
     .await
     .unwrap();
@@ -128,7 +128,7 @@ async fn verified_client_gets_the_value_and_a_foreign_process_does_not() {
     let c2 = e2.client();
     let r = resolve(
         &c2,
-        params("a", "spike-broker-test", "password", 1, "exec", ""),
+        params("a", "test-item", "password", 1, "exec", ""),
     )
     .await;
     assert!(
@@ -211,7 +211,7 @@ async fn allow_once_allow_always_and_revocation() {
         .await
         .unwrap();
     assert_eq!(value(&r), b"bob");
-    // "always" is not offered for exec (SB-04): the card says so, the window refuses the answer, and
+    // "always" is not offered for exec: the card says so, the window refuses the answer, and
     // the call can still be allowed once
     let t = ask(&c, params("agent-1", item, "password", 20, "exec", ""));
     let p = wait_pending(&w, 1).await;
@@ -323,7 +323,7 @@ async fn host_binding_comes_from_the_record_uris() {
         &c,
         params(
             "a",
-            "spike-broker-test",
+            "test-item",
             "password",
             1,
             "http_request",
@@ -341,7 +341,7 @@ async fn host_binding_comes_from_the_record_uris() {
         &c,
         params(
             "a",
-            "spike-broker-test",
+            "test-item",
             "password",
             2,
             "http_request",
@@ -360,7 +360,7 @@ async fn host_binding_comes_from_the_record_uris() {
         &c,
         params(
             "a",
-            "spike-broker-test",
+            "test-item",
             "password",
             3,
             "http_request",
@@ -376,7 +376,7 @@ async fn host_binding_comes_from_the_record_uris() {
         &c,
         params(
             "a",
-            "spike-broker-test",
+            "test-item",
             "password",
             4,
             "http_request",
@@ -399,7 +399,7 @@ async fn host_binding_comes_from_the_record_uris() {
         &c,
         params(
             "a",
-            "spike-broker-test",
+            "test-item",
             "password",
             5,
             "http_request",
@@ -422,7 +422,7 @@ async fn not_found_and_ambiguous_names_are_reported_as_such() {
     .await;
     for (item, field, want) in [
         ("no-such-record", "password", "not_found"),
-        ("spike-broker-test", "no-such-field", "not_found"),
+        ("test-item", "no-such-field", "not_found"),
         ("dup-name", "password", "ambiguous"),
     ] {
         let r = resolve(&c, params("a", item, field, 1, "exec", "")).await;
@@ -434,7 +434,7 @@ async fn not_found_and_ambiguous_names_are_reported_as_such() {
     }
     let r = resolve(
         &c,
-        params("a", "spike-broker-test", "username", 2, "exec", ""),
+        params("a", "test-item", "username", 2, "exec", ""),
     )
     .await
     .unwrap();
@@ -454,7 +454,7 @@ async fn locked_vault_opens_the_window_at_most_once_a_minute() {
     let c = e.client();
     let r = resolve(
         &c,
-        params("a", "spike-broker-test", "password", 1, "exec", ""),
+        params("a", "test-item", "password", 1, "exec", ""),
     )
     .await;
     assert!(
@@ -467,14 +467,14 @@ async fn locked_vault_opens_the_window_at_most_once_a_minute() {
     assert!(e.opener.urls()[0].ends_with("view=unlock"));
     let _ = resolve(
         &c,
-        params("a", "spike-broker-test", "password", 2, "exec", ""),
+        params("a", "test-item", "password", 2, "exec", ""),
     )
     .await;
     assert_eq!(e.opener.count(), 1, "not again within a minute");
     e.clock.advance(Duration::from_secs(61));
     let _ = resolve(
         &c,
-        params("a", "spike-broker-test", "password", 3, "exec", ""),
+        params("a", "test-item", "password", 3, "exec", ""),
     )
     .await;
     assert_eq!(e.opener.count(), 2);
@@ -643,7 +643,7 @@ async fn crash_and_restart_lose_no_state_and_clients_reconnect() {
     .await;
     let r = resolve(
         &c,
-        params("a", "spike-broker-test", "password", 1, "exec", ""),
+        params("a", "test-item", "password", 1, "exec", ""),
     )
     .await
     .unwrap();
@@ -681,7 +681,7 @@ async fn crash_and_restart_lose_no_state_and_clients_reconnect() {
         &c,
         params(
             "a",
-            "spike-broker-test",
+            "test-item",
             "password",
             3,
             "http_request",
@@ -710,7 +710,7 @@ async fn fifty_parallel_resolves() {
             let field = if i % 2 == 0 { "password" } else { "username" };
             let r = resolve(
                 &c,
-                params("load", "spike-broker-test", field, i, "exec", ""),
+                params("load", "test-item", field, i, "exec", ""),
             )
             .await
             .unwrap();
@@ -740,7 +740,7 @@ async fn resolve_latency_over_ipc() {
         Some(json!({"ask_on_first_use": false})),
     )
     .await;
-    let p = |i: u64| params("bench", "spike-broker-test", "password", i, "exec", "");
+    let p = |i: u64| params("bench", "test-item", "password", i, "exec", "");
     for i in 0..50 {
         resolve(&c, p(i)).await.unwrap(); // warm up the connection and the caches
     }

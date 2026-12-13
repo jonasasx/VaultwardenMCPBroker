@@ -13,7 +13,7 @@ use engine::testkit::{
 use serde_json::{Value, json};
 
 fn tok() -> Value {
-    json!("{{vw:spike:token}}")
+    json!("{{vw:sample-item:token}}")
 }
 
 #[test]
@@ -143,7 +143,7 @@ fn substitution_and_scrub() {
         !is_err && text == sha_hex(T_TOKEN.as_bytes()),
         "hash: {is_err} {text}"
     );
-    let (text, _) = c.call_tool("len", &json!({"value": "Bearer {{vw:spike:token}} tail"}));
+    let (text, _) = c.call_tool("len", &json!({"value": "Bearer {{vw:sample-item:token}} tail"}));
     assert_eq!(
         text,
         format!("Bearer {T_TOKEN} tail").len().to_string(),
@@ -152,13 +152,13 @@ fn substitution_and_scrub() {
     // the answer is scrubbed; the login is not
     let (text, _) = c.call_tool(
         "echo",
-        &json!({"v": tok(), "u": "{{vw:spike:login}}", "arr": [tok(), {"x": "{{vw:spike:special}}"}], "n": 5}),
+        &json!({"v": tok(), "u": "{{vw:sample-item:login}}", "arr": [tok(), {"x": "{{vw:sample-item:special}}"}], "n": 5}),
     );
     require_no_leak("echo", &text);
     assert!(
-        text.contains("[REDACTED:spike:token]")
+        text.contains("[REDACTED:sample-item:token]")
             && text.contains(T_LOGIN)
-            && text.contains("[REDACTED:spike:special]")
+            && text.contains("[REDACTED:sample-item:special]")
             && text.contains(r#""n":5"#),
         "echo: {text}"
     );
@@ -187,7 +187,7 @@ fn substitution_and_scrub() {
     // a placeholder in the tool name is not substituted
     let r = c.request(
         "tools/call",
-        &json!({"name": "{{vw:spike:token}}", "arguments": {}}),
+        &json!({"name": "{{vw:sample-item:token}}", "arguments": {}}),
     );
     let (txt, is_err) = parse_tool_result(&r);
     assert!(is_err && !txt.contains(T_TOKEN), "name: {txt}");
@@ -198,14 +198,14 @@ fn substitution_and_scrub() {
     assert!(
         !se.contains("SPIKE-tok")
             && !se.contains("987xyz")
-            && se.contains("E:[REDACTED:spike:token]:E"),
+            && se.contains("E:[REDACTED:sample-item:token]:E"),
         "stderr: {se:?}"
     );
     // the audit has no values but has names
     let ab = std::fs::read_to_string(&w.audit).unwrap();
     require_no_leak("audit", &ab);
     assert!(
-        ab.contains(r#""spike:token""#),
+        ab.contains(r#""sample-item:token""#),
         "audit without placeholder names: {ab}"
     );
     for ln in c.all_lines() {
@@ -218,7 +218,7 @@ fn string_ids() {
     let srv = TestSrv::new();
     let w = wrap_client(&srv, &[], &[], &[]);
     w.client.initialize();
-    w.client.send_raw(br#"{"jsonrpc":"2.0","id":"abc","method":"tools/call","params":{"name":"hash","arguments":{"value":"{{vw:spike:token}}"}}}"#);
+    w.client.send_raw(br#"{"jsonrpc":"2.0","id":"abc","method":"tools/call","params":{"name":"hash","arguments":{"value":"{{vw:sample-item:token}}"}}}"#);
     w.client.wait_lines(2);
     let ls = w.client.all_lines();
     let last = String::from_utf8_lossy(ls.last().unwrap()).into_owned();
@@ -244,7 +244,7 @@ fn unknown_placeholder_is_not_sent() {
         is_err && !text.contains("нет-такой") && text.contains("не найдены"),
         "{is_err} {text}"
     );
-    let (text, is_err) = c.call_tool("echo", &json!({"v": "{{vw:spike:нет-поля}}"}));
+    let (text, is_err) = c.call_tool("echo", &json!({"v": "{{vw:sample-item:нет-поля}}"}));
     assert!(is_err && !text.contains("нет-поля"), "{is_err} {text}");
     assert_eq!(call_count(c), before, "the call reached the server");
     let ab = std::fs::read_to_string(&w.audit).unwrap();
@@ -336,7 +336,7 @@ fn big_messages() {
     let big = "я".repeat(1 << 20);
     let (text, is_err) = c.call_tool(
         "hash",
-        &json!({"value": format!("{big}{{{{vw:spike:token}}}}")}),
+        &json!({"value": format!("{big}{{{{vw:sample-item:token}}}}")}),
     );
     assert!(
         !is_err && text == sha_hex(format!("{big}{T_TOKEN}").as_bytes()),
@@ -349,7 +349,7 @@ fn big_messages() {
         !is_err
             && text.len() >= 3 << 20
             && !text.contains(T_TOKEN)
-            && text.ends_with("[REDACTED:spike:token]"),
+            && text.ends_with("[REDACTED:sample-item:token]"),
         "3 MB answer: {is_err} len={} tail={:?}",
         text.len(),
         &text[text.len().saturating_sub(40)..]
@@ -368,10 +368,10 @@ fn parallel_20() {
         hs.push(std::thread::spawn(move || {
             let (text, is_err) = c.call_tool(
                 "slow",
-                &json!({"i": i, "ms": 20 + (i * 37) % 90, "value": "{{vw:spike:token}}"}),
+                &json!({"i": i, "ms": 20 + (i * 37) % 90, "value": "{{vw:sample-item:token}}"}),
             );
             assert!(
-                !is_err && text == format!("done {i} [REDACTED:spike:token]"),
+                !is_err && text == format!("done {i} [REDACTED:sample-item:token]"),
                 "{i}: {is_err} {text:?}"
             );
         }));
@@ -590,9 +590,9 @@ async fn in_process_one_question_per_server() {
     let x = TEnv::new();
     x.approver.set_decision(engine::Decision::AllowAlways);
     let input = concat!(
-        r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"len","arguments":{"value":"{{vw:spike:token}}"}}}"#,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"len","arguments":{"value":"{{vw:sample-item:token}}"}}}"#,
         "\n",
-        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"len","arguments":{"value":"{{vw:spike:token}}"}}}"#,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"len","arguments":{"value":"{{vw:sample-item:token}}"}}}"#,
         "\n"
     );
     let (out_w, mut out_r) = tokio::io::duplex(1 << 20);
@@ -610,7 +610,7 @@ async fn in_process_one_question_per_server() {
     let code = run_wrap(Arc::clone(&x.engine), cfg).await;
     assert_eq!(code, 0);
     let out = String::from_utf8(reader.await.unwrap()).unwrap();
-    // "always" is not offered for a wrapped MCP tool (SB-16): the answer counts as "once", each call asks
+    // "always" is not offered for a wrapped MCP tool: the answer counts as "once", each call asks
     assert_eq!(
         x.approver.count(),
         2,

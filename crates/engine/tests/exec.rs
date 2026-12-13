@@ -50,7 +50,7 @@ async fn special_value_arrives_intact() {
             ("password", T_PASSWORD),
         ] {
             let file = dir.join(format!("{sh}-{field}.txt"));
-            let cmd = write_value_cmd(sh, &format!("{{{{vw:spike:{field}}}}}"), &file);
+            let cmd = write_value_cmd(sh, &format!("{{{{vw:sample-item:{field}}}}}"), &file);
             let (text, is_err) = x.call("exec", json!({"shell": sh, "command": cmd})).await;
             assert!(
                 !is_err && text.contains(r#""exit_code": 0"#),
@@ -75,18 +75,18 @@ async fn output_is_scrubbed() {
     for sh in shells(&x) {
         let cmd = match sh {
             "bash" => {
-                r#"echo "{{vw:spike:token}}"; echo "{{vw:spike:token}}" | base64; echo "{{vw:spike:token}}" | od -An -tx1 | tr -d ' \n'; echo; env | grep BW_; echo "{{vw:spike:token}}" >&2"#
+                r#"echo "{{vw:sample-item:token}}"; echo "{{vw:sample-item:token}}" | base64; echo "{{vw:sample-item:token}}" | od -An -tx1 | tr -d ' \n'; echo; env | grep BW_; echo "{{vw:sample-item:token}}" >&2"#
             }
             "powershell" => {
-                r#""{{vw:spike:token}}"; [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("{{vw:spike:token}}")); Get-ChildItem env: | Where-Object Name -like 'BW_*' | ForEach-Object { $_.Value }; [Console]::Error.WriteLine("{{vw:spike:token}}")"#
+                r#""{{vw:sample-item:token}}"; [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("{{vw:sample-item:token}}")); Get-ChildItem env: | Where-Object Name -like 'BW_*' | ForEach-Object { $_.Value }; [Console]::Error.WriteLine("{{vw:sample-item:token}}")"#
             }
-            _ => "echo {{vw:spike:token}} & set BW_ & echo {{vw:spike:token}} 1>&2",
+            _ => "echo {{vw:sample-item:token}} & set BW_ & echo {{vw:sample-item:token}} 1>&2",
         };
         let (text, is_err) = x.call("exec", json!({"shell": sh, "command": cmd})).await;
         assert!(!is_err, "{sh}: {text}");
         require_no_leak(sh, &text);
         assert!(
-            text.contains("[REDACTED:spike:token]"),
+            text.contains("[REDACTED:sample-item:token]"),
             "{sh}: no mask: {text}"
         );
     }
@@ -105,11 +105,11 @@ async fn curl_in_three_shells() {
     let url = format!("{}/bearer", x.srv.a_url);
     for sh in shells(&x) {
         let cmd = match sh {
-            "bash" => format!(r#"curl -s -H "Authorization: Bearer {{{{vw:spike:token}}}}" {url}"#),
+            "bash" => format!(r#"curl -s -H "Authorization: Bearer {{{{vw:sample-item:token}}}}" {url}"#),
             "powershell" => {
-                format!(r#"curl.exe -s -H "Authorization: Bearer {{{{vw:spike:token}}}}" {url}"#)
+                format!(r#"curl.exe -s -H "Authorization: Bearer {{{{vw:sample-item:token}}}}" {url}"#)
             }
-            _ => format!(r#"curl -s -H "Authorization: Bearer {{{{vw:spike:token}}}}" {url}"#),
+            _ => format!(r#"curl -s -H "Authorization: Bearer {{{{vw:sample-item:token}}}}" {url}"#),
         };
         let (text, is_err) = x.call("exec", json!({"shell": sh, "command": cmd})).await;
         assert!(
@@ -153,16 +153,16 @@ async fn exit_code_cwd_stdin_limits() {
     let (text, _) = x
         .call(
             "exec",
-            json!({"shell": "bash", "command": "cat", "stdin": "tok={{vw:spike:token}}\n"}),
+            json!({"shell": "bash", "command": "cat", "stdin": "tok={{vw:sample-item:token}}\n"}),
         )
         .await;
     require_no_leak("stdin", &text);
-    assert!(text.contains("tok=[REDACTED:spike:token]"), "stdin: {text}");
+    assert!(text.contains("tok=[REDACTED:sample-item:token]"), "stdin: {text}");
     // stdin really got the value: count its bytes
     let (text, _) = x
         .call(
             "exec",
-            json!({"shell": "bash", "command": "wc -c", "stdin": "{{vw:spike:token}}"}),
+            json!({"shell": "bash", "command": "wc -c", "stdin": "{{vw:sample-item:token}}"}),
         )
         .await;
     assert!(text.contains("19"), "stdin length: {text}");
@@ -187,7 +187,7 @@ async fn single_quotes_and_bad_arguments() {
     let (text, is_err) = x
         .call(
             "exec",
-            json!({"shell": "bash", "command": "echo '{{vw:spike:token}}'"}),
+            json!({"shell": "bash", "command": "echo '{{vw:sample-item:token}}'"}),
         )
         .await;
     assert!(
@@ -198,7 +198,7 @@ async fn single_quotes_and_bad_arguments() {
     let (text, is_err) = x
         .call(
             "exec",
-            json!({"shell": "bash", "command": r#"echo 'a' "{{vw:spike:token}}" 'b'"#}),
+            json!({"shell": "bash", "command": r#"echo 'a' "{{vw:sample-item:token}}" 'b'"#}),
         )
         .await;
     assert!(!is_err, "double quotes between single ones: {text}");
@@ -219,13 +219,13 @@ async fn approvals() {
     }
     let dir = tmp_dir();
     let marker = dir.join("marker");
-    let args = json!({"shell": "bash", "command": format!("echo hi \"{{{{vw:spike:token}}}}\" > {}", fwd(&marker))});
+    let args = json!({"shell": "bash", "command": format!("echo hi \"{{{{vw:sample-item:token}}}}\" > {}", fwd(&marker))});
     // deny: the command does not run
     x.approver.set_decision(Decision::Deny);
     let (text, is_err) = x.call("exec", args.clone()).await;
     assert!(is_err && text.contains("не разрешил"), "deny: {text}");
     assert!(!marker.exists(), "the command ran after a refusal");
-    // "always" is not offered for exec (SB-04): an answer "always" counts as "once", nothing is remembered and
+    // "always" is not offered for exec: an answer "always" counts as "once", nothing is remembered and
     // every call asks again
     x.approver.set_decision(Decision::AllowAlways);
     x.approver.clear();
@@ -235,7 +235,7 @@ async fn approvals() {
     }
     assert_eq!(x.approver.count(), 3, "exec asks every time");
     assert_eq!(
-        x.decisions.get("test-agent", "spike", "exec"),
+        x.decisions.get("test-agent", "sample-item", "exec"),
         None,
         "an exec decision must not be stored"
     );
@@ -247,12 +247,12 @@ async fn approvals() {
     assert_eq!(x.approver.count(), 4, "another record must be asked");
     let rq = &x.approver.requests()[0];
     assert!(
-        rq.action == ACTION_EXEC && rq.item == "spike" && rq.host.is_empty(),
+        rq.action == ACTION_EXEC && rq.item == "sample-item" && rq.host.is_empty(),
         "{rq:?}"
     );
     // the card shows the command as typed: the placeholder, not the value
     assert!(
-        rq.details.command_preview.contains("{{vw:spike:token}}")
+        rq.details.command_preview.contains("{{vw:sample-item:token}}")
             && !rq
                 .details
                 .command_preview
@@ -294,7 +294,7 @@ async fn concurrent_calls_each_ask_for_exec() {
         set.spawn(async move {
             x.call(
                 "exec",
-                json!({"shell": "bash", "command": r#"true "{{vw:spike:token}}""#}),
+                json!({"shell": "bash", "command": r#"true "{{vw:sample-item:token}}""#}),
             )
             .await;
         });
@@ -315,7 +315,7 @@ async fn approval_timeout_is_a_refusal() {
     let (text, is_err) = x
         .call(
             "exec",
-            json!({"shell": "bash", "command": r#"true "{{vw:spike:token}}""#}),
+            json!({"shell": "bash", "command": r#"true "{{vw:sample-item:token}}""#}),
         )
         .await;
     assert!(
@@ -336,7 +336,7 @@ async fn no_answer_from_the_user_is_told_to_the_agent() {
     let (text, is_err) = x
         .call(
             "exec",
-            json!({"shell": "bash", "command": r#"true "{{vw:spike:token}}""#}),
+            json!({"shell": "bash", "command": r#"true "{{vw:sample-item:token}}""#}),
         )
         .await;
     assert!(
@@ -412,15 +412,15 @@ async fn value_is_not_in_process_command_lines() {
     let cmds = [
         (
             "bash",
-            r#"sleep 9; true "{{vw:spike:token}}" "{{vw:spike:special}}""#,
+            r#"sleep 9; true "{{vw:sample-item:token}}" "{{vw:sample-item:special}}""#,
         ),
         (
             "powershell",
-            r#"$x = "{{vw:spike:token}}"; $y = "{{vw:spike:special}}"; Start-Sleep 9"#,
+            r#"$x = "{{vw:sample-item:token}}"; $y = "{{vw:sample-item:special}}"; Start-Sleep 9"#,
         ),
         (
             "cmd",
-            "ping -n 10 127.0.0.1 >nul & echo {{vw:spike:token}}>nul & echo {{vw:spike:special}}>nul",
+            "ping -n 10 127.0.0.1 >nul & echo {{vw:sample-item:token}}>nul & echo {{vw:sample-item:special}}>nul",
         ),
     ];
     for sh in shells(&x) {

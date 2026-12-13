@@ -356,7 +356,7 @@ fn errors_have_no_values() {
     ];
     for e in &errs {
         let t = format!("{e} {e:?}");
-        assert!(!t.contains("spike"), "{t}");
+        assert!(!t.contains("sample-item"), "{t}");
     }
     assert_eq!(
         ServerError {

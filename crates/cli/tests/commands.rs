@@ -55,9 +55,9 @@ fn ask_exec(
     tokio::spawn(async move {
         c.call(
             "resolve",
-            json!({"client": "alpha", "item": "spike-broker-test", "field": "password",
+            json!({"client": "alpha", "item": "test-item", "field": "password",
                    "call_id": call, "action": "exec", "host": "",
-                   "details": {"command_preview": "curl -H 'Authorization: {{vw:spike-broker-test}}' https://x.test"}}),
+                   "details": {"command_preview": "curl -H 'Authorization: {{vw:test-item}}' https://x.test"}}),
         )
         .await
     })
@@ -588,10 +588,10 @@ async fn approvals_lists_the_cards_and_approve_answers_them() {
     assert_eq!(cli::commands::approvals(&c, &mut term).await, EXIT_OK);
     let s = io.screen();
     assert!(s.contains("Агент просит доступ к паролю"), "{s}");
-    assert!(s.contains("Запись: spike-broker-test"), "{s}");
+    assert!(s.contains("Запись: test-item"), "{s}");
     assert!(s.contains("Действие: запуск команды"), "{s}");
     assert!(
-        s.contains("Команда: curl -H 'Authorization: {{vw:spike-broker-test}}' https://x.test"),
+        s.contains("Команда: curl -H 'Authorization: {{vw:test-item}}' https://x.test"),
         "{s}"
     );
     assert!(
@@ -902,7 +902,7 @@ async fn decisions_list_revoke_and_revoke_all() {
         let h = tokio::spawn(async move {
             ag.call::<Value>(
                 "resolve",
-                json!({"client": "alpha", "item": "spike-broker-test", "field": "token", "call_id": 1,
+                json!({"client": "alpha", "item": "test-item", "field": "token", "call_id": 1,
                        "action": "http_request", "host": host, "details": {"scheme": "https", "method": "GET", "path": "/"}}),
             )
             .await
@@ -924,7 +924,7 @@ async fn decisions_list_revoke_and_revoke_all() {
         out.contains("http:a.other.test") && out.contains("http:b.other.test"),
         "{out}"
     );
-    assert!(out.contains("запись «spike-broker-test»"), "{out}");
+    assert!(out.contains("запись «test-item»"), "{out}");
     let first = e.app().decisions.list()[0].id.clone();
     // revoke one
     io.clear();

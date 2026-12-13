@@ -44,7 +44,7 @@ impl World {
         let srv = TestSrv::new();
         let f = Fake::start(Account::new(EMAIL, MASTER, KdfParams::pbkdf2(5000))).await;
         f.add_item(&Item {
-            name: "spike".into(),
+            name: "sample-item".into(),
             user: T_LOGIN.into(),
             pass: T_PASSWORD.into(),
             uris: vec![srv.a_url.clone(), srv.b_url.clone()],
@@ -197,14 +197,14 @@ async fn mcp_over_the_daemon_end_to_end() {
     let (text, is_err) = call(
         &c,
         "http_request",
-        json!({"method": "GET", "url": format!("{a}/bearer"), "headers": {"Authorization": "Bearer {{vw:spike:token}}"}}),
+        json!({"method": "GET", "url": format!("{a}/bearer"), "headers": {"Authorization": "Bearer {{vw:sample-item:token}}"}}),
     );
     assert!(!is_err && text.contains(r#""status": 200"#), "{text}");
     require_no_leak("bearer", &text);
     let (text, _) = call(
         &c,
         "http_request",
-        json!({"method": "POST", "url": format!("{a}/echo"), "json": {"who": "{{vw:spike:username}}", "pw": "{{vw:spike}}"}}),
+        json!({"method": "POST", "url": format!("{a}/echo"), "json": {"who": "{{vw:sample-item:username}}", "pw": "{{vw:sample-item}}"}}),
     );
     assert!(text.contains(T_LOGIN), "the login is not a secret");
     require_no_leak("echo", &text);
@@ -232,13 +232,13 @@ async fn mcp_over_the_daemon_end_to_end() {
     let e0 = ev
         .iter()
         .find(|e| {
-            e["tool"] == "http_request" && e["placeholders"].to_string().contains("spike:token")
+            e["tool"] == "http_request" && e["placeholders"].to_string().contains("sample-item:token")
         })
         .unwrap();
     assert_eq!(e0["client"], "test-agent");
     assert_eq!(e0["status"], "ok");
     assert!(e0["host"].as_str().unwrap().starts_with("127.0.0.1:"));
-    assert!(e0["placeholders"].to_string().contains("spike:token"));
+    assert!(e0["placeholders"].to_string().contains("sample-item:token"));
     assert!(
         e0["agent"].is_string(),
         "the daemon adds the agent it found"
@@ -259,7 +259,7 @@ async fn mcp_over_the_daemon_end_to_end() {
     let (text, is_err) = call(
         &c,
         "http_request",
-        json!({"method": "GET", "url": format!("http://localhost:{port}/bearer"), "headers": {"Authorization": "Bearer {{vw:spike:token}}"}}),
+        json!({"method": "GET", "url": format!("http://localhost:{port}/bearer"), "headers": {"Authorization": "Bearer {{vw:sample-item:token}}"}}),
     );
     assert!(
         is_err && text.contains("адрес не разрешён для этой записи"),
@@ -299,7 +299,7 @@ async fn mcp_over_the_daemon_end_to_end() {
     assert_eq!(std::fs::read_to_string(&marker).unwrap().trim(), "once");
     let _ = std::fs::remove_file(&marker);
 
-    // "always" is not offered for exec (SB-04): the answer counts as "once", and the next call asks again
+    // "always" is not offered for exec: the answer counts as "once", and the next call asks again
     let t = bg_call(&c, "exec", cmd("always1"));
     let p = wait_pending(&d, 1).await;
     assert!(
@@ -407,7 +407,7 @@ async fn mcp_over_the_daemon_end_to_end() {
     let (text, is_err) = call(
         &c,
         "http_request",
-        json!({"method": "GET", "url": format!("{a}/bearer"), "headers": {"Authorization": "Bearer {{vw:spike:token}}"}}),
+        json!({"method": "GET", "url": format!("{a}/bearer"), "headers": {"Authorization": "Bearer {{vw:sample-item:token}}"}}),
     );
     assert!(is_err, "{text}");
     assert!(
@@ -503,7 +503,7 @@ async fn the_client_starts_the_daemon_and_the_key_survives_its_death() {
     let w = World::new().await;
     let _guard = DaemonGuard(w.data());
     let a = w.srv.a_url.clone();
-    let req = json!({"method": "GET", "url": format!("{a}/bearer"), "headers": {"Authorization": "Bearer {{vw:spike:token}}"}});
+    let req = json!({"method": "GET", "url": format!("{a}/bearer"), "headers": {"Authorization": "Bearer {{vw:sample-item:token}}"}});
 
     // no daemon runs: the client starts one; the vault is locked, the agent is told so
     let c = w.mcp();

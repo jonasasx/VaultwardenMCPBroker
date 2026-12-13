@@ -143,11 +143,11 @@ test('подтверждение: что именно, «один раз», «з
   await expect(page.getByRole('heading', { name: /Хранилище разблокировано/ })).toBeVisible();
 
   // команда: один раз, «Всегда» нет
-  const once = agentAsks('spike-broker-test', { details: { command_preview: 'echo {{vw:spike-broker-test}} | tee /tmp/x' } });
+  const once = agentAsks('test-item', { details: { command_preview: 'echo {{vw:test-item}} | tee /tmp/x' } });
   const card = page.getByTestId('approval-card');
   await expect(card).toBeVisible({ timeout: 10_000 });
-  await expect(card.getByTestId('approval-heading')).toHaveText('Claude Code просит запустить команду с вашим паролем «spike-broker-test»');
-  await expect(card.getByRole('group', { name: 'Команда' })).toContainText('echo {{vw:spike-broker-test}} | tee /tmp/x');
+  await expect(card.getByTestId('approval-heading')).toHaveText('Claude Code просит запустить команду с вашим паролем «test-item»');
+  await expect(card.getByRole('group', { name: 'Команда' })).toContainText('echo {{vw:test-item}} | tee /tmp/x');
   await expect(card.getByTestId('countdown')).toContainText('Осталось');
   await expect(card.getByTestId('trust-note')).toHaveCount(0);
   await expect(card.getByRole('button', { name: /Разрешать всегда/ })).toHaveCount(0);
@@ -210,7 +210,7 @@ test('разрешения: решение «всегда» видно с пос
 
 test('время на ответ вышло: красный отсчёт, агент получает отказ, карточка исчезает', async ({ page }) => {
   await openWindow(page);
-  const ask = agentAsks('spike-broker-test', { client: 'qwen-code' });
+  const ask = agentAsks('test-item', { client: 'qwen-code' });
   const card = page.getByTestId('approval-card');
   const early = await Promise.race([ask, page.waitForTimeout(2500).then(() => null)]);
   expect(early, `агент получил ответ раньше вопроса: ${JSON.stringify(early)}`).toBeNull();
@@ -233,7 +233,7 @@ test('журнал: решения, разблокировка и отказы �
   await expect(body).toContainText('Codex');
   await expect(body).toContainText('Отказано');
   await expect(body).toContainText('Пользователь не ответил');
-  await expect(body).toContainText('spike-broker-test (пароль)');
+  await expect(body).toContainText('test-item (пароль)');
   // значения паролей фейкового хранилища в журнале и странице отсутствуют
   const text = await page.locator('body').innerText();
   for (const secret of ['pw-VALUE-1', 'pw-ik', stack().password]) expect(text).not.toContain(secret);
@@ -280,7 +280,7 @@ test('блокировка: индикатор в шапке, агент пол�
   await expect(page.getByTestId('lock-reason')).toContainText('Вы заблокировали хранилище');
   await expect(page.getByTestId('locked-indicator')).toBeVisible();
   expect((await ctl<{ unlocked: boolean }>('/state')).unlocked).toBe(false);
-  const refused = await agentAsks('spike-broker-test');
+  const refused = await agentAsks('test-item');
   expect(refused.ok).toBe(false);
 
   // три действия: ввести пароль, Enter, код, Enter
@@ -354,7 +354,7 @@ test('раздача интерфейса и сессия: маршруты SPA,
   expect(msg).toContain('«Vaultwarden MCP Broker»');
   expect(msg).not.toMatch(/vaultwarden-mcp-broker|терминал/i);
 
-  // SB-07: тот же идентификатор в cookie не принимается, в заголовке принимается; предварительный запрос CORS отклонён
+  // тот же идентификатор в cookie не принимается, в заголовке принимается; предварительный запрос CORS отклонён
   const sid = sessions.get(page) as string;
   expect(sid).toMatch(/^[0-9a-f]{64}$/);
   expect((await request.get(`${base}/api/status`, { headers: { cookie: `sb_session=${sid}; sb_session_${new URL(base).port}=${sid}` } })).status()).toBe(401);

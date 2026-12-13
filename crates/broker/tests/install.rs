@@ -815,7 +815,7 @@ fn uninstall_purge_removes_the_data_and_the_stored_key() {
     });
 }
 
-// ---------- SB-12: an update file is checked before anything starts it ----------
+// ---------- update verification: an update file is checked before anything starts it ----------
 
 /// A "new version" that proves whether it was started: the fake CLI logs every call under the root of the folder
 /// it runs in (`<data>\update-<pid>\vaultwarden-mcp-broker.exe` for the staged copy: `<data>\calls.log`).
@@ -832,7 +832,7 @@ fn started(sb: &Sb) -> bool {
 }
 
 #[test]
-fn sb12_update_without_a_hash_does_not_start_the_file() {
+fn update_verification_update_without_a_hash_does_not_start_the_file() {
     let sb = Sb::new(&["claude"]);
     let o = sb.run(&broker(), &["setup", "--no-open"]);
     assert!(o.status.success(), "{}", text(&o));
@@ -858,7 +858,7 @@ fn sb12_update_without_a_hash_does_not_start_the_file() {
 }
 
 #[test]
-fn sb12_update_with_a_wrong_hash_does_not_start_the_file() {
+fn update_verification_update_with_a_wrong_hash_does_not_start_the_file() {
     let sb = Sb::new(&["claude"]);
     let o = sb.run(&broker(), &["setup", "--no-open"]);
     assert!(o.status.success(), "{}", text(&o));
@@ -907,7 +907,7 @@ fn sb12_update_with_a_wrong_hash_does_not_start_the_file() {
 }
 
 #[test]
-fn sb12_a_signed_manifest_replaces_the_typed_hash() {
+fn update_verification_a_signed_manifest_replaces_the_typed_hash() {
     use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
     let sb = Sb::new(&["claude"]);
     let o = sb.run(&broker(), &["setup", "--no-open"]);
@@ -978,10 +978,10 @@ fn sb12_a_signed_manifest_replaces_the_typed_hash() {
     assert!(text(&o).contains("не совпал"), "{}", text(&o));
 }
 
-// ---------- SB-01: `open` for an agent ----------
+// ---------- window access: `open` for an agent ----------
 
 #[test]
-fn sb01_open_is_refused_for_a_caller_that_has_an_agent_among_its_parents() {
+fn window_access_open_is_refused_for_a_caller_that_has_an_agent_among_its_parents() {
     use std::os::windows::process::CommandExt;
     let sb = Sb::new(&["claude"]);
     let o = sb.run(&broker(), &["setup", "--no-open"]);

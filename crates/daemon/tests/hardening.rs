@@ -86,10 +86,10 @@ async fn unlocked() -> (Env, Web, Arc<DaemonClient>) {
     (e, w, c)
 }
 
-// ---------------------------------------------------------------- SB-01
+// ---------------------------------------------------------------- window access
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb01_open_window_is_refused_when_an_agent_is_a_parent() {
+async fn window_access_open_window_is_refused_when_an_agent_is_a_parent() {
     let e = Env::new(Opts {
         skip_agent_check: false,
         ..Opts::default()
@@ -136,7 +136,7 @@ async fn sb01_open_window_is_refused_when_an_agent_is_a_parent() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb01_open_window_for_the_user_returns_the_address_and_opens_nothing() {
+async fn window_access_open_window_for_the_user_returns_the_address_and_opens_nothing() {
     let e = Env::new(Opts {
         skip_agent_check: false,
         ..Opts::default()
@@ -181,7 +181,7 @@ async fn sb01_open_window_for_the_user_returns_the_address_and_opens_nothing() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb01_sessions_remember_the_agent_and_say_so_in_the_status() {
+async fn window_access_sessions_remember_the_agent_and_say_so_in_the_status() {
     let e = Env::new(Opts::default()).await;
     let user = e.web_login().await;
     let url = e
@@ -204,7 +204,7 @@ async fn sb01_sessions_remember_the_agent_and_say_so_in_the_status() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb01_weakening_the_protection_needs_a_users_fresh_window_and_a_code() {
+async fn window_access_weakening_the_protection_needs_a_users_fresh_window_and_a_code() {
     let e = Env::new(Opts::default()).await;
     let user = e.web_login().await;
     let agent = login_with(
@@ -322,7 +322,7 @@ fn user_clone(e: &Env, w: &Web) -> Web {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb01_an_old_session_cannot_weaken_the_protection_but_can_do_the_rest() {
+async fn window_access_an_old_session_cannot_weaken_the_protection_but_can_do_the_rest() {
     let e = Env::new(Opts::default()).await;
     let user = e.web_login().await;
     e.clock.advance(Duration::from_secs(11 * 60));
@@ -365,7 +365,7 @@ async fn sb01_an_old_session_cannot_weaken_the_protection_but_can_do_the_rest() 
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb14_the_server_address_changes_only_with_a_confirmation_and_not_by_an_agent() {
+async fn key_derivation_the_server_address_changes_only_with_a_confirmation_and_not_by_an_agent() {
     let e = Env::new(Opts::default()).await;
     let user = e.web_login().await;
     // the first address needs no confirmation
@@ -447,10 +447,10 @@ async fn sb14_the_server_address_changes_only_with_a_confirmation_and_not_by_an_
     );
 }
 
-// ---------------------------------------------------------------- SB-14 (key derivation)
+// ---------------------------------------------------------------- key derivation
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb14_a_weak_key_derivation_is_refused_unless_the_policy_allows_it() {
+async fn key_derivation_a_weak_key_derivation_is_refused_unless_the_policy_allows_it() {
     // the fake vault derives with 5000 passes
     let e = Env::new(Opts {
         policy_json: Some(r#"{"allow_weak_kdf": false}"#.into()),
@@ -480,10 +480,10 @@ async fn sb14_a_weak_key_derivation_is_refused_unless_the_policy_allows_it() {
     assert_eq!(e2.unlock(&w2, 7).await["result"], "unlocked");
 }
 
-// ---------------------------------------------------------------- SB-07
+// ---------------------------------------------------------------- window session
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb07_the_session_is_a_header_and_a_cookie_is_no_session() {
+async fn window_session_the_session_is_a_header_and_a_cookie_is_no_session() {
     let e = Env::new(Opts::default()).await;
     let w = e.web_login().await;
     let sid = w.session.clone().unwrap();
@@ -560,10 +560,10 @@ async fn sb07_the_session_is_a_header_and_a_cookie_is_no_session() {
     assert_eq!(v["session"].as_str().unwrap().len(), 64);
 }
 
-// ---------------------------------------------------------------- SB-04 / SB-16
+// ---------------------------------------------------------------- approval scope / wrapped tools
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb04_the_card_carries_method_path_command_file_and_the_always_flag() {
+async fn approval_scope_the_card_carries_method_path_command_file_and_the_always_flag() {
     let (_e, w, c) = unlocked().await;
     let item = "with-item-key";
 
@@ -643,7 +643,7 @@ async fn sb04_the_card_carries_method_path_command_file_and_the_always_flag() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb16_a_wrapped_mcp_tool_cannot_be_allowed_always() {
+async fn wrapped_tools_a_wrapped_mcp_tool_cannot_be_allowed_always() {
     let (_e, w, c) = unlocked().await;
     let mut params = p(
         "with-item-key",
@@ -671,12 +671,12 @@ async fn sb16_a_wrapped_mcp_tool_cannot_be_allowed_always() {
     assert_eq!(d["decisions"], json!([]));
 }
 
-// ---------------------------------------------------------------- SB-09
+// ---------------------------------------------------------------- host binding
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb09_the_gate_compares_scheme_and_port_with_the_record_uris() {
+async fn host_binding_the_gate_compares_scheme_and_port_with_the_record_uris() {
     let (e, _w, c) = unlocked().await;
-    let item = "spike-broker-test";
+    let item = "test-item";
     // the record names https://app.example.test:8443
     for (scheme, host, ok) in [
         ("https", "app.example.test:8443", true),
@@ -722,10 +722,10 @@ async fn sb09_the_gate_compares_scheme_and_port_with_the_record_uris() {
     );
 }
 
-// ---------------------------------------------------------------- SB-20
+// ---------------------------------------------------------------- daemon events
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb20_a_client_cannot_write_the_events_of_the_daemon() {
+async fn daemon_events_a_client_cannot_write_the_events_of_the_daemon() {
     let (e, _w, c) = unlocked().await;
     for tool in [
         "approval",
@@ -764,10 +764,10 @@ async fn sb20_a_client_cannot_write_the_events_of_the_daemon() {
     );
 }
 
-// ---------------------------------------------------------------- SB-17
+// ---------------------------------------------------------------- connection limits
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb17_connections_are_limited() {
+async fn connection_limits_connections_are_limited() {
     use daemon::ipc::{connect, read_frame, write_frame};
     let e = Env::new(Opts::default()).await;
     let mut held = Vec::new();
@@ -796,14 +796,14 @@ async fn sb17_connections_are_limited() {
     );
 }
 
-// ---------------------------------------------------------------- SB-03
+// ---------------------------------------------------------------- state file integrity
 
 fn settings_path(e: &Env) -> std::path::PathBuf {
     e.data_dir().join("settings.json")
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb03_settings_edited_behind_the_daemon_are_reset_and_reported() {
+async fn state_file_integrity_settings_edited_behind_the_daemon_are_reset_and_reported() {
     let mut e = Env::new(Opts::default()).await;
     let w = e.web_login().await;
     let (st, _, _) = w
@@ -847,7 +847,7 @@ async fn sb03_settings_edited_behind_the_daemon_are_reset_and_reported() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb03_decisions_edited_behind_the_daemon_are_dropped() {
+async fn state_file_integrity_decisions_edited_behind_the_daemon_are_dropped() {
     let (mut e, w, c) = unlocked().await;
     // a real "always" decision for an HTTP host
     let t = ask(
@@ -877,7 +877,7 @@ async fn sb03_decisions_edited_behind_the_daemon_are_dropped() {
     let path = e.data_dir().join("decisions.json");
     let mut v: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     v["items"].as_array_mut().unwrap().push(json!({
-        "id": "ffffffffffff", "client": "agent-1", "item": "spike-broker-test",
+        "id": "ffffffffffff", "client": "agent-1", "item": "test-item",
         "scope": "http:evil.example.test", "decision": "allow_always", "created": "2026-12-12T00:00:00Z"
     }));
     std::fs::write(&path, serde_json::to_vec_pretty(&v).unwrap()).unwrap();
@@ -897,7 +897,7 @@ async fn sb03_decisions_edited_behind_the_daemon_are_dropped() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb03_a_removed_checksum_record_counts_as_tampering() {
+async fn state_file_integrity_a_removed_checksum_record_counts_as_tampering() {
     let mut e = Env::new(Opts::default()).await;
     let w = e.web_login().await;
     w.req(
@@ -919,7 +919,7 @@ async fn sb03_a_removed_checksum_record_counts_as_tampering() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb04_decisions_for_exec_and_write_file_left_by_an_older_version_are_dropped() {
+async fn approval_scope_decisions_for_exec_and_write_file_left_by_an_older_version_are_dropped() {
     let mut e = Env::new(Opts::default()).await;
     e.stop().await;
     // a version without checksums left these files: neither a key nor a record exists
@@ -944,10 +944,10 @@ async fn sb04_decisions_for_exec_and_write_file_left_by_an_older_version_are_dro
     assert_eq!(scopes, vec!["http:x.example.test"]);
 }
 
-// ---------------------------------------------------------------- SB-13
+// ---------------------------------------------------------------- daemon environment
 
 #[test]
-fn sb13_the_environment_of_a_daemon_started_by_a_client_is_a_short_list() {
+fn daemon_environment_the_environment_of_a_daemon_started_by_a_client_is_a_short_list() {
     use daemon::client::daemon_env_allowed;
     for ok in [
         "SystemRoot",
@@ -983,7 +983,7 @@ fn sb13_the_environment_of_a_daemon_started_by_a_client_is_a_short_list() {
 
 /// The real thing: the process the client starts as "the daemon" prints its environment.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn sb13_a_started_daemon_really_gets_a_clean_environment() {
+async fn daemon_environment_a_started_daemon_really_gets_a_clean_environment() {
     if !cfg!(windows) {
         return;
     }
@@ -1036,7 +1036,7 @@ async fn sb13_a_started_daemon_really_gets_a_clean_environment() {
 #[cfg(windows)]
 #[test]
 #[ignore = "registers a temporary URL protocol under HKCU and starts a command through ShellExecute"]
-fn sb01_shell_open_starts_the_handler_with_the_whole_address() {
+fn window_access_shell_open_starts_the_handler_with_the_whole_address() {
     let dir = engine::testkit::tmp_dir();
     let out = dir.join("arg.txt");
     let proto = format!("sbtest{}", std::process::id());

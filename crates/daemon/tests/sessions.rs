@@ -20,7 +20,7 @@ fn ask_exec(
     tokio::spawn(async move {
         c.call(
             "resolve",
-            json!({"client": "alpha", "item": "spike-broker-test", "field": "password",
+            json!({"client": "alpha", "item": "test-item", "field": "password",
                    "call_id": call, "action": "exec", "host": ""}),
         )
         .await

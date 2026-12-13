@@ -24,7 +24,7 @@ fn client(srv: &Real) -> Client {
 pub fn standard_items(org_id: &str, coll: &str) -> Vec<Item> {
     vec![
         Item {
-            name: "spike-broker-test".into(),
+            name: "test-item".into(),
             notes: "note-VALUE ✓".into(),
             user: "alice@example.test".into(),
             pass: "pw-VALUE-1 \"quoted\" ü".into(),
@@ -88,17 +88,17 @@ pub fn standard_items(org_id: &str, coll: &str) -> Vec<Item> {
 
 /// (item, field, value) triples every correct client must read from `standard_items`.
 pub const EXPECTED: &[(&str, &str, &str)] = &[
-    ("spike-broker-test", "password", "pw-VALUE-1 \"quoted\" ü"),
-    ("spike-broker-test", "username", "alice@example.test"),
-    ("spike-broker-test", "notes", "note-VALUE ✓"),
+    ("test-item", "password", "pw-VALUE-1 \"quoted\" ü"),
+    ("test-item", "username", "alice@example.test"),
+    ("test-item", "notes", "note-VALUE ✓"),
     (
-        "spike-broker-test",
+        "test-item",
         "uri",
         "https://app.example.test:8443/login",
     ),
-    ("spike-broker-test", "token", "tok-VALUE"),
-    ("spike-broker-test", "field:password", "custom-pw-VALUE"),
-    ("spike-broker-test", "flag", "true"),
+    ("test-item", "token", "tok-VALUE"),
+    ("test-item", "field:password", "custom-pw-VALUE"),
+    ("test-item", "flag", "true"),
     ("with-item-key", "password", "pw-ik"),
     ("with-item-key", "api", "ik-VALUE"),
     ("a-note", "notes", "secure note body"),
@@ -157,17 +157,17 @@ async fn integration_end_to_end() {
         );
 
         for (n, f, want) in [
-            ("spike-broker", "password", "NotFound"),
+            ("test", "password", "NotFound"),
             ("trashed", "password", "NotFound"),
             ("dup-name", "password", "Ambiguous"),
-            ("spike-broker-test", "dup", "Ambiguous"),
-            ("spike-broker-test", "absent", "NotFound"),
+            ("test-item", "dup", "Ambiguous"),
+            ("test-item", "absent", "NotFound"),
         ] {
             let e = c.resolve_name(n, f).expect_err(n);
             assert_eq!(format!("{e:?}"), want, "{name}: {n}/{f}");
         }
         assert_eq!(c.find_one("org-item").expect("org").org_id, Some(org_id));
-        let sref = c.find_one("spike-broker-test").expect("find");
+        let sref = c.find_one("test-item").expect("find");
         assert_eq!(
             sref.hosts(),
             vec![
@@ -190,7 +190,7 @@ async fn integration_end_to_end() {
         c.lock();
         assert!(uk.is_all_zero_and_wiped(), "user key not wiped");
         assert!(matches!(
-            c.resolve_name("spike-broker-test", "password"),
+            c.resolve_name("test-item", "password"),
             Err(Error::Locked)
         ));
 
@@ -216,7 +216,7 @@ async fn integration_two_factor_and_api_key() {
     );
     srv.register(&a).await;
     let tok = srv.token(&mut a).await;
-    srv.create_item(&tok, &a, &Item::login("spike-broker-test", "pw-2fa"), &[])
+    srv.create_item(&tok, &a, &Item::login("test-item", "pw-2fa"), &[])
         .await;
 
     // API key first (before 2FA is on)
@@ -276,7 +276,7 @@ async fn integration_two_factor_and_api_key() {
         .await
         .expect("with prompt");
     c.sync().await.expect("sync");
-    assert_eq!(resolve(&c, "spike-broker-test", "password"), "pw-2fa");
+    assert_eq!(resolve(&c, "test-item", "password"), "pw-2fa");
     c.lock();
     let wrong = TwoFactorPrompt::new(|_| async {
         Ok(TwoFactorAnswer {
@@ -299,7 +299,7 @@ async fn integration_two_factor_and_api_key() {
     c.unlock(ck.clone()).await.expect("api key login");
     c.sync().await.expect("sync");
     assert_eq!(
-        resolve(&c, "spike-broker-test", "password"),
+        resolve(&c, "test-item", "password"),
         "pw-2fa",
         "api key resolve"
     );
@@ -331,7 +331,7 @@ async fn integration_session_export_restore() {
         &a,
         &Item {
             fields: vec![field("token", "tok-session", 1)],
-            ..Item::login("spike-broker-test", "pw-session")
+            ..Item::login("test-item", "pw-session")
         },
         &[],
     )
@@ -350,7 +350,7 @@ async fn integration_session_export_restore() {
         .expect("restore");
     eprintln!("unlock_from_session: {:?}", t0.elapsed());
     c2.sync().await.expect("sync");
-    assert_eq!(resolve(&c2, "spike-broker-test", "token"), "tok-session");
+    assert_eq!(resolve(&c2, "test-item", "token"), "tok-session");
     eprintln!(
         "refresh token rotated by the server: {}",
         c2.session_dirty()

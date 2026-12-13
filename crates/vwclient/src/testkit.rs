@@ -630,7 +630,7 @@ fn handle(acct: &Account, state: &Mutex<FakeState>, r: &Req) -> Resp {
             if f.sync_status != 0 {
                 return Resp::raw(
                     f.sync_status,
-                    "secret-ish internal detail spike-broker-test",
+                    "secret-ish internal detail test-item",
                 );
             }
             let public = acct.public();
@@ -663,7 +663,7 @@ pub async fn fake_with_data() -> (Fake, Arc<Account>) {
     });
     let org_id = f.st().orgs[0].id.clone();
     f.add_item(&Item {
-        name: "spike-broker-test".into(),
+        name: "test-item".into(),
         notes: "note-VALUE".into(),
         user: "alice".into(),
         pass: "pw-VALUE-1".into(),
@@ -711,7 +711,7 @@ pub async fn fake_with_data() -> (Fake, Arc<Account>) {
         ..Item::login("trashed", "gone")
     });
     f.add_item(&Item::login("Spike-Broker-Test", "case-different"));
-    f.add_item(&Item::login("spike-broker-test-2", "prefix-different"));
+    f.add_item(&Item::login("test-item-2", "prefix-different"));
     (f, a)
 }
 

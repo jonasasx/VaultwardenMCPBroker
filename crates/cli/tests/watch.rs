@@ -59,7 +59,7 @@ fn ask_exec(agent: &Arc<DaemonClient>, call: u64, command: &str) -> Asked {
     tokio::spawn(async move {
         c.call(
             "resolve",
-            json!({"client": "alpha", "item": "spike-broker-test", "field": "password", "call_id": call,
+            json!({"client": "alpha", "item": "test-item", "field": "password", "call_id": call,
                    "action": "exec", "host": "", "details": {"command_preview": command}}),
         )
         .await
@@ -143,7 +143,7 @@ async fn a_request_is_a_card_with_a_bell_and_every_answer_works() {
     let a = ask_exec(
         &agent,
         1,
-        "curl -H 'Authorization: {{vw:spike-broker-test}}' https://x.test/api",
+        "curl -H 'Authorization: {{vw:test-item}}' https://x.test/api",
     );
     wait_screen(&io, "Агент просит доступ к паролю").await;
     let s = io.output();
@@ -153,11 +153,11 @@ async fn a_request_is_a_card_with_a_bell_and_every_answer_works() {
         s.contains("Назвался «alpha», а по процессам найден «test-agent»"),
         "{s}"
     );
-    assert!(s.contains("Запись: spike-broker-test"), "{s}");
+    assert!(s.contains("Запись: test-item"), "{s}");
     assert!(s.contains("Что берётся: password"), "{s}");
     assert!(s.contains("Действие: запуск команды"), "{s}");
     assert!(
-        s.contains("Команда: curl -H 'Authorization: {{vw:spike-broker-test}}' https://x.test/api"),
+        s.contains("Команда: curl -H 'Authorization: {{vw:test-item}}' https://x.test/api"),
         "{s}"
     );
     assert!(s.contains("Осталось 0:30 из 0:30"), "{s}");
@@ -258,7 +258,7 @@ async fn the_warnings_are_in_bold_and_colour_and_the_address_that_does_not_fit_t
         tokio::spawn(async move {
             c.call::<ResolveResult>(
                 "resolve",
-                json!({"client": "alpha", "item": "spike-broker-test", "field": "token", "call_id": 1,
+                json!({"client": "alpha", "item": "test-item", "field": "token", "call_id": 1,
                        "action": "http_request", "host": "evil.example.test",
                        "details": {"scheme": "https", "method": "POST", "path": "/steal"}}),
             )

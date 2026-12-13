@@ -36,7 +36,7 @@ test('токен недействителен или уже использова
   expect(await page.evaluate(() => location.hash)).toBe('');
 });
 
-test('сессия живёт только в памяти вкладки: заголовок X-Broker-Session, не cookie, не хранилище, не адрес (SB-07)', async ({ page, request }) => {
+test('сессия живёт только в памяти вкладки: заголовок X-Broker-Session, не cookie, не хранилище, не адрес', async ({ page, request }) => {
   const seen: { url: string; session: string | undefined; cookie: string | undefined }[] = [];
   page.on('request', (r) => {
     if (r.url().includes('/api/')) seen.push({ url: new URL(r.url()).pathname, session: r.headers()['x-broker-session'], cookie: r.headers().cookie });
