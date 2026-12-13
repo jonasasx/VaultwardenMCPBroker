@@ -38,7 +38,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 # COM wrappers for the shortcut (`IShellLink`, `IPersistFile`); the rest of the crate uses `windows-sys`.
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Storage_FileSystem",
     "Win32_System_Com",
