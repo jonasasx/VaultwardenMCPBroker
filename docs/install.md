@@ -1,58 +1,60 @@
-# Установка брокера
+# Installing the broker
 
-Один файл `vaultwarden-mcp-broker.exe`. Двойной щелчок без аргументов запускает мастер: он ставит программу для текущего пользователя, без прав администратора. Код — `crates/installer`, команды — `crates/broker/src/install_cmd.rs`.
+A single file, `vaultwarden-mcp-broker.exe`. Double-clicking it with no arguments starts a wizard that installs the program for the current user, without administrator rights. Windows is the supported platform; Linux and macOS are in development. The release binaries are not code-signed, so Windows may show a SmartScreen warning; check the file's SHA-256 against the release announcement before running it ([releasing.md](releasing.md)). Code: `crates/installer`; commands: `crates/broker/src/install_cmd.rs`.
 
-## Что делает установщик
+Some messages quoted below are in Russian today (the UI will be localized later); each is followed by an English translation.
 
-1. Копирует себя в `%LOCALAPPDATA%\Programs\vaultwarden-mcp-broker\vaultwarden-mcp-broker.exe`. Запущенный из этого каталога файл не копируется. Установленная версия новее запущенной остаётся на месте.
-2. Запускает демон из установленного файла (процесс без окна).
-3. Автозапуск: значение `VaultwardenMcpBroker` в `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, команда `"<путь>\vaultwarden-mcp-broker.exe" daemon`.
-4. Запись в «Установленных приложениях»: `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\vaultwarden-mcp-broker` (название, версия, `UninstallString` = `"<путь>" uninstall`).
-5. Ярлык в меню «Пуск» текущего пользователя: `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Vaultwarden MCP Broker.lnk`, цель — установленный `vaultwarden-mcp-broker.exe`, аргументы `open` (и `--data-dir`, если он задан), рабочий каталог — каталог программы, иконка из exe, подсказка «Окно управления Vaultwarden MCP Broker». Создаётся через COM (`IShellLink`, `IPersistFile`, модуль `crates/installer/src/shortcut.rs`), без внешних утилит. Повторный запуск сверяет цель, аргументы, каталог, иконку и подсказку и при расхождении (например, программа переехала) исправляет ярлык; дубликатов не плодит. Ярлык открывает окно управления и, если брокер не запущен, запускает его; запуск из меню «Пуск» идёт от `explorer.exe`, поэтому проверка «агент среди предков» его пропускает. Если окно открыть не удалось, причину показывает окно сообщения.
-6. Подключает найденные агенты их официальными командами: `claude mcp add --scope user vaultwarden-mcp-broker -- <путь> mcp`, `codex mcp add vaultwarden-mcp-broker -- <путь> mcp`, `qwen mcp add --scope user vaultwarden-mcp-broker <путь> mcp`. Файлы настроек агентов установщик не правит, `claude mcp list` не вызывает. Нет агента — шаг пропускается со статусом.
-7. Открывает окно управления в браузере. На машине без экрана (сессия 0, настройка `headless=true`; [cli.md](cli.md)) окно не открывается: установщик печатает следующий шаг: запустить `vaultwarden-mcp-broker unlock` в терминале, запросы смотреть `vaultwarden-mcp-broker watch`. `--no-open` по-прежнему отключает открытие.
+## What the installer does
 
-Шаг «Запуск брокера» при перезапуске сообщает, что с хранилищем: «сохранённый ключ восстановлен без пароля» или «хранилище заблокировано: пароль нужно ввести в окне управления» (состояние спрашивается у установленного брокера командой `status`).
+1. Copies itself to `%LOCALAPPDATA%\Programs\vaultwarden-mcp-broker\vaultwarden-mcp-broker.exe`. A file already running from that directory is not copied. An installed version newer than the running one stays in place.
+2. Starts the daemon from the installed file (a process without a window).
+3. Autostart: the value `VaultwardenMcpBroker` in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, with the command `"<path>\vaultwarden-mcp-broker.exe" daemon`.
+4. An entry in "Installed apps": `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\vaultwarden-mcp-broker` (name, version, `UninstallString` = `"<path>" uninstall`).
+5. A Start menu shortcut for the current user: `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Vaultwarden MCP Broker.lnk`. Its target is the installed `vaultwarden-mcp-broker.exe`, the arguments are `open` (and `--data-dir` if it is set), the working directory is the program directory, the icon comes from the exe, and the tooltip is «Окно управления Vaultwarden MCP Broker» ("Vaultwarden MCP Broker management window"). It is created through COM (`IShellLink`, `IPersistFile`, the module `crates/installer/src/shortcut.rs`), with no external utilities. A repeated run compares the target, arguments, directory, icon and tooltip, and repairs the shortcut if they differ (for example, when the program moved); it does not create duplicates. The shortcut opens the management window and, if the broker is not running, starts it. A launch from the Start menu comes from `explorer.exe`, so the "agent among the ancestors" check lets it through. If the window cannot be opened, a message box shows the reason.
+6. Connects the agents it finds, using their official commands: `claude mcp add --scope user vaultwarden-mcp-broker -- <path> mcp`, `codex mcp add vaultwarden-mcp-broker -- <path> mcp`, `qwen mcp add --scope user vaultwarden-mcp-broker <path> mcp`. The installer does not edit the agents' settings files and does not call `claude mcp list`. If there is no agent, the step is skipped with a status.
+7. Opens the management window in the browser. On a machine without a screen (session 0, setting `headless=true`; [cli.md](cli.md)) the window is not opened: the installer prints the next step, which is to run `vaultwarden-mcp-broker unlock` in a terminal; watch requests with `vaultwarden-mcp-broker watch`. `--no-open` still disables opening.
 
-Повторный запуск проверяет каждый шаг и меняет только отличающееся: это обновление и починка. Настройки, ключ и решения не трогаются.
+On a restart, the "Starting the broker" step reports the state of the vault: «сохранённый ключ восстановлен без пароля» ("the saved key was restored without a password") or «хранилище заблокировано: пароль нужно ввести в окне управления» ("the vault is locked: the password must be entered in the management window"). The state is requested from the installed broker with the `status` command.
 
-## Команды
+A repeated run checks every step and changes only what differs: it serves as both update and repair. Settings, the key and decisions are not touched.
 
-| Команда | Действие |
+## Commands
+
+| Command | Action |
 |---|---|
-| `vaultwarden-mcp-broker` | то же, что `setup` |
-| `unlock`, `watch`, `approvals`, `approve`, `log`, `decisions`, `settings`, `status`, `lock`, `send`, `receive` | работа из терминала, в том числе на машине без экрана ([cli.md](cli.md)) |
-| `setup [--no-open] [--no-agents] [--dry-run]` | установка или починка; `--dry-run` показывает план и ничего не меняет |
-| `update --from <файл> (--sha256 <хэш> или --manifest <файл>) [--force] [--dry-run]` | заменить программу файлом: файл не запускается и не ставится, пока не проверен его SHA-256 (хэш из объявления о релизе или подписанный манифест, [releasing.md](releasing.md)); затем проверка командой `version`, перезапуск демона; более старую версию — только с `--force` |
-| `uninstall [--purge] [--dry-run] [--quiet]` | удаление; без `--purge` данные остаются |
-| `agents status` | как подключены агенты (читает настройки) |
-| `agents connect\|disconnect <claude-code\|codex\|qwen-code\|all>` | подключить или отключить агента; отключается только запись `vaultwarden-mcp-broker` |
-| `agents wrap [<агент:сервер>]`, `agents unwrap <агент:сервер\|all>` | обёртка чужих MCP-серверов (Playwright и др.); без аргумента — список; по умолчанию выключена |
+| `vaultwarden-mcp-broker` | same as `setup` |
+| `unlock`, `watch`, `approvals`, `approve`, `log`, `decisions`, `settings`, `status`, `lock`, `send`, `receive` | work from a terminal, including on a machine without a screen ([cli.md](cli.md)) |
+| `setup [--no-open] [--no-agents] [--dry-run]` | install or repair; `--dry-run` shows the plan and changes nothing |
+| `update --from <file> (--sha256 <hash> or --manifest <file>) [--force] [--dry-run]` | replace the program with a file: the file is not run or installed until its SHA-256 is verified (the hash from the release announcement or a signed manifest, [releasing.md](releasing.md)); then it is checked with the `version` command and the daemon is restarted; an older version only with `--force` |
+| `uninstall [--purge] [--dry-run] [--quiet]` | uninstall; without `--purge` the data stays |
+| `agents status` | how the agents are connected (reads their settings) |
+| `agents connect\|disconnect <claude-code\|codex\|qwen-code\|all>` | connect or disconnect an agent; only the `vaultwarden-mcp-broker` entry is removed |
+| `agents wrap [<agent:server>]`, `agents unwrap <agent:server\|all>` | wrapping of other MCP servers (Playwright and others); without an argument it lists them; off by default |
 
-При запуске без консоли (двойной щелчок, «Установленные приложения») итог показывает окно сообщения; из терминала — текст в терминале.
+When started without a console (double-click, "Installed apps"), the result is shown in a message box; from a terminal it is printed as text.
 
-## Куда пишет
+## Where it writes
 
-| Место | Что |
+| Place | What |
 |---|---|
-| `%LOCALAPPDATA%\Programs\vaultwarden-mcp-broker\` | программа |
-| `%LOCALAPPDATA%\vaultwarden-mcp-broker\` | данные: настройки, решения «всегда», журнал, сохранённый ключ (под защитой Windows), `wrap-backups.json` |
-| `HKCU\...\Run`, `HKCU\...\Uninstall\vaultwarden-mcp-broker` | автозапуск, запись удаления |
-| `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Vaultwarden MCP Broker.lnk` | ярлык в меню «Пуск» |
-| настройки агентов | только через их команды `mcp add` и `mcp remove` |
+| `%LOCALAPPDATA%\Programs\vaultwarden-mcp-broker\` | the program |
+| `%LOCALAPPDATA%\vaultwarden-mcp-broker\` | data: settings, "Always allow" decisions, the audit trail, the saved key (protected by Windows), `wrap-backups.json` |
+| `HKCU\...\Run`, `HKCU\...\Uninstall\vaultwarden-mcp-broker` | autostart, the uninstall entry |
+| `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Vaultwarden MCP Broker.lnk` | the Start menu shortcut |
+| agents' settings | only through their `mcp add` and `mcp remove` commands |
 
-## Как удалить
+## How to uninstall
 
-«Параметры → Приложения → Установленные приложения → Vaultwarden MCP Broker → Удалить», либо `vaultwarden-mcp-broker uninstall`. Удаление сначала возвращает исходные записи обёрнутых серверов, снимает запись `vaultwarden-mcp-broker` у агентов, останавливает демон, убирает автозапуск, запись удаления и ярлык в меню «Пуск», удаляет файлы (после завершения самой программы, через несколько секунд). Данные и сохранённый ключ остаются; `uninstall --purge` стирает и их.
+"Settings → Apps → Installed apps → Vaultwarden MCP Broker → Uninstall", or `vaultwarden-mcp-broker uninstall`. Uninstalling first restores the original entries of wrapped servers, removes the `vaultwarden-mcp-broker` entry from the agents, stops the daemon, removes autostart, the uninstall entry and the Start menu shortcut, and deletes the files (after the program itself exits, a few seconds later). The data and the saved key stay; `uninstall --purge` erases them too.
 
-## Отключить агента, не удаляя брокера
+## Disconnect an agent without uninstalling the broker
 
-`vaultwarden-mcp-broker agents disconnect claude-code` или кнопка «Отключить» в окне. Вернуть обёрнутый сервер — `agents unwrap <агент:сервер>`.
+`vaultwarden-mcp-broker agents disconnect claude-code`, or the «Отключить» ("Disconnect") button in the window. To restore a wrapped server, use `agents unwrap <agent:server>`.
 
-## Переменные для тестов и переносимых установок
+## Variables for tests and portable installs
 
-Эти переменные (тесты, переносимая установка) читает только отладочная сборка (feature `dev-env`); релиз их игнорирует: `VW_MCP_BROKER_INSTALL_DIR` (каталог программы), `VW_MCP_BROKER_DATA_DIR`, `VW_MCP_BROKER_REGISTRY_ROOT` (вместо `Software`; тесты используют `Software\vaultwarden-mcp-broker-test\…`), `VW_MCP_BROKER_HOME` (профиль, где читаются настройки агентов), `VW_MCP_BROKER_SESSION` (`screen` или `headless`: есть ли экран), `VW_MCP_BROKER_SSH` (программа вместо `ssh` у `send`), `VW_MCP_BROKER_ASSUME_TTY` (стандартные потоки считаются терминалом), `VW_MCP_BROKER_CLI_PATH` (каталоги с программами агентов через `;`, заменяет `PATH`), `VW_MCP_BROKER_START_MENU_DIR` (папка меню «Пуск» с ярлыком; если задана одна из переменных `INSTALL_DIR`, `HOME`, `REGISTRY_ROOT`, а эта нет, ярлык кладётся в `<каталог программы>\.start-menu`, настоящее меню не затрагивается).
+Only a debug build (feature `dev-env`) reads these variables (tests, portable installs); a release build ignores them: `VW_MCP_BROKER_INSTALL_DIR` (the program directory), `VW_MCP_BROKER_DATA_DIR`, `VW_MCP_BROKER_REGISTRY_ROOT` (instead of `Software`; tests use `Software\vaultwarden-mcp-broker-test\…`), `VW_MCP_BROKER_HOME` (the profile where the agents' settings are read), `VW_MCP_BROKER_SESSION` (`screen` or `headless`: whether there is a screen), `VW_MCP_BROKER_SSH` (a program used instead of `ssh` by `send`), `VW_MCP_BROKER_ASSUME_TTY` (the standard streams are treated as a terminal), `VW_MCP_BROKER_CLI_PATH` (directories with the agents' programs separated by `;`, replacing `PATH`), `VW_MCP_BROKER_START_MENU_DIR` (the Start menu folder with the shortcut; if one of `INSTALL_DIR`, `HOME`, `REGISTRY_ROOT` is set and this one is not, the shortcut goes to `<program directory>\.start-menu` and the real Start menu is not touched).
 
-## Проверка
+## Testing
 
-`cargo test --workspace` (нужны собранные примеры: `fakecli` из `crates/installer/examples` изображает CLI агентов и записывает вызовы). Тесты пишут только во временный каталог (в том числе ярлык — в свою папку «меню Пуск») и в `HKCU\Software\vaultwarden-mcp-broker-test`.
+`cargo test --workspace` (the built examples are required: `fakecli` from `crates/installer/examples` plays the agents' CLIs and records the calls). The tests write only to a temporary directory (the shortcut too, to their own "Start menu" folder) and to `HKCU\Software\vaultwarden-mcp-broker-test`.

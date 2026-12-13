@@ -1,34 +1,34 @@
-# vwclient: клиент протокола Vaultwarden
+# vwclient: Vaultwarden protocol client
 
-Клиент Vaultwarden/Bitwarden без `bw`. Текст написан по первой реализации на Go, которая в репозиторий не входит: имена в скобках историчны, актуальный код — в [vwclient-rust.md](vwclient-rust.md). Проверен на Vaultwarden 1.37.5 (web-vault 2026.6.0).
+A Vaultwarden/Bitwarden client that does not use `bw`. This text was written from the first implementation in Go, which is not part of this repository: the names in parentheses are historical. For the current code, see [vwclient-rust.md](vwclient-rust.md). Tested against Vaultwarden 1.37.5 (web-vault 2026.6.0).
 
-## Что поддержано
+## What is supported
 
-- Вход: prelogin, KDF PBKDF2-SHA256 и Argon2id (границы параметров как в клиентах Bitwarden, сервер не может занизить стоимость), `connect/token` (grant `password`, scope `api offline_access`, параметры устройства), refresh по `refresh_token`, повтор после 401.
-- Вход по персональному API-ключу (`client_credentials`, `user.<id>`) с разблокировкой мастер-паролем; 2FA в этом режиме не спрашивается.
-- 2FA: authenticator (0) и e-mail (1) через обратный вызов `TwoFactorPrompt` (до 3 попыток кода); для e-mail `SendEmail` вызывает `/api/two-factor/send-email-login`. Остальные провайдеры дают `ErrTwoFactorRequired`. Remember-токен не запрашивается и не хранится.
-- Расшифровка: EncString типов 0 и 2 (MAC в постоянном времени, до расшифровки), тип 4 (RSA-OAEP SHA-1) для ключей организаций, ключи записей (`key`), организационные записи. Имена и значения хранятся шифртекстом и расшифровываются по запросу: `FindExact` расшифровывает имена по одному и не удерживает их, `Resolve` — одно поле.
-- API: `Unlock`, `Lock`, `Sync`, `FindExact`, `FindOne`, `Resolve`, `ResolveName`, `TOTP`, `ExportSession`, `UnlockFromSession`. Поля `Resolve`: `password`, `username`/`login`, `notes`, `uri`, `totp`, имя пользовательского поля; префикс `field:` для поля, названного как встроенное. Точное совпадение имени; удалённые записи не видны; одинаковые имена дают `ErrAmbiguous`.
-- TOTP: RFC 6238, `otpauth://` и голый base32, SHA1/256/512, 6–8 цифр, любой период; сид разбирается из байтов.
-- Ошибки: `ErrLocked`, `ErrNotSynced`, `ErrNotFound`, `ErrAmbiguous`, `ErrTwoFactorRequired`, `ErrAuthFailed`, `ErrServer`, `ErrDecrypt`, `ErrUnsupported`, `ErrBadSession`, `ErrNewDeviceVerification`. Тексты без имён записей, значений и тел ответов сервера. `Secret` печатается как `[REDACTED]` (fmt, JSON).
-- Транспорт: настраиваемые URL, таймаут, свой корневой сертификат, `InsecureSkipVerify` (только тесты), `http://` только для loopback, редиректы не выполняются, лимит размера ответа.
+- Login: prelogin, KDF PBKDF2-SHA256 and Argon2id (parameter bounds as in the Bitwarden clients, so a server cannot lower the cost), `connect/token` (grant `password`, scope `api offline_access`, device parameters), refresh by `refresh_token`, retry after 401.
+- Login with a personal API key (`client_credentials`, `user.<id>`), unlocking with the vault password; 2FA is not requested in this mode.
+- 2FA: authenticator (0) and e-mail (1) through the `TwoFactorPrompt` callback (up to 3 code attempts); for e-mail, `SendEmail` calls `/api/two-factor/send-email-login`. Other providers return `ErrTwoFactorRequired`. A remember token is neither requested nor stored.
+- Decryption: EncString types 0 and 2 (MAC checked in constant time, before decryption), type 4 (RSA-OAEP SHA-1) for organization keys, per-item keys (`key`), organization items. Names and values are kept as ciphertext and decrypted on demand: `FindExact` decrypts names one at a time and does not retain them, `Resolve` decrypts a single field.
+- API: `Unlock`, `Lock`, `Sync`, `FindExact`, `FindOne`, `Resolve`, `ResolveName`, `TOTP`, `ExportSession`, `UnlockFromSession`. `Resolve` fields: `password`, `username`/`login`, `notes`, `uri`, `totp`, or the name of a custom field; the `field:` prefix selects a custom field that is named like a built-in one. Names match exactly; deleted items are invisible; identical names give `ErrAmbiguous`.
+- TOTP: RFC 6238, `otpauth://` and bare base32, SHA1/256/512, 6–8 digits, any period; the seed is parsed from bytes.
+- Errors: `ErrLocked`, `ErrNotSynced`, `ErrNotFound`, `ErrAmbiguous`, `ErrTwoFactorRequired`, `ErrAuthFailed`, `ErrServer`, `ErrDecrypt`, `ErrUnsupported`, `ErrBadSession`, `ErrNewDeviceVerification`. The texts contain no item names, values or server response bodies. `Secret` prints as `[REDACTED]` (fmt, JSON).
+- Transport: configurable URLs, timeout, a custom root certificate, `InsecureSkipVerify` (tests only), `http://` for loopback only, redirects are not followed, a response size limit.
 
-## Чего нет
+## Not supported
 
-WebAuthn, Duo, YubiKey, U2F; подтверждение нового устройства по e-mail (возвращается `ErrNewDeviceVerification`, не проверено); Send; вложения; политики организаций; запись и изменение записей; карты, личности и SSH-ключи (читаются только `notes` и пользовательские поля); EncString типов 1, 3, 5, 6; Steam TOTP; XChaCha20/COSE; вход через SSO.
+WebAuthn, Duo, YubiKey, U2F; new-device confirmation by e-mail (`ErrNewDeviceVerification` is returned, not verified); Send; attachments; organization policies; creating and modifying items; cards, identities and SSH keys (only `notes` and custom fields are read); EncString types 1, 3, 5, 6; Steam TOTP; XChaCha20/COSE; SSO login.
 
-## Допущения протокола
+## Protocol assumptions
 
-- Соль KDF: нормализованный e-mail; если prelogin вернул `salt`, используется он. Соль Argon2id: SHA-256 от соли.
-- Ключ пользователя берётся из `Key` ответа токена, затем из `UserDecryptionOptions.MasterPasswordUnlock`, затем из `/api/accounts/profile`.
-- Ключи организаций расшифровываются при `Sync`; закрытый RSA-ключ существует только на время `Sync`. Записи организаций без ключа пропускаются (`SyncStats.Skipped`).
-- Vaultwarden 1.37.5 не меняет refresh-токен при обновлении; другие серверы могут. `SessionDirty()` сообщает, что сохранённую копию сессии надо выгрузить заново.
-- Ограничение Go: токены и ответы JSON проходят через `string` и буферы `encoding/json`, их затереть нельзя. Это шифртекст и токены доступа; ключ пользователя, мастер-ключ, значения полей и TOTP-сид держатся в `[]byte` и затираются.
+- KDF salt: the normalized e-mail; if prelogin returned `salt`, that is used. Argon2id salt: SHA-256 of the salt.
+- The user key is taken from `Key` in the token response, then from `UserDecryptionOptions.MasterPasswordUnlock`, then from `/api/accounts/profile`.
+- Organization keys are decrypted during `Sync`; the private RSA key exists only for the duration of `Sync`. Organization items without a key are skipped (`SyncStats.Skipped`).
+- Vaultwarden 1.37.5 does not rotate the refresh token on refresh; other servers may. `SessionDirty()` reports that the saved copy of the session must be exported again.
+- Go limitation: tokens and JSON responses pass through `string` and `encoding/json` buffers, which cannot be wiped. These are ciphertext and access tokens; the user key, master key, field values and the TOTP seed are held in `[]byte` and wiped.
 
-## Формат сессии (`ExportSession`)
+## Session format (`ExportSession`)
 
-JSON, поле `version` = 1; поля с байтами — base64. Содержит ключ пользователя в открытом виде: хранить только под защитой ОС (DPAPI/Keychain) и затирать после использования. Мастер-пароля и мастер-ключа нет.
+JSON with `version` = 1; byte fields are base64. It contains the user key in the clear: store it only under OS protection (DPAPI/Keychain) and wipe it after use. There is no vault password and no master key in it.
 
-`version`, `identity_url`, `api_url`, `email`, `kdf` (`type`, `iterations`, `memory_mb`, `parallelism`; справочно), `device_id`, `user_key` (32 или 64 байта), `private_key` (EncString, как выдал сервер), `refresh_token`, `client_id` и `client_secret` (только вход по API-ключу), `exported_at`.
+`version`, `identity_url`, `api_url`, `email`, `kdf` (`type`, `iterations`, `memory_mb`, `parallelism`; informational), `device_id`, `user_key` (32 or 64 bytes), `private_key` (EncString, as issued by the server), `refresh_token`, `client_id` and `client_secret` (API-key login only), `exported_at`.
 
-`UnlockFromSession` не запускает KDF. Адреса в состоянии должны совпасть с настроенными (refresh-токен не уходит на другой сервер), ключ проверяется расшифровкой `private_key`; затем всегда идёт обновление токена. Повреждённое состояние: `ErrBadSession`, без обращения к серверу. Отказ сервера (просроченный или отозванный refresh-токен, смена мастер-пароля, ротация API-ключа): `ErrAuthFailed`, всё затёрто. Недоступный сервер: `ErrServer`, всё затёрто, сохранённая копия остаётся годной.
+`UnlockFromSession` does not run the KDF. The URLs in the state must match the configured ones (so the refresh token never goes to another server); the key is verified by decrypting `private_key`; a token refresh always follows. Damaged state: `ErrBadSession`, without contacting the server. Server rejection (expired or revoked refresh token, vault password change, API key rotation): `ErrAuthFailed`, everything is wiped. Server unreachable: `ErrServer`, everything is wiped, the saved copy remains usable.

@@ -1,0 +1,17 @@
+# Documentation
+
+| Document | What it covers |
+|---|---|
+| [user-guide.md](user-guide.md) | Getting started for end users: install, connect the vault, connect agents, answer requests, troubleshooting, headless servers. |
+| [install.md](install.md) | Per-user installation, agent connection, updates and uninstall in detail. |
+| [cli.md](cli.md) | Terminal commands for machines without a screen: `unlock`, `watch`, `approve`, `send`, `receive` and others. |
+| [ui.md](ui.md) | Design and behaviour of the management window (React app embedded in the daemon). |
+| [ui-glossary.md](ui-glossary.md) | Bilingual glossary of interface terms (Russian term, English equivalent, usage rules). |
+| [daemon.md](daemon.md) | The daemon: unlocked vault and key lifetime, policy gate, approvals, IPC, saved sign-in, settings. |
+| [daemon-api.md](daemon-api.md) | HTTP API of the management window on 127.0.0.1: endpoints, errors, authentication. |
+| [engine.md](engine.md) | Engine behaviour: placeholders, output scrubbing, policy, `http_request`, `exec`, `write_file`, MCP server, `wrap` (written from the first, Go, implementation). |
+| [engine-rust.md](engine-rust.md) | The current Rust engine (`crates/engine`): architecture and differences from `engine.md`. |
+| [vwclient.md](vwclient.md) | Vaultwarden/Bitwarden protocol client: what is supported and what is not (written from the first, Go, implementation). |
+| [vwclient-rust.md](vwclient-rust.md) | The current Rust client (`crates/vwclient`): architecture and differences from `vwclient.md`. |
+| [sessions.md](sessions.md) | Sessions. |
+| [releasing.md](releasing.md) | How a release is built, signed and published; update manifest trust; key rotation. |

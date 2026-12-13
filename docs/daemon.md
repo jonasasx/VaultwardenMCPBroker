@@ -1,273 +1,273 @@
-# Демон брокера
+# Broker daemon
 
-Демон держит разблокированное хранилище Vaultwarden, обслуживает лёгкие MCP-клиенты (`vaultwarden-mcp-broker mcp`, `wrap`) и окно управления, ведёт журнал и решения пользователя. Крейт `crates/daemon` (библиотека), подкоманды `daemon`, `status`, `lock`, `open` и провайдер `daemon` в `crates/broker`. Контракт окна — [daemon-api.md](daemon-api.md); движок и клиент Vaultwarden — [engine-rust.md](engine-rust.md), [vwclient-rust.md](vwclient-rust.md).
+The daemon holds the unlocked Vaultwarden vault, serves the thin MCP clients (`vaultwarden-mcp-broker mcp`, `wrap`) and the management window, and keeps the audit trail and the user's decisions. It consists of the `crates/daemon` crate (a library), the subcommands `daemon`, `status`, `lock`, `open`, and the `daemon` provider in `crates/broker`. The window contract is in [daemon-api.md](daemon-api.md); the engine and the Vaultwarden client are in [engine-rust.md](engine-rust.md) and [vwclient-rust.md](vwclient-rust.md).
 
-## Схема
+## Overview
 
 ```text
- агент (Claude Code, Codex, Qwen Code)
+ agent (Claude Code, Codex, Qwen Code)
    │ stdio MCP
    ▼
- vaultwarden-mcp-broker mcp | wrap          движок: плейсхолдеры, очистка вывода, http_request / exec / write_file
-   │ IPC: именованный канал \\.\pipe\vaultwarden-mcp-broker-<sid> (Unix: сокет 0600), кадры u32 + JSON
+ vaultwarden-mcp-broker mcp | wrap          engine: placeholders, output scrubbing, http_request / exec / write_file
+   │ IPC: named pipe \\.\pipe\vaultwarden-mcp-broker-<sid> (Unix: socket 0600), frames u32 + JSON
    ▼
- демон ── проверка клиента (образ процесса) ── шлюз политики ──► хранилище ──► vwclient ──► Vaultwarden
+ daemon ── client check (process image) ── policy gate ──► vault ──► vwclient ──► Vaultwarden
    │                                │                 │
-   │ HTTP 127.0.0.1:47821           │ очередь          └─ session.bin (ключ под защитой ОС)
-   ▼                                ▼ подтверждений
- окно управления (браузер)       журнал audit/YYYY-MM-DD.jsonl
+   │ HTTP 127.0.0.1:47821           │ approval        └─ session.bin (key protected by the OS)
+   ▼                                ▼ queue
+ management window (browser)     audit trail audit/YYYY-MM-DD.jsonl
 ```
 
-Движок работает в процессе клиента: запрос уходит от процесса, который запустил агент. Демон отдаёт клиенту значение **только** после проверки клиента и политики. Мастер-пароль и ключ хранилища клиенту не передаются никогда; клиент получает значение одного поля одной записи.
+The engine runs inside the client process: the request comes from the process that the agent started. The daemon hands the client a value **only** after the client check and the policy gate. The vault password and the vault key are never passed to the client; the client receives the value of one field of one item.
 
-## Модули `crates/daemon`
+## Modules of `crates/daemon`
 
-| Модуль | Назначение |
+| Module | Purpose |
 |---|---|
-| `daemon` | запуск и остановка: lock-файл (один экземпляр на пользователя), каналы, таймер, `daemon.json` |
-| `vault` | жизненный цикл ключа: вход с 2FA в два вызова, срок хранения, восстановление, истечение, блокировка, поиск записей |
-| `session_store`, `protector` | `session.bin`: формат, проверка целостности, защита ОС (DPAPI; keychain на macOS и Linux) |
-| `gate` | шлюз политики: привязка к хосту, вопросы пользователю, решения «всегда», выдача значения |
-| `approvals`, `window` | очередь подтверждений; токены входа, сессии окна, открытие браузера не чаще раза в минуту |
-| `ipc`, `ipc_server`, `proto` | транспорт, проверка клиента, протокол и коды ошибок |
-| `http` | локальный HTTP-сервер окна, `web/` — встроенная статика |
-| `client` | клиент демона и адаптеры движка: `Resolver`, `Approver`, `Auditor`, `DecisionStore`, `SettingsSource`; запуск демона при его отсутствии |
-| `settings`, `audit` | `settings.json`, `policy.json`, `decisions.json`; журнал с хранением 90 дней |
-| `integrity` | контрольные суммы HMAC для `settings.json` и `decisions.json`, ключ в `integrity.key` под защитой ОС: правка файлов в обход демона обнаруживается при запуске |
-| `sys` | вся `unsafe`-часть: DPAPI, DACL канала и файлов, SID, образ и родители процесса |
-| `integrations`, `http_integrations` | интерфейс «агенты и обёртка» для окна (`/api/clients`, `/api/wrap`); реализует `crates/installer`, подключает бинарник |
-| `agent`, `paths`, `clock`, `fsutil`, `app` | имя агента по процессам, каталоги, время (подменяется в тестах), файлы, общее состояние |
+| `daemon` | start and stop: lock file (one instance per user), pipes, timer, `daemon.json` |
+| `vault` | key lifecycle: sign-in with 2FA in two calls, retention period, restore, expiry, lock, item lookup |
+| `session_store`, `protector` | `session.bin`: format, integrity check, OS protection (DPAPI; keychain on macOS and Linux) |
+| `gate` | policy gate: host binding, questions to the user, "Always allow" decisions, value release |
+| `approvals`, `window` | approval queue; sign-in tokens, window sessions, browser launch at most once a minute |
+| `ipc`, `ipc_server`, `proto` | transport, client check, protocol and error codes |
+| `http` | local HTTP server of the window, `web/` holds the embedded static files |
+| `client` | daemon client and engine adapters: `Resolver`, `Approver`, `Auditor`, `DecisionStore`, `SettingsSource`; starts the daemon if it is not running |
+| `settings`, `audit` | `settings.json`, `policy.json`, `decisions.json`; audit trail with 90-day retention |
+| `integrity` | HMAC checksums for `settings.json` and `decisions.json`, key in `integrity.key` protected by the OS: editing the files behind the daemon's back is detected at startup |
+| `sys` | all of the `unsafe` code: DPAPI, DACLs of the pipe and files, SID, process image and parents |
+| `integrations`, `http_integrations` | the "agents and wrap" interface for the window (`/api/clients`, `/api/wrap`); implemented by `crates/installer`, wired in by the binary |
+| `agent`, `paths`, `clock`, `fsutil`, `app` | agent name from processes, directories, time (replaced in tests), files, shared state |
 
-## Файлы и права
+## Files and permissions
 
-Каталог данных: `%LOCALAPPDATA%\vaultwarden-mcp-broker` (Windows), `~/Library/Application Support/vaultwarden-mcp-broker` (macOS), `$XDG_DATA_HOME/vaultwarden-mcp-broker` или `~/.local/share/vaultwarden-mcp-broker` (Linux); переопределяется `VW_MCP_BROKER_DATA_DIR` или флагом `--data-dir`. Каталог и файлы создаются с правами только владельца: Windows — защищённый DACL «полный доступ текущему пользователю», без наследования (`SetNamedSecurityInfo`); Unix — `0700` и `0600`. Запись атомарная: временный файл с ограниченными правами, затем переименование.
+Data directory: `%LOCALAPPDATA%\vaultwarden-mcp-broker` (Windows), `~/Library/Application Support/vaultwarden-mcp-broker` (macOS), `$XDG_DATA_HOME/vaultwarden-mcp-broker` or `~/.local/share/vaultwarden-mcp-broker` (Linux); overridden by `VW_MCP_BROKER_DATA_DIR` or the `--data-dir` flag. The directory and files are created with owner-only permissions: on Windows a protected DACL "full control for the current user", without inheritance (`SetNamedSecurityInfo`); on Unix `0700` and `0600`. Writes are atomic: a temporary file with restricted permissions, then a rename.
 
-| Файл | Содержимое |
+| File | Contents |
 |---|---|
-| `settings.json` | сервер, почта, срок по умолчанию, «спрашивать при первом использовании» (вкл.), «привязка к хосту» (вкл.), автоблокировка (выкл.), идентификатор устройства |
-| `decisions.json` | решения «всегда» (только область `http:<хост>`): агент, запись, область, время |
-| `integrity.key`, `integrity.entropy`, `integrity.json` | ключ контрольных сумм (DPAPI со своим файлом энтропии, который не удаляется при блокировке) и записанные HMAC двух файлов выше |
-| `audit/YYYY-MM-DD.jsonl` | журнал по дням (UTC), 90 дней, чистится при старте и раз в сутки |
-| `session.bin`, `session.entropy` | сохранённый ключ и случайные 32 байта для DPAPI (только Windows) |
-| `daemon.lock` | занят работающим демоном (`File::try_lock`); снимается ОС при любой смерти процесса |
-| `daemon.json` | pid, порт окна, имя канала; нужен `status`, `open` и тестам |
-| `daemon.log` | журнал самого демона (только фиксированные тексты, без значений), обрезается свыше 5 МиБ |
-| `%PROGRAMDATA%\vaultwarden-mcp-broker\policy.json` | политика администратора, читается демоном; в Linux `/etc/vaultwarden-mcp-broker/`, в macOS `/Library/Application Support/vaultwarden-mcp-broker/`. Параметры: `max_retention_days` (нет файла — 30; файл повреждён — потолок 0, закрыто по умолчанию) и `allow_weak_kdf` (по умолчанию `false`: сервер с PBKDF2 меньше 100 000 проходов или Argon2id слабее 2 проходов и 16 МиБ отклоняется). Каталог `ProgramData\vaultwarden-mcp-broker` администратор создаёт сам и закрывает на запись обычным пользователям: если его нет, любой пользователь может создать его и свой `policy.json` |
+| `settings.json` | server, email, default retention period, "ask on first use" (on), "host binding" (on), auto-lock (off), device identifier |
+| `decisions.json` | "Always allow" decisions (only the scope `http:<host>`): agent, item, scope, time |
+| `integrity.key`, `integrity.entropy`, `integrity.json` | checksum key (DPAPI with its own entropy file, which is not deleted on lock) and the recorded HMACs of the two files above |
+| `audit/YYYY-MM-DD.jsonl` | audit trail by day (UTC), 90 days, cleaned at startup and once a day |
+| `session.bin`, `session.entropy` | saved key and 32 random bytes for DPAPI (Windows only) |
+| `daemon.lock` | held by the running daemon (`File::try_lock`); released by the OS however the process dies |
+| `daemon.json` | pid, window port, pipe name; needed by `status`, `open` and the tests |
+| `daemon.log` | the daemon's own log (fixed texts only, no values), truncated above 5 MiB |
+| `%PROGRAMDATA%\vaultwarden-mcp-broker\policy.json` | administrator policy, read by the daemon; on Linux `/etc/vaultwarden-mcp-broker/`, on macOS `/Library/Application Support/vaultwarden-mcp-broker/`. Parameters: `max_retention_days` (no file: 30; corrupt file: ceiling 0, closed by default) and `allow_weak_kdf` (default `false`: a server with PBKDF2 below 100,000 iterations or Argon2id weaker than 2 passes and 16 MiB is rejected). The administrator creates the `ProgramData\vaultwarden-mcp-broker` directory and makes it non-writable for ordinary users: if it does not exist, any user can create it and their own `policy.json` |
 
-### Переменные окружения
+### Environment variables
 
-Отладочные переменные работают **только в отладочной сборке** (feature `dev-env` крейтов `daemon`, `installer`, `engine`; её включают тесты). Релизный `vaultwarden-mcp-broker.exe` их не читает: окружение брокера задаёт конфигурация агента (`env` записи MCP), и агент мог бы подсунуть демону чужой каталог данных, чужую политику (потолок срока ключа), свой JavaScript окна или чужую оболочку.
+The debug variables work **only in a debug build** (the `dev-env` feature of the `daemon`, `installer` and `engine` crates; the tests enable it). The release `vaultwarden-mcp-broker.exe` does not read them: the broker's environment is set by the agent configuration (the `env` of the MCP entry), and an agent could otherwise give the daemon a foreign data directory, a foreign policy (the key retention ceiling), its own window JavaScript or a foreign shell.
 
-| Переменная | Действие (только `dev-env`) |
+| Variable | Effect (`dev-env` only) |
 |---|---|
-| `VW_MCP_BROKER_DATA_DIR` | каталог данных (то же, что `--data-dir`) |
-| `VW_MCP_BROKER_POLICY` | путь к `policy.json` |
-| `VW_MCP_BROKER_UI_DIR` | раздача интерфейса с диска |
-| `VW_MCP_BROKER_NO_BROWSER` | демон не открывает браузер сам |
-| `VW_MCP_BROKER_SKIP_AGENT_CHECK` | окно открывается и вызывающему с агентом среди родителей (тесты идут под агентом) |
-| `VW_MCP_BROKER_ALLOW_PRIVATE_HOSTS` | `host:port` через запятую: локальные серверы тестов, к которым `http_request` может ходить |
-| `VW_MCP_BROKER_PROVIDER`, `VW_MCP_BROKER_AUDIT` | источник значений клиента (`daemon` или `file:<путь>`), файл журнала клиента |
-| `VW_MCP_BROKER_INSTALL_DIR`, `_HOME`, `_CLI_PATH`, `_REGISTRY_ROOT` | каталоги и реестр установщика (тесты) |
-| `VW_MCP_BROKER_RELEASE_PUBKEY` | дополнительный ключ проверки манифеста обновления (тесты) |
-| `BROKER_BASH` | путь к bash для `exec` |
+| `VW_MCP_BROKER_DATA_DIR` | data directory (same as `--data-dir`) |
+| `VW_MCP_BROKER_POLICY` | path to `policy.json` |
+| `VW_MCP_BROKER_UI_DIR` | serve the interface from disk |
+| `VW_MCP_BROKER_NO_BROWSER` | the daemon does not open the browser itself |
+| `VW_MCP_BROKER_SKIP_AGENT_CHECK` | the window opens even for a caller with an agent among its parents (the tests run under an agent) |
+| `VW_MCP_BROKER_ALLOW_PRIVATE_HOSTS` | comma-separated `host:port`: local test servers that `http_request` may reach |
+| `VW_MCP_BROKER_PROVIDER`, `VW_MCP_BROKER_AUDIT` | the client's source of values (`daemon` or `file:<path>`), the client's audit file |
+| `VW_MCP_BROKER_INSTALL_DIR`, `_HOME`, `_CLI_PATH`, `_REGISTRY_ROOT` | installer directories and registry (tests) |
+| `VW_MCP_BROKER_RELEASE_PUBKEY` | additional verification key for the update manifest (tests) |
+| `BROKER_BASH` | path to bash for `exec` |
 
-Демон, который запускает клиент (`mcp`, `wrap`), стартует с **очищенным окружением**: остаются только `SystemRoot`, `windir`, `SystemDrive`, `LOCALAPPDATA`, `APPDATA`, `USERPROFILE`, `USERNAME`, `USERDOMAIN`, `HOMEDRIVE`, `HOMEPATH`, `TEMP`, `TMP`, `PATH`, `PATHEXT`, `ComSpec`, `ProgramData`, `ProgramFiles*`, `ALLUSERSPROFILE`, `PUBLIC`, `COMPUTERNAME` (в Unix ещё `HOME`, `USER`, `XDG_*`); в отладочной сборке добавляются `VW_MCP_BROKER_*`. Остальное (`HTTP_PROXY`, `NODE_OPTIONS`, чужие `PATH`-подстановки через переменные библиотек) демон не получает. `PATH` остаётся: демон запускает CLI агентов, и поддельный `claude.exe` в `PATH` агента остаётся остаточным риском (запись `env.PATH` в конфиге агента).
+A daemon started by a client (`mcp`, `wrap`) starts with a **cleared environment**: only `SystemRoot`, `windir`, `SystemDrive`, `LOCALAPPDATA`, `APPDATA`, `USERPROFILE`, `USERNAME`, `USERDOMAIN`, `HOMEDRIVE`, `HOMEPATH`, `TEMP`, `TMP`, `PATH`, `PATHEXT`, `ComSpec`, `ProgramData`, `ProgramFiles*`, `ALLUSERSPROFILE`, `PUBLIC`, `COMPUTERNAME` remain (on Unix also `HOME`, `USER`, `XDG_*`); a debug build adds `VW_MCP_BROKER_*`. The daemon does not receive the rest (`HTTP_PROXY`, `NODE_OPTIONS`, foreign `PATH` overrides via library variables). `PATH` stays because the daemon launches agent CLIs, so a fake `claude.exe` on the agent's `PATH` remains a residual risk (an `env.PATH` entry in the agent configuration).
 
-`vaultwarden-mcp-broker build-info` печатает `release` или `dev-env`: так проверяют, что выпущена не отладочная сборка ([releasing.md](releasing.md)).
+`vaultwarden-mcp-broker build-info` prints `release` or `dev-env`; this is how you check that a debug build was not shipped ([releasing.md](releasing.md)).
 
-## Жизненный цикл ключа
+## Key lifecycle
 
 ```text
-                    пароль (+ код 2FA)                        срок вышел / «заблокировать» /
- заблокировано ─────────────────────────► разблокировано ───► отказ сервера / простой ──► заблокировано
-      ▲                                   │      │  ▲                                       (файл и память стёрты)
-      │ запуск демона: session.bin        │      │  └ сократить срок
-      │ годен → без пароля                │      └ перезапуск демона → восстановление без пароля
+                    password (+ 2FA code)                     period over / "Lock now" /
+ locked ────────────────────────────────► unlocked ───────► server rejection / idle ──► locked
+      ▲                                   │      │  ▲                                    (file and memory wiped)
+      │ daemon start: session.bin         │      │  └ shorten the period
+      │ valid → no password               │      └ daemon restart → restore without a password
       └───────────────────────────────────┘
 ```
 
-1. **Разблокировка.** `POST /api/unlock`: мастер-пароль, срок (0, 1, 3, 7, 14 или 30 дней; 7 по умолчанию; не больше потолка политики). Если нужна 2FA, первый вызов возвращает `twofactor_required` с перечнем способов, второй приносит код, пароль второй раз не нужен. Клиент Vaultwarden считает ключ (KDF), входит, делает `sync`.
-2. **Хранение.** При сроке больше нуля демон вызывает `export_session` (ключ пользователя, токен обновления) и пишет `session.bin`. Мастер-пароль нигде не сохраняется. Срок отсчитывается от последнего ввода мастер-пароля и записан абсолютной меткой.
-3. **Режим «до перезапуска».** Срок 0: ключ только в памяти, на диске ничего нет; остановка демона = блокировка.
-4. **Запуск демона.** `session.bin` годен и срок не вышел: `unlock_from_session` (токен обновления у сервера, без KDF и пароля), затем `sync`. Демон начинает обслуживать клиентов **после** восстановления (не дольше 10 с); клиент, пришедший раньше, ждёт в очереди канала.
-5. **Истечение срока.** Проверяется при каждом использовании, при запуске и по таймеру (10 с). Ключ затирается в памяти, `session.bin` и энтропия удаляются, статус `locked/expired`. Потолок политики действует и на уже сохранённый ключ: срок не длиннее `unlocked_at + потолок`.
-6. **Отказ сервера** (смена мастер-пароля, выход из учётки, отзыв токена: `ErrAuthFailed`, `BadSession`) при восстановлении или при работе: те же стирание и статус `locked/auth_failed`. Недоступность сервера ключ **не** уничтожает: статус `locked/server_unreachable`, повтор раз в минуту.
-7. **Ручные действия.** «Заблокировать сейчас» (`POST /api/lock`, `vaultwarden-mcp-broker lock`) удаляет ключ из памяти и с диска. «Сократить срок» (`PUT /api/retention`) только сокращает; продлить можно новым вводом пароля. Автоблокировка по бездействию (по умолчанию выключена): минуты без использования записей, после срабатывания то же, что «заблокировать сейчас».
-8. **Ротация токена.** Если сервер сменил токен обновления, демон перезаписывает `session.bin` с прежним абсолютным сроком.
-9. **Остановка демона** (Ctrl-C): ключ затирается в памяти, `session.bin` остаётся: следующий запуск восстановит ключ.
+1. **Unlock.** `POST /api/unlock`: vault password, retention period (0, 1, 3, 7, 14 or 30 days; 7 by default; not above the policy ceiling). If 2FA is required, the first call returns `twofactor_required` with the list of methods, the second brings the code, and the password is not needed again. The Vaultwarden client computes the key (KDF), signs in and runs `sync`.
+2. **Retention.** With a period above zero the daemon calls `export_session` (user key, refresh token) and writes `session.bin`. The vault password is never saved. The period counts from the last vault password entry and is stored as an absolute timestamp.
+3. **"Until restart" mode.** Period 0: the key lives in memory only, nothing is written to disk; stopping the daemon locks the vault.
+4. **Daemon start.** If `session.bin` is valid and the period has not expired: `unlock_from_session` (refresh token to the server, no KDF and no password), then `sync`. The daemon starts serving clients **after** the restore (for at most 10 s); a client that arrives earlier waits in the pipe queue.
+5. **Expiry.** Checked on every use, at startup and by a timer (10 s). The key is wiped in memory, `session.bin` and the entropy are deleted, the status is `locked/expired`. The policy ceiling also applies to an already saved key: the period is at most `unlocked_at + ceiling`.
+6. **Server rejection** (vault password change, sign-out, token revocation: `ErrAuthFailed`, `BadSession`) during restore or operation: the same wipe and the status `locked/auth_failed`. An unreachable server does **not** destroy the key: the status is `locked/server_unreachable`, retried once a minute.
+7. **Manual actions.** "Lock now" (`POST /api/lock`, `vaultwarden-mcp-broker lock`) removes the key from memory and disk. "Shorten the period" (`PUT /api/retention`) can only shorten; to extend, enter the password again. Auto-lock on inactivity (off by default): minutes without item use; when it fires it does the same as "Lock now".
+8. **Token rotation.** If the server issues a new refresh token, the daemon rewrites `session.bin` with the same absolute period.
+9. **Daemon stop** (Ctrl-C): the key is wiped in memory, `session.bin` stays: the next start restores the key.
 
-### Формат `session.bin`
+### `session.bin` format
 
 ```text
-"SBSN" | версия u8 = 1 | срок u64 LE (секунды Unix) | длина блоба u32 LE | блоб
-блоб = Protect( "SBP1" | срок u64 LE | момент ввода пароля u64 LE | JSON export_session )
+"SBSN" | version u8 = 1 | expiry u64 LE (Unix seconds) | blob length u32 LE | blob
+blob = Protect( "SBP1" | expiry u64 LE | password entry time u64 LE | JSON export_session )
 ```
 
-Windows: `CryptProtectData`, привязка к учётной записи, описание `vaultwarden-mcp-broker`, `entropy` — 32 случайных байта в `session.entropy`. macOS и Linux: 32 байта ключа в Keychain или Secret Service (крейт `keyring`), поверх AES-256-CBC и HMAC-SHA256 (шифрование, затем MAC). Срок в открытом заголовке повторён внутри защищённой части и сверяется: правка заголовка (продление) даёт отказ. Любое повреждение, обрезка, чужие данные, подмена энтропии, неверная версия, истёкший срок: файл затирается нулями и удаляется, статус `locked/tampered` или `locked/expired`.
+Windows: `CryptProtectData`, bound to the user account, description `vaultwarden-mcp-broker`, `entropy` is 32 random bytes in `session.entropy`. macOS and Linux: a 32-byte key in the Keychain or Secret Service (the `keyring` crate), with AES-256-CBC and HMAC-SHA256 on top (encrypt, then MAC). The expiry in the plain header is repeated inside the protected part and compared: editing the header (extending the period) causes a refusal. Any corruption, truncation, foreign data, swapped entropy, wrong version or expired period: the file is overwritten with zeros and deleted, the status is `locked/tampered` or `locked/expired`.
 
-## Подтверждения и шлюз политики
+## Approvals and the policy gate
 
-Запрос значения (`resolve`) несёт контекст вызова: агент, запись, поле, действие, хост, имя обёрнутого MCP, номер вызова и **описание действия** (`details`: схема, метод, путь как набран, команда, файл, начало шаблона; всё до подстановки). Шлюз проходит те же правила, что `authorize` движка, но до выдачи значения:
+A value request (`resolve`) carries the call context: agent, item, field, action, host, wrapped MCP name, call number and a **description of the action** (`details`: scheme, method, path as typed, command, file, start of the template; everything before substitution). The gate applies the same rules as the engine's `authorize`, but before the value is released:
 
-1. Хранилище заблокировано: отказ `locked`; демон открывает окно (не чаще раза в 60 с).
-2. Действие `http_request`, привязка к хосту включена и у записи есть URI: источник запроса (схема, хост, порт) совпал с одним из URI (`engine::uri_binding_matches`) — значение выдаётся без вопроса (`uri_match`); не совпал — отказ `host_denied`, пользователя не спрашивают. Правила сопоставления: схема совпадает (запись без схемы значит `https`; `https` не понижается до `http`); порт — явный порт URI либо порт схемы, запрос сравнивается так же; хост сравнивается после нормализации URL (регистр, хвостовая точка, punycode, IPv6, десятичные и шестнадцатеричные записи IPv4); поддомены не подходят, если URI не начинается с `*.` (тогда подходят поддомены, но не сам домен); логин в URL запроса (`user:pass@`, а также `\`, которым разбор URL заменяет `/`) отклоняется до всякой подстановки; заголовок `Host` в `http_request` запрещён.
-3. «Спрашивать при первом использовании» выключено: выдаётся (`ask_off`).
-4. Есть решение «всегда» для (агент, запись, область): выдаётся (`allow_always_stored`). **«Всегда» существует только для области `http:<хост>`.** Для `exec`, `write_file` и `mcp:<имя>` ответ «Всегда» невозможен: окно его отклоняет (`always_allowed: false` в карточке), а решение с такой областью, пришедшее иначе, считается «один раз» и не сохраняется; уже сохранённые такие решения демон удаляет при запуске. Причина: «Всегда» для `exec` отдаёт агенту выполнение любых будущих команд с секретом, а в карточке нет команды, к которой его можно было бы привязать (SB-04, SB-16).
-5. Иначе вопрос пользователю. Область: `http:<хост>`, `exec`, `write_file`, `mcp:<имя>`. Ответ «один раз» действует на один вызов агента (остальные поля той же записи в том же вызове идут без повторного вопроса); «всегда» (только `http`) записывается в `decisions.json`; «запретить» и таймаут 5 минут дают отказ (`denied`, `approval_timeout`). Карточка показывает метод и путь (`http_request`), команду (`exec`, первые 300 символов), путь файла и начало шаблона (`write_file`), инструмент и аргументы (обёрнутый MCP); плейсхолдеры стоят как набраны, значений в карточке нет.
+1. The vault is locked: refusal `locked`; the daemon opens the window (at most once every 60 s).
+2. The action is `http_request`, host binding is on and the item has a URI: if the origin of the request (scheme, host, port) matches one of the URIs (`engine::uri_binding_matches`), the value is released without a question (`uri_match`); if it does not match, the request is refused with `host_denied` and the user is not asked. Matching rules: the scheme matches (an item without a scheme means `https`; `https` is never downgraded to `http`); the port is the URI's explicit port or the scheme's port, and the request is compared the same way; the host is compared after URL normalization (case, trailing dot, punycode, IPv6, decimal and hexadecimal IPv4 notations); subdomains do not match unless the URI starts with `*.` (then subdomains match, but not the bare domain); credentials in the request URL (`user:pass@`, and also `\`, which URL parsing treats as `/`) are rejected before any substitution; the `Host` header is forbidden in `http_request`.
+3. "Ask on first use" is off: the value is released (`ask_off`).
+4. A stored "Always allow" decision exists for (agent, item, scope): the value is released (`allow_always_stored`). **"Always allow" exists only for the scope `http:<host>`.** For `exec`, `write_file` and `mcp:<name>` the answer "Always allow" is impossible: the window rejects it (`always_allowed: false` in the card), and a decision with such a scope that arrives some other way is treated as "Allow once" and is not saved; the daemon deletes any such stored decisions at startup. Reason: "Always allow" for `exec` would give the agent execution of any future command with the secret, and the card has no command to which it could be bound (a security review decision).
+5. Otherwise the user is asked. Scope: `http:<host>`, `exec`, `write_file`, `mcp:<name>`. "Allow once" covers one agent call (the other fields of the same item in the same call go without a repeated question); "Always allow" (`http` only) is written to `decisions.json`; "Deny" and the 5-minute timeout give a refusal (`denied`, `approval_timeout`). The card shows the method and path (`http_request`), the command (`exec`, first 300 characters), the file path and the start of the template (`write_file`), the tool and arguments (wrapped MCP); placeholders appear as typed, the card contains no values.
 
-Одинаковые вопросы одного (агент, запись, область) выстраиваются в очередь. Закрытый клиент (агент прервал вызов) снимает свой вопрос из очереди.
+Identical questions for the same (agent, item, scope) are queued. A closed client (the agent aborted the call) withdraws its question from the queue.
 
-Если окно не открыто (страница не опрашивала API последние 20 с), а запрос ждёт, демон один раз в 60 с открывает окно в браузере по умолчанию на странице подтверждения; тот же интервал действует для заблокированного хранилища.
+If the window is not open (the page has not polled the API for the last 20 s) and a request is waiting, the daemon opens the window in the default browser on the approvals page once every 60 s; the same interval applies to a locked vault.
 
-Клиент в ответ на значение получает пометку `note` и запоминает её: когда движок после этого сам спросит подтверждение (`Approver`), ответ берётся из запомненного, без второго вопроса; журнал движка содержит то же `decision`, что и без демона (`uri_match`, `allow_once`, `allow_always_stored`).
+In response to the value the client receives a `note` flag and remembers it: when the engine itself later asks for confirmation (`Approver`), the answer is taken from the remembered one, without a second question; the engine's audit trail contains the same `decision` as without the daemon (`uri_match`, `allow_once`, `allow_always_stored`).
 
-### Что решено осознанно (SB-05, SB-06)
+### Deliberate decisions (output scrubbing, `exec` without placeholders)
 
-- **Очистка вывода не защищает от `exec` и `write_file`.** Оболочка, которой отдано значение через окружение, может его преобразовать (подстрока, ROT13, десятичные коды, base32, перестановка блоков) так, что очистка его не найдёт, а `write_file` кладёт значение в файл, который агент прочитает своим инструментом. Подтверждение «один раз» для `exec` и `write_file` открывает значение целиком. Очистка (около 40 кодировок, разбивка разделителями) ловит ошибки и случайные утечки, не злонамеренного агента, и так о ней и говорится: это не граница защиты. Граница — вопрос пользователю с видимой командой или файлом и отсутствие «Всегда».
-- **`exec` без плейсхолдеров не подтверждается и выполняется.** Агент и без брокера имеет свой shell (Bash у Claude Code, терминал Codex); запрет здесь ничего не защищает и ломает безобидные вызовы. Подтверждение нужно там, где в команду подставляется значение. Пользователь, который запретил агенту Bash, запрещает его отдельно: инструмент `exec` брокера — тоже shell, его разрешают или запрещают в конфигурации агента.
-- Дочерние процессы `exec` после завершения команды остаются; в окружении они несут переменную `BW_n` до конца своей жизни (запуск сервера в фоне — штатное применение).
+- **Output scrubbing does not protect against `exec` and `write_file`.** A shell that is given the value through the environment can transform it (substring, ROT13, decimal codes, base32, block permutation) so that scrubbing does not find it, and `write_file` puts the value into a file that the agent will read with its own tool. Confirming "Allow once" for `exec` and `write_file` reveals the whole value. Scrubbing (about 40 encodings, splitting by separators) catches mistakes and accidental leaks, not a malicious agent, and is documented that way: it is not a protection boundary. The boundary is the question to the user with a visible command or file, and the absence of "Always allow".
+- **`exec` without placeholders is not confirmed and runs.** The agent has its own shell even without the broker (Bash in Claude Code, the terminal in Codex); a ban here protects nothing and breaks harmless calls. Confirmation is needed where a value is substituted into the command. A user who has forbidden Bash to the agent has to forbid it separately: the broker's `exec` tool is also a shell, and it is allowed or denied in the agent configuration.
+- Child processes of `exec` survive after the command finishes; in their environment they carry the `BW_n` variable for as long as they live (starting a server in the background is a supported use).
 
-### Куда может пойти `http_request` (SB-10)
+### Where `http_request` may go
 
-Брокер соединяется не с любым адресом: loopback, частные диапазоны (10/8, 172.16/12, 192.168/16, 100.64/10), link-local (169.254/16, fe80::/10, в том числе метаданные облаков 169.254.169.254, 100.100.100.200, 192.0.0.192), `fc00::/7` (`fd00:ec2::254` и подобные), multicast, незаданный адрес и адреса, спрятанные в IPv4-mapped, NAT64 и 6to4 закрыты. Исключение одно: конечная точка (хост и порт), которую **называет URI записи**, значение которой подставлено в этот вызов (без звёздочки). Имя разрешается самим брокером до соединения, ответ проверяется, соединение идёт на проверенный адрес (DNS-ребиндинг после проверки не работает). Редиректы проверяются теми же правилами на каждом шаге. Вызов без плейсхолдеров к закрытому адресу тоже отклоняется: запрос выполняет процесс брокера вне сетевой песочницы агента. Остаток: при системном прокси соединение идёт к прокси, и закрепление адреса не действует (проверка адресов, разрешённых на машине, остаётся).
+The broker does not connect to just any address: loopback, private ranges (10/8, 172.16/12, 192.168/16, 100.64/10), link-local (169.254/16, fe80::/10, including cloud metadata 169.254.169.254, 100.100.100.200, 192.0.0.192), `fc00::/7` (`fd00:ec2::254` and the like), multicast, the unspecified address and addresses hidden in IPv4-mapped, NAT64 and 6to4 are blocked. There is one exception: the endpoint (host and port) **named by the URI of the item** whose value is substituted in this call (without a wildcard). The broker resolves the name itself before connecting, checks the result, and connects to the checked address (DNS rebinding after the check does not work). Redirects are checked by the same rules at every step. A call without placeholders to a blocked address is also rejected: the request is made by the broker process, outside the agent's network sandbox. Remaining gap: with a system proxy the connection goes to the proxy, and address pinning does not apply (the check of the addresses resolved on the machine remains).
 
-### Куда пишет `write_file` (SB-08, SB-11)
+### Where `write_file` may write
 
-Путь проверяется по составляющим, в нижнем регистре, после разрешения ссылок и junction: запрещены профили оболочек, `.ssh`, `.git\hooks`, `.claude`, `.codex`, `.qwen`, `.cursor`, `.vscode\tasks.json`, `.github\workflows`, `.envrc`, `.zshenv`, `.gitconfig`, `CLAUDE.md`, `AGENTS.md`, `.mcp.json`, `config.toml`, `Start Menu\Programs\Startup`, `AppData\Roaming\Microsoft\Windows`, `Windows`, `Program Files*`, `ProgramData`, каталог программы брокера, `%LOCALAPPDATA%\vaultwarden-mcp-broker`, `%LOCALAPPDATA%\Programs\vaultwarden-mcp-broker`, папки OneDrive и рабочее дерево git без `.gitignore`. Имена Windows: хвостовая точка и пробел (ОС их отбросит и запишет другой файл), зарезервированные CON, NUL, COM1…LPT9 (с любым расширением), потоки `:stream`, короткие имена 8.3 (`CLAUDE~1.MD`), `<>"|?*` отклоняются. Новый файл создаётся эксклюзивно (`create_new`), существующий заменяется переименованием заранее созданного временного файла, ссылки по пути не раскрываются; каталог проверяется заново после создания (junction, подставленный между проверкой и записью). На Windows файл получает DACL только для владельца, в Unix режим 0600. В ответе и журнале SHA-256 содержимого указан, только если в шаблоне нет плейсхолдеров (хэш файла из одного секрета — хэш секрета); размер указывается всегда. Остаточное окно между разрешением пути и открытием файла у родительского каталога узкое, но не нулевое.
+The path is checked component by component, in lower case, after resolving links and junctions. These are forbidden: shell profiles, `.ssh`, `.git\hooks`, `.claude`, `.codex`, `.qwen`, `.cursor`, `.vscode\tasks.json`, `.github\workflows`, `.envrc`, `.zshenv`, `.gitconfig`, `CLAUDE.md`, `AGENTS.md`, `.mcp.json`, `config.toml`, `Start Menu\Programs\Startup`, `AppData\Roaming\Microsoft\Windows`, `Windows`, `Program Files*`, `ProgramData`, the broker's program directory, `%LOCALAPPDATA%\vaultwarden-mcp-broker`, `%LOCALAPPDATA%\Programs\vaultwarden-mcp-broker`, OneDrive folders and a git working tree without `.gitignore`. Windows names are rejected: a trailing dot or space (the OS drops it and writes a different file), reserved names CON, NUL, COM1…LPT9 (with any extension), `:stream` streams, 8.3 short names (`CLAUDE~1.MD`), `<>"|?*`. A new file is created exclusively (`create_new`); an existing one is replaced by renaming a temporary file created beforehand; links along the path are not followed; the directory is checked again after creation (a junction substituted between the check and the write). On Windows the file gets an owner-only DACL, on Unix mode 0600. The response and the audit trail include the SHA-256 of the content only if the template has no placeholders (the hash of a file made of a single secret is the hash of the secret); the size is always included. A residual window between resolving the path and opening the file remains in the parent directory: it is narrow but not zero.
 
 ## IPC
 
-- **Канал.** Windows: `\\.\pipe\vaultwarden-mcp-broker-<sid>` (для нестандартного каталога данных к имени добавляется хэш каталога); создаётся с DACL `D:P(A;;GA;;;<SID текущего пользователя>)`, `PIPE_REJECT_REMOTE_CLIENTS`, первый экземпляр создаётся с `FILE_FLAG_FIRST_PIPE_INSTANCE` (имя нельзя занять заранее). Unix: сокет `daemon.sock` в каталоге данных, права `0600`, при приёме проверяется uid клиента.
-- **Проверка клиента.** Для каждого соединения демон узнаёт pid клиента (`GetNamedPipeClientProcessId`, `SO_PEERCRED`) и путь образа процесса и сравнивает его с путём исполняемого файла самого брокера (без различия регистра на Windows, после раскрытия ссылок). Не совпало: ответ `forbidden` на первый запрос, запись в журнал (`peer image mismatch`), соединение закрывается.
-- **Кадр.** `u32` little-endian длина и JSON, до 4 МиБ. Один запрос на соединении за раз; клиент держит небольшой пул соединений (50 параллельных вызовов дают 50 соединений). Прерванный клиентом вызов закрывает соединение, демон снимает ожидающий вопрос.
-- **Методы.** `hello` (версия протокола, аргументы клиента, имя `--client`; ответ: версия демона, состояние, настройки, агент, найденный по цепочке родительских процессов), `resolve`, `approve`, `audit`, `status`; служебные `lock` и `open_window` (для `vaultwarden-mcp-broker lock` и `open`; `open_window` ничего не возвращает, кроме `opened`, и отказывает `window_forbidden`, если среди родителей вызывающего есть агент). Метод `login_token` (адрес с токеном) существует только в отладочной сборке. Событие `audit` от клиента с именем `tool`, которое принадлежит самому демону (`approval`, `vault`, `settings`, `ipc`, `daemon`, `window`, `integrity`, `audit`), записывается как `client:<имя>`: клиент не подделывает журнал демона. Любой метод до `hello` получает `hello_required`.
-- **Нагрузка.** Не более 64 одновременных соединений; лишние закрываются сразу.
-- **Коды ошибок:** `window_forbidden`, `forbidden`, `bad_request`, `hello_required`, `no_such_method`, `locked`, `not_found`, `ambiguous`, `unavailable`, `bad_response`, `denied`, `host_denied`, `approval_timeout`, `internal`; тексты — `proto::message`. Клиент переводит их в классы ошибок движка (`ErrorKind`) и в русские сообщения агенту.
+- **Pipe.** Windows: `\\.\pipe\vaultwarden-mcp-broker-<sid>` (for a non-default data directory the directory hash is appended to the name); created with the DACL `D:P(A;;GA;;;<SID of the current user>)` and `PIPE_REJECT_REMOTE_CLIENTS`; the first instance is created with `FILE_FLAG_FIRST_PIPE_INSTANCE` (the name cannot be taken in advance). Unix: socket `daemon.sock` in the data directory, permissions `0600`, the client uid is checked on accept.
+- **Client check.** For every connection the daemon learns the client pid (`GetNamedPipeClientProcessId`, `SO_PEERCRED`) and the process image path and compares it with the path of the broker's own executable (case-insensitive on Windows, after resolving links). On a mismatch: the answer `forbidden` to the first request, an audit entry (`peer image mismatch`), and the connection is closed.
+- **Frame.** `u32` little-endian length and JSON, up to 4 MiB. One request per connection at a time; the client keeps a small connection pool (50 parallel calls give 50 connections). A call aborted by the client closes the connection, and the daemon withdraws the pending question.
+- **Methods.** `hello` (protocol version, client arguments, the `--client` name; the answer: daemon version, state, settings, the agent found by walking up the parent processes), `resolve`, `approve`, `audit`, `status`; and the service methods `lock` and `open_window` (for `vaultwarden-mcp-broker lock` and `open`; `open_window` returns nothing except `opened` and refuses with `window_forbidden` if the caller has an agent among its parents). The method `login_token` (an address with a token) exists only in a debug build. An `audit` event from a client with a `tool` name that belongs to the daemon itself (`approval`, `vault`, `settings`, `ipc`, `daemon`, `window`, `integrity`, `audit`) is recorded as `client:<name>`: a client cannot forge the daemon's audit trail. Any method before `hello` gets `hello_required`.
+- **Load.** At most 64 simultaneous connections; extra ones are closed immediately.
+- **Error codes:** `window_forbidden`, `forbidden`, `bad_request`, `hello_required`, `no_such_method`, `locked`, `not_found`, `ambiguous`, `unavailable`, `bad_response`, `denied`, `host_denied`, `approval_timeout`, `internal`; texts are in `proto::message`. The client maps them to the engine's error classes (`ErrorKind`) and to agent-facing messages in Russian.
 
-### Клиент и запуск демона
+### Client and daemon start
 
-`vaultwarden-mcp-broker mcp` и `wrap` по умолчанию берут значения у демона (`--provider daemon`); `--provider file:<файл>` остался для тестов. Если демон не запущен, клиент запускает `vaultwarden-mcp-broker daemon` отдельным процессом (Windows: `DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW`) и ждёт канал до 5 с; не вышло: агент получает «источник секретов недоступен (брокер не запущен или не отвечает) … попроси пользователя запустить брокер (vaultwarden-mcp-broker daemon)», в stderr клиента идёт то же. Хранилище заблокировано: «хранилище заблокировано: ничего не отправлено и не запущено. Не повторяй вызов; попроси пользователя разблокировать хранилище в окне брокера (оно открыто) и повтори после его ответа». Журнал клиента отправляется демону из фонового задачи; демон, остановленный пользователем, из-за журнала заново не запускается.
+`vaultwarden-mcp-broker mcp` and `wrap` take values from the daemon by default (`--provider daemon`); `--provider file:<file>` remains for tests. If the daemon is not running, the client starts `vaultwarden-mcp-broker daemon` as a separate process (Windows: `DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW`) and waits up to 5 s for the pipe. If that fails, the agent receives «источник секретов недоступен (брокер не запущен или не отвечает) … попроси пользователя запустить брокер (vaultwarden-mcp-broker daemon)» (English: "the secret source is unavailable (the broker is not running or not responding) … ask the user to start the broker (vaultwarden-mcp-broker daemon)"), and the same goes to the client's stderr. If the vault is locked: «хранилище заблокировано: ничего не отправлено и не запущено. Не повторяй вызов; попроси пользователя разблокировать хранилище в окне брокера (оно открыто) и повтори после его ответа» (English: "the vault is locked: nothing was sent or run. Do not repeat the call; ask the user to unlock the vault in the broker window (it is open) and repeat after their answer"). The client's audit events are sent to the daemon from a background task; a daemon stopped by the user is not restarted because of the audit trail.
 
-## Окно управления
+## Management window
 
-Сервер только на `127.0.0.1` (порт 47821, занят — свободный; адрес в `daemon.json`). Защита:
+The server listens on `127.0.0.1` only (port 47821; if it is taken, a free one; the address is in `daemon.json`). Protection:
 
-- проверка `Host` (DNS rebinding) и `Origin`/`Sec-Fetch-Site` (CSRF); тело только `application/json` (форма из чужой страницы не проходит);
-- одноразовый токен входа (**30 с**) обменивается на идентификатор сессии, который страница держит в памяти и шлёт заголовком `X-Broker-Session` (cookie нет: SB-07); без заголовка API отвечает 401; токен в адресе окна — во фрагменте (до сервера и в `Referer` не попадает), страница его сразу стирает; токен нигде не выдаётся ни клиенту, ни команде `open`: демон сам запускает браузер;
-- `Content-Security-Policy` без inline и внешних ресурсов, `X-Frame-Options: DENY`, `no-store`;
-- тело до 64 КиБ (проверка и по заголовку, и при чтении потоком; пауза в теле больше 15 с обрывает запрос), заголовки запроса не дольше 10 с, запрос целиком не дольше 90 с, не больше 64 соединений;
-- `POST /api/unlock`: 5 попыток пароля в минуту на весь демон (ответ 429 с `Retry-After`).
+- `Host` check (DNS rebinding) and `Origin`/`Sec-Fetch-Site` check (CSRF); the body must be `application/json` (a form from a foreign page does not pass);
+- a one-time sign-in token (**30 s**) is exchanged for a session identifier that the page keeps in memory and sends in the `X-Broker-Session` header (no cookies: see "Window session: header instead of cookie"); without the header the API answers 401; the token in the window address is in the fragment (it does not reach the server or the `Referer`), and the page erases it immediately; the token is never given to a client or to the `open` command: the daemon starts the browser itself;
+- `Content-Security-Policy` without inline content or external resources, `X-Frame-Options: DENY`, `no-store`;
+- body up to 64 KiB (checked both by the header and while streaming; a pause in the body longer than 15 s aborts the request), request headers within 10 s, the whole request within 90 s, at most 64 connections;
+- `POST /api/unlock`: 5 password attempts per minute for the whole daemon (answer 429 with `Retry-After`).
 
-Мастер-пароль и код 2FA читаются в буфер, который затирается при освобождении; на время расчёта ключа и входа пароль живёт в затираемых буферах `vwclient`. В журнале, в `daemon.log`, в ответах API и сообщениях ошибок значений нет. Сами окна ввода (браузер) и сетевые буферы hyper и ОС затереть демон не может.
+The vault password and the 2FA code are read into a buffer that is wiped on release; while the key is computed and the sign-in runs, the password lives in the wiped buffers of `vwclient`. The audit trail, `daemon.log`, API responses and error messages contain no values. The daemon cannot wipe the input fields themselves (browser) or the network buffers of hyper and the OS.
 
-### Окно и агент (SB-01)
+### Window and agent (window-opening check)
 
-Агент с шеллом и сам «процесс того же пользователя». Если бы он мог получить окно, он ответил бы «Один раз», «Всегда» и выключил бы привязку к хосту сам. Поэтому окно открывает только человек, а не процесс, у которого в предках стоит агент:
+An agent with a shell is itself a "process of the same user". If it could get the window, it would answer "Allow once" and "Always allow" and turn off host binding itself. So the window is opened only by a human, not by a process that has an agent among its ancestors:
 
-1. `vaultwarden-mcp-broker open` не печатает токен и адрес с токеном и не принимает `--no-browser` (в релизе). Он просит демона по IPC (`open_window`); демон определяет цепочку родительских процессов вызывающего по `GetNamedPipeClientProcessId` и тем же `detect_agent`, что показывает агента в списке подключений. Найден агент — отказ с текстом «Окно нужно открыть самому: меню «Пуск» → «Vaultwarden MCP Broker»», отказ записан в журнал. Агента нет — демон сам запускает браузер (`ShellExecute`), токен идёт только в аргумент запуска.
-2. Каждая выдача токена и каждое создание сессии окна пишутся в журнал (`tool: window`) с агентом-инициатором, если он есть. `GET /api/status` отдаёт `window_opened_by_agent`; страница обязана предупредить, если там не `null`.
-3. Токен живёт 30 с и одноразовый; сессия окна 12 часов. Всё, что ослабляет защиту (`ask_on_first_use=false`, `bind_host=false`), и смена адреса сервера требуют окна, которое не открывал агент, и (для ослабления) сессии не старше 10 минут плюс одноразового кода, показанного в окне. Подробности — [daemon-api.md](daemon-api.md), `PUT /api/settings`.
+1. `vaultwarden-mcp-broker open` does not print the token or an address with a token and does not accept `--no-browser` (in a release build). It asks the daemon over IPC (`open_window`); the daemon determines the caller's chain of parent processes via `GetNamedPipeClientProcessId` and the same `detect_agent` that shows the agent in the connections list. If an agent is found, the request is refused with the text «Окно нужно открыть самому: меню «Пуск» → «Vaultwarden MCP Broker»» (English: "Open the window yourself: Start menu → "Vaultwarden MCP Broker""), and the refusal is written to the audit trail. If there is no agent, the daemon starts the browser itself (`ShellExecute`), and the token goes only into the launch argument.
+2. Every token issue and every window session creation is written to the audit trail (`tool: window`) with the initiating agent, if there is one. `GET /api/status` returns `window_opened_by_agent`; the page must warn if it is not `null`.
+3. The token lives 30 s and is single-use; the window session lives 12 hours. Everything that weakens protection (`ask_on_first_use=false`, `bind_host=false`) and changing the server address require a window that was not opened by an agent and (for weakening) a session not older than 10 minutes plus a one-time code shown in the window. Details are in [daemon-api.md](daemon-api.md), `PUT /api/settings`.
 
-**Что выбрано вместо повторного ввода мастер-пароля.** Проверить пароль, не храня его, демон не может: ключ хранилища он держит, а хэш пароля сервер получает только при входе, который при включённой 2FA требует ещё и код. Поэтому подтверждение изменений опирается на окно, открытое человеком, свежесть сессии и код из окна. Код защищает от неосторожного клика и от скрипта, который не читает ответы API; агент, у которого уже есть сессия окна, получит код так же, как страница. Барьер здесь — отказ открыть окно агенту.
+**What was chosen instead of asking for the vault password again.** The daemon cannot verify the password without storing it: it holds the vault key, and the server gets the password hash only at sign-in, which with 2FA enabled also requires a code. So confirming changes relies on a window opened by a human, the freshness of the session and the code from the window. The code protects against a careless click and against a script that does not read the API responses; an agent that already has a window session gets the code the same way the page does. The barrier here is refusing to open the window for an agent.
 
-**Остаточный риск, без прикрас.** Агент того же пользователя может обойти всё, что не опирается на второй фактор вне ОС:
+**Residual risk, stated plainly.** An agent of the same user can bypass everything that does not rely on a second factor outside the OS:
 
-- запустить `vaultwarden-mcp-broker open` так, чтобы агента не было среди предков (через планировщик задач, WMI, `schtasks`, службу): цепочка процессов — подсказка, а не доказательство;
-- прочитать токен из командной строки браузера за те миллисекунды и 30 секунд, пока он жив, и обменять его на сессию (запрос придёт не от браузера; сессия получит `window_opened_by_agent: null`);
-- снять DPAPI-блоб и энтропию (`ProtectedData.Unprotect`) и читать хранилище мимо брокера (SB-03);
-- запустить копию программы или подменить файл в каталоге пользователя;
-- читать память демона, перехватывать ввод мастер-пароля в окне браузера.
+- run `vaultwarden-mcp-broker open` so that no agent is among its ancestors (through the task scheduler, WMI, `schtasks`, a service): the process chain is a hint, not proof;
+- read the token from the browser command line during the milliseconds and the 30 seconds it is alive, and exchange it for a session (the request will not come from the browser; the session will get `window_opened_by_agent: null`);
+- take the DPAPI blob and the entropy (`ProtectedData.Unprotect`) and read the vault bypassing the broker;
+- run a copy of the program or replace a file in the user's directory;
+- read the daemon's memory, intercept the vault password typed into the browser window.
 
-Соответственно, обещание продукта — «агент не видит значений, пока он не выходит за рамки задачи и не атакует брокер намеренно». Усиление, которое меняет картину, — второй фактор вне ОС: Windows Hello (запрос присутствия на подтверждение и разблокировку ключом из TPM/`NCrypt`) — следующий этап.
+Accordingly, the promise of the product is: "the agent does not see the values unless it steps outside the task or deliberately attacks the broker". A second factor outside the OS would change the picture: Windows Hello (a presence prompt for confirmation and unlocking with a TPM/`NCrypt` key) is not implemented and is planned.
 
-### Сессия окна: заголовок вместо cookie (SB-07)
+### Window session: header instead of cookie
 
-Cookie браузер отправляет на любой порт `127.0.0.1`: сервер агента на другом порту, который пользователь открыл, увидел бы заголовок `Cookie` и повторил его на порту окна, подставив `Host` и `Origin` вручную. Поэтому cookie нет вообще:
+A browser sends a cookie to any port on `127.0.0.1`: an agent's server on another port that the user opened would see the `Cookie` header and replay it to the window port, setting `Host` and `Origin` by hand. So there is no cookie at all:
 
-- `POST /api/session` обменивает токен входа на идентификатор сессии и возвращает его **в теле ответа** (`{"result": "ok", "session": "<64 hex>"}`), ничего не ставя в `Set-Cookie`;
-- страница держит идентификатор только в памяти вкладки (переменная JavaScript: ни `localStorage`, ни `sessionStorage`, ни адрес) и шлёт его заголовком **`X-Broker-Session`** в каждом запросе;
-- демон принимает сессию только из этого заголовка, cookie любого имени игнорируется (запрос без заголовка — 401);
-- чужая страница не может ни прочитать идентификатор (другой источник), ни отправить свой запрос с этим заголовком: для нестандартного заголовка браузер сначала шлёт предварительный запрос `OPTIONS`, демон отвечает на него 403 (`forbidden_origin`) и никогда не ставит `Access-Control-*`; `Host`, `Origin` и `Sec-Fetch-Site` проверяются по-прежнему;
-- сессия живёт 12 часов, как и раньше, и заканчивается выходом (`DELETE /api/session`).
+- `POST /api/session` exchanges the sign-in token for a session identifier and returns it **in the response body** (`{"result": "ok", "session": "<64 hex>"}`), setting nothing in `Set-Cookie`;
+- the page keeps the identifier only in the tab's memory (a JavaScript variable: not `localStorage`, not `sessionStorage`, not the address) and sends it in the **`X-Broker-Session`** header with every request;
+- the daemon accepts a session only from this header; a cookie of any name is ignored (a request without the header gets 401);
+- a foreign page can neither read the identifier (different origin) nor send its own request with this header: for a non-standard header the browser first sends an `OPTIONS` preflight request, the daemon answers it with 403 (`forbidden_origin`) and never sets `Access-Control-*`; `Host`, `Origin` and `Sec-Fetch-Site` are still checked;
+- the session lives 12 hours, as before, and ends with a sign-out (`DELETE /api/session`).
 
-Следствие для людей: идентификатор не переживает обновление страницы или закрытие вкладки. Страница после этого показывает «Окно устарело», и окно нужно открыть заново из меню «Пуск» (токен входа живёт 30 с и одноразовый, так что вернуться по старой ссылке нельзя). Остаточный риск: агент, который получил идентификатор другим путём (прочитал токен из командной строки браузера за 30 секунд и обменял на сессию, см. «Окно и агент»), работает с окном так же, как страница; заголовок закрывает только кражу через браузер.
+Consequence for people: the identifier does not survive a page refresh or closing the tab. The page then shows «Окно устарело» ("The window is out of date"), and the window has to be opened again from the Start menu (the sign-in token lives 30 s and is single-use, so you cannot return via the old link). Residual risk: an agent that obtained the identifier another way (read the token from the browser command line within 30 seconds and exchanged it for a session, see "Window and agent") works with the window just like the page does; the header only closes theft through the browser.
 
-### Ожидание ответа и уведомление
+### Waiting for an answer and notification
 
-Запрос агента ждёт ответа человека **5 минут** (`approvals::DEFAULT_TIMEOUT`, в окне последние 30 секунд подсвечены красным). Движок брокера ждёт дольше (330 с), чтобы не оборвать запрос раньше демона; IPC-вызов тоже. По истечении агент получает отказ с причиной «пользователь не ответил на запрос в окне брокера (запрос ждал 5 минут)» (`ApproveError::no_answer` → сообщение движка), в журнале `decision: timeout`.
+An agent request waits for the human's answer for **5 minutes** (`approvals::DEFAULT_TIMEOUT`; the last 30 seconds are highlighted in red in the window). The broker engine waits longer (330 s) so as not to cut the request off before the daemon does; the IPC call too. On expiry the agent receives a refusal with the reason «пользователь не ответил на запрос в окне брокера (запрос ждал 5 минут)» (English: "the user did not answer the request in the broker window (the request waited 5 minutes)") (`ApproveError::no_answer` → engine message), and the audit trail records `decision: timeout`.
 
-Пока запрос ждёт, а страница не опрашивает API (окно закрыто или вкладка не открыта), демон показывает системное уведомление «Vaultwarden MCP Broker: Агент ждёт вашего ответа: <агент> просит доступ к записи «<запись>»» (`Window::notify_pending`, `SystemNotifier`; в тексте только имя агента и запись, ни команды, ни значений). Windows: всплывающая подсказка (`Shell_NotifyIconW` с `NIF_INFO` от скрытого значка и окна-приёмника сообщений, поток живёт до 30 секунд, значок удаляется после клика или по таймеру); клик по уведомлению открывает окно на странице запросов, токен входа выдаётся в момент клика. Уведомление запрашивается один раз на каждый новый запрос. Прежнее открытие браузера (не чаще раза в 60 с) сохранено. В тестах и отладочных сборках уведомлений нет (`NoNotifier`).
+While a request waits and the page is not polling the API (the window is closed or the tab is not open), the daemon shows a system notification «Vaultwarden MCP Broker: Агент ждёт вашего ответа: <агент> просит доступ к записи «<запись>»» (English: "Vaultwarden MCP Broker: An agent is waiting for your answer: <agent> requests access to the item "<item>""; `Window::notify_pending`, `SystemNotifier`; the text contains only the agent name and the item, no command and no values). Windows: a balloon tip (`Shell_NotifyIconW` with `NIF_INFO` from a hidden icon and a message-receiver window; the thread lives up to 30 seconds, the icon is removed after a click or on a timer); clicking the notification opens the window on the requests page, and the sign-in token is issued at the moment of the click. The notification is requested once per new request. The earlier browser launch (at most once every 60 s) is kept. There are no notifications in tests and debug builds (`NoNotifier`).
 
-### Сервер по умолчанию и проверка адреса
+### Default server and address check
 
-`policy.json` может задать `default_server`: адрес Vaultwarden, который мастер подключения предлагает, пока ничего не сохранено (сервер организации, чтобы человеку не вводить адрес). Значение должно проходить ту же проверку, что адрес сервера (`https://…`, `http` только для loopback); иначе игнорируется. Адрес — предложение: сохранённые настройки не меняются, пароль на него без действия человека не уходит. `POST /api/server/check` проверяет адрес до ввода пароля: `GET /api/config`, при неудаче `prelogin` с вымышленной почтой; ни пароль, ни настоящая почта не отправляются. Ограничение: 12 проверок в минуту.
+`policy.json` can set `default_server`: the Vaultwarden address that the setup wizard suggests while nothing is saved yet (an organization's server, so that the person does not have to type the address). The value must pass the same check as the server address (`https://…`, `http` only for loopback); otherwise it is ignored. The address is a suggestion: saved settings are not changed, and the password does not go to it without a human action. `POST /api/server/check` checks the address before the password is entered: `GET /api/config`, and on failure `prelogin` with a made-up email; neither the password nor a real email is sent. Limit: 12 checks per minute.
 
-## Модель угроз и пределы
+## Threat model and limits
 
-Защищаем: значения записей и ключ хранилища от агентов, которые ошибаются, получили вредоносную инструкцию (инъекция в промпт) или выходят за рамки задачи; от страниц в браузере пользователя; от других пользователей ОС; от кражи файлов с диска без учётной записи. **Не защищаем** от злонамеренного кода под учётной записью пользователя, который целенаправленно атакует брокер (см. остаточный риск выше).
+We protect the item values and the vault key from agents that make mistakes, received a malicious instruction (prompt injection) or step outside the task; from pages in the user's browser; from other OS users; from theft of files from disk without the user account. We **do not protect** against malicious code under the user account that deliberately attacks the broker (see the residual risk above).
 
-| Угроза | Что делает брокер |
+| Threat | What the broker does |
 |---|---|
-| Агент просит чужую запись или чужой хост | привязка к URI записи (схема, хост, порт, без поддоменов), подтверждение при первом использовании с видимым методом, путём, командой, файлом; «Всегда» только для HTTP-хоста |
-| Агент отправляет значение во внутреннюю сеть или на метаданные облака | закрытые диапазоны адресов, разрешение имён брокером и соединение на проверенный адрес, проверка редиректов |
-| Агент получает окно и одобряет сам | окно не открывается для вызова с агентом среди предков; токен не выдаётся; ослабление защиты только из окна человека, со свежей сессией и кодом |
-| Агент правит `settings.json` и `decisions.json` | контрольные суммы HMAC: при запуске правка обнаруживается, настройки сбрасываются, решения «Всегда» удаляются, окно показывает уведомление (детектор грубой правки, не защита от кода, который читает ключ) |
-| Агент задаёт демону окружение (каталог данных, политика, JS окна) | отладочные переменные есть только в отладочной сборке; демон стартует с очищенным окружением |
-| Агент подсовывает файл обновления | `update` не запускает и не ставит файл без проверки хэша или подписанного манифеста ([releasing.md](releasing.md)) |
-| Посторонний скрипт того же пользователя подключается к каналу | DACL канала, проверка образа процесса: скрипт, чей образ не совпадает с брокером, получает `forbidden`; не более 64 соединений |
-| Страница в браузере (CSRF, DNS rebinding) | Host, Origin, JSON-only, сессия в заголовке `X-Broker-Session` (не cookie; предварительный запрос `OPTIONS` отклоняется), одноразовый токен 30 с, CSP |
-| Подбор мастер-пароля через окно | 5 попыток в минуту |
-| Враждебный сервер Vaultwarden просит слабое шифрование пароля | PBKDF2 от 100 000 проходов, Argon2id от 2 проходов и 16 МиБ (иначе отказ; исключение — `allow_weak_kdf` в политике администратора); адрес сервера меняется только при заблокированном хранилище, не из окна агента и с подтверждением |
-| Кража `session.bin` | DPAPI (привязка к учётке) плюс энтропия; на macOS и Linux ключ в системном хранилище |
-| Подмена `session.bin` (продление срока, чужой блоб) | срок внутри защищённой части, MAC, отказ с затиранием |
-| Значения в журналах, ошибках, ответах | значения не форматируются нигде; путь URL пишется до подстановки; свободные поля события прогоняются через очистку; проверка утечек в тестах |
+| The agent asks for another item or another host | binding to the item's URI (scheme, host, port, no subdomains), confirmation on first use with a visible method, path, command, file; "Always allow" only for an HTTP host |
+| The agent sends a value to the internal network or to cloud metadata | blocked address ranges, name resolution by the broker and connection to the checked address, redirect checks |
+| The agent gets the window and approves by itself | the window does not open for a call with an agent among its ancestors; no token is issued; weakening protection only from a human's window, with a fresh session and a code |
+| The agent edits `settings.json` and `decisions.json` | HMAC checksums: an edit is detected at startup, settings are reset, "Always allow" decisions are deleted, the window shows a notification (a detector of crude edits, not a protection against code that reads the key) |
+| The agent gives the daemon an environment (data directory, policy, window JS) | debug variables exist only in a debug build; the daemon starts with a cleared environment |
+| The agent slips in an update file | `update` neither runs nor installs a file without checking the hash or a signed manifest ([releasing.md](releasing.md)) |
+| A foreign script of the same user connects to the pipe | pipe DACL, process image check: a script whose image does not match the broker gets `forbidden`; at most 64 connections |
+| A page in the browser (CSRF, DNS rebinding) | Host, Origin, JSON-only, session in the `X-Broker-Session` header (not a cookie; the `OPTIONS` preflight is rejected), one-time 30 s token, CSP |
+| Guessing the vault password through the window | 5 attempts per minute |
+| A hostile Vaultwarden server asks for weak password hashing | PBKDF2 from 100,000 iterations, Argon2id from 2 passes and 16 MiB (otherwise refusal; the exception is `allow_weak_kdf` in the administrator policy); the server address can be changed only while the vault is locked, not from an agent's window, and with confirmation |
+| Theft of `session.bin` | DPAPI (bound to the account) plus entropy; on macOS and Linux the key is in the system store |
+| Tampering with `session.bin` (extending the period, foreign blob) | the period is inside the protected part, MAC, refusal with wiping |
+| Values in logs, errors, responses | values are never formatted anywhere; the URL path is logged before substitution; free-form event fields are run through scrubbing; leak checks in tests |
 
-Пределы, которые не скрываем:
+Limits we do not hide:
 
-- **Процесс того же пользователя с намерением не остановлен.** Проверка образа повышает планку для скриптов и чужих агентов, но не защищает от кода, который запущен от того же пользователя и хочет получить секрет: он может запустить копию `vaultwarden-mcp-broker.exe` (путь образа тот же) и вести с демоном тот же диалог (подтверждения при этом остаются), подменить файл брокера в `%LOCALAPPDATA%\Programs\vaultwarden-mcp-broker` (запись разрешена пользователю), прочитать память демона (`PROCESS_VM_READ` у процессов одного пользователя), снять DPAPI-блоб `CryptUnprotectData` из своей сессии (DPAPI привязан к пользователю, а не к программе) и читать хранилище, минуя подтверждения, привязку и очистку, подменить `settings.json`, `decisions.json` и ключ контрольных сумм, `policy.json` (если пользователь может писать в `ProgramData`). Копия `vaultwarden-mcp-broker.exe` в другом каталоге получит `forbidden` (проверка по пути образа): запуск самого установленного файла проверку проходит. Брокер защищает от агентов, которые ошибаются или выходят за пределы задачи, а не от злонамеренной программы с правами пользователя.
-- **SB-03, ключ и состояние.** Контрольные суммы файлов настроек и решений не защищают от агента: ключ лежит под DPAPI в профиле того же пользователя. Принято. Изоляция агента (песочница, запрет чтения `%LOCALAPPDATA%\vaultwarden-mcp-broker`) или ключ вне досягаемости пользователя (служба под отдельной учёткой, ключ с Windows Hello или TPM) — решение владельца следующего этапа.
-- **SB-15, отзыв на сервере.** Блокировка и `uninstall --purge` стирают локальный файл и память, но не отзывают токен обновления на сервере: у Vaultwarden нет вызова, которым клиент снимает одну сессию без мастер-пароля (смена ключа безопасности завершает все сессии аккаунта, но требует пароль). Копия `session.bin` вместе с `session.entropy` (теневая копия тома, резервная копия профиля), снятая до блокировки, остаётся рабочей до конца срока хранения (до 30 дней, по умолчанию 7) и до тех пор, пока сервер не отклонит токен. Смягчает: DPAPI привязывает копию к учётной записи и машине (на другой машине и под другим пользователем её не открыть), срок хранения ограничен политикой, режим «до перезапуска» не пишет ключ на диск; на сервере сессию снимает администратор или смена мастер-пароля. Затирание нулями на NTFS и SSD не гарантирует уничтожения данных. Каталог данных стоит вывести из резервных копий и теневых копий тома.
-- **Энтропия лежит рядом с блобом** и добавляет мало против того, кто читает файлы пользователя: цель — отделить блоб от копий, снятых без файла энтропии.
-- **Администратор машины** и ядро ОС вне модели.
-- **Окно и брокер на разных машинах** не поддерживаются: HTTP только на loopback.
-- **Подмена сервера:** демон ходит на сервер, указанный пользователем; `http` разрешён только для loopback; сертификаты проверяются ОС (`rustls-platform-verifier`).
-- **Привязка к хосту выдаёт значение без вопроса** для любого запроса на хост из URI записи; право использовать токен включает деструктивные методы (DELETE, PUT).
-- **Вредоносный сервер Vaultwarden** может подменять местами зашифрованные поля записей (свойство протокола Bitwarden).
-- **TOTP-секрет** вместе с паролем в одном хранилище и выдача текущего кода сводят второй фактор к первому.
-- **SB-18, имя агента.** Имя агента берётся из `--client`, `clientInfo.name` или имени образа родителя, цепочка родителей строится по снимку процессов; ключ решения «Всегда» зависит от этого имени. Привязка решений к пути образа клиента не сделана (отложено); имя в карточке — подсказка.
-- **SB-21, обёрнутые MCP.** `wrap-backups.json` хранит `env` обёрнутых серверов открытым текстом (файл только владельцу), а в конфиге агента `env` остаётся прежним: секреты обёрнутого сервера агенту видны. Перенос их в плейсхолдеры и предупреждение в окне отложены.
-- **Браузерные MCP.** Область `mcp:<имя>` не привязана к адресу страницы: после «Один раз» агент, управляющий браузером, может ввести пароль в форму чужой страницы. «Всегда» для такой области отключено; сверка адреса страницы с URI записи отложена.
-- **Утечки памяти** ограничены: затираются значения, ключ, токены, пароль; не затираются внутренние буферы hyper и reqwest, `OsString` окружения при запуске процессов, своп и дамп памяти (в проекте нет `mlock`; swap на серверах не используем, на рабочих машинах решает ОС).
-- **Pid-гонка:** образ клиента определяется в момент соединения; процесс, который успел завершиться, не пройдёт проверку.
-- **Время:** срок хранения и срок токена входа считаются по часам машины; перевод часов назад продлевает срок до метки `expires_at`, но не дальше потолка политики от момента ввода пароля.
+- **A process of the same user with intent is not stopped.** The image check raises the bar for scripts and foreign agents, but does not protect against code that runs as the same user and wants the secret: it can run a copy of `vaultwarden-mcp-broker.exe` (the image path is the same) and hold the same dialog with the daemon (confirmations still apply), replace the broker file in `%LOCALAPPDATA%\Programs\vaultwarden-mcp-broker` (the user may write there), read the daemon's memory (`PROCESS_VM_READ` for processes of one user), take the DPAPI blob with `CryptUnprotectData` from its own session (DPAPI is bound to the user, not to the program) and read the vault bypassing confirmations, binding and scrubbing, replace `settings.json`, `decisions.json` and the checksum key, and `policy.json` (if the user can write to `ProgramData`). A copy of `vaultwarden-mcp-broker.exe` in another directory gets `forbidden` (check by image path); launching the installed file itself passes the check. The broker protects against agents that make mistakes or go beyond the task, not against a malicious program with user rights.
+- **Checksum key and state.** The checksums of the settings and decisions files do not protect against the agent: the key is under DPAPI in the profile of the same user. Accepted. Agent isolation (a sandbox, a ban on reading `%LOCALAPPDATA%\vaultwarden-mcp-broker`) or a key out of the user's reach (a service under a separate account, a key with Windows Hello or a TPM) is not implemented and is left as a possible future step.
+- **Revocation on the server.** Locking and `uninstall --purge` wipe the local file and memory, but do not revoke the refresh token on the server: Vaultwarden has no call by which a client can end a single session without the vault password (rotating the security stamp ends all sessions of the account, but requires the password). A copy of `session.bin` together with `session.entropy` (a volume shadow copy, a profile backup) taken before the lock stays usable until the end of the retention period (up to 30 days, 7 by default) and until the server rejects the token. Mitigations: DPAPI binds the copy to the user account and the machine (it cannot be opened on another machine or under another user), the retention period is capped by policy, and the "until restart" mode does not write the key to disk; on the server the session is ended by an administrator or by a vault password change. Overwriting with zeros does not guarantee destroying the data on NTFS and SSDs. It is advisable to exclude the data directory from backups and volume shadow copies.
+- **Entropy sits next to the blob** and adds little against someone who reads the user's files: the goal is to separate the blob from copies taken without the entropy file.
+- **The machine administrator** and the OS kernel are outside the model.
+- **Window and broker on different machines** are not supported: HTTP only on loopback.
+- **Server spoofing:** the daemon connects to the server the user specified; `http` is allowed only for loopback; certificates are verified by the OS (`rustls-platform-verifier`).
+- **Host binding releases the value without a question** for any request to a host from the item's URI; the right to use a token includes destructive methods (DELETE, PUT).
+- **A malicious Vaultwarden server** can swap encrypted fields between items (a property of the Bitwarden protocol).
+- **A TOTP secret** stored in the same vault as the password, together with issuing the current code, reduces the second factor to the first.
+- **Agent name.** The agent name comes from `--client`, `clientInfo.name` or the parent image name, and the parent chain is built from a process snapshot; the key of an "Always allow" decision depends on this name. Binding decisions to the client's image path is not done (postponed); the name in the card is a hint.
+- **Wrapped MCPs.** `wrap-backups.json` stores the `env` of wrapped servers in plain text (the file is owner-only), while in the agent configuration the `env` stays as it was: the secrets of the wrapped server are visible to the agent. Moving them into placeholders and a warning in the window are postponed.
+- **Browser MCPs.** The scope `mcp:<name>` is not bound to the page address: after "Allow once" an agent that drives a browser can type the password into a form on a foreign page. "Always allow" is disabled for this scope; comparing the page address with the item's URI is postponed.
+- **Memory leaks** are limited: values, the key, tokens and the password are wiped; the internal buffers of hyper and reqwest, the environment `OsString` when starting processes, swap and memory dumps are not wiped (the project has no `mlock`; servers must not use swap, on workstations the OS decides).
+- **Pid race:** the client image is determined at the moment of connection; a process that has managed to exit will not pass the check.
+- **Time:** the retention period and the sign-in token lifetime are measured by the machine clock; setting the clock back extends the period up to the `expires_at` mark, but not beyond the policy ceiling counted from the password entry.
 
-## Что изменено в `engine` и `vwclient`
+## Changes in `engine` and `vwclient`
 
-- `engine`: `Resolver::resolve_in(&Ref, &CallContext)` (по умолчанию вызывает `resolve`); движок вызывает его с агентом, действием, хостом, именем MCP, номером вызова и описанием действия (`CallDetails`). `ErrorKind::{Denied, HostDenied, ApprovalTimeout}`: отказ источника превращается в то же сообщение агенту и ту же запись журнала (`status: denied`, `decision: deny`), что и отказ самого движка. Сообщения для `Locked` и `Unavailable` уточнены (окно брокера, запуск брокера). Привязка к хосту: `uri_binding_matches` (схема, хост, порт), `uri_names_endpoint`, `ip_blocked` (`netguard`). Тесты: `crates/engine/tests/context.rs`, `hardening.rs`.
-- `vwclient`: тестовый набор (`src/testkit.rs`: фальшивый Vaultwarden, ключи клиента) открыт за feature `testkit` и используется тестами демона; тесты самого крейта работают как прежде.
+- `engine`: `Resolver::resolve_in(&Ref, &CallContext)` (calls `resolve` by default); the engine calls it with the agent, action, host, MCP name, call number and action description (`CallDetails`). `ErrorKind::{Denied, HostDenied, ApprovalTimeout}`: a refusal from the source becomes the same agent message and the same audit entry (`status: denied`, `decision: deny`) as a refusal by the engine itself. The messages for `Locked` and `Unavailable` are refined (broker window, broker start). Host binding: `uri_binding_matches` (scheme, host, port), `uri_names_endpoint`, `ip_blocked` (`netguard`). Tests: `crates/engine/tests/context.rs`, `hardening.rs`.
+- `vwclient`: the test kit (`src/testkit.rs`: a fake Vaultwarden, client keys) is exposed behind the `testkit` feature and is used by the daemon tests; the crate's own tests work as before.
 
-## Проверка
+## Verification
 
-Запуск:
+Run:
 
 ```text
-set VW_MCP_BROKER_TMP=<каталог для временных файлов>
+set VW_MCP_BROKER_TMP=<directory for temporary files>
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test --workspace
-cargo test --release -p daemon --test ipc resolve_latency -- --nocapture   # задержка resolve через IPC
+cargo test --release -p daemon --test ipc resolve_latency -- --nocapture   # resolve latency over IPC
 ```
 
-Тесты демона идут против фальшивого Vaultwarden (`vwclient::testkit`) на временных каталогах, часы подменяются (`ManualClock`), браузер заменён записывающим `Opener`. Интеграционные тесты `crates/broker/tests/daemon.rs` запускают настоящие `vaultwarden-mcp-broker mcp`, `daemon` (запущенный клиентом, убитый и поднятый заново), `status`, `lock`, `open`.
+The daemon tests run against a fake Vaultwarden (`vwclient::testkit`) in temporary directories, the clock is replaced (`ManualClock`), and the browser is replaced by a recording `Opener`. The integration tests in `crates/broker/tests/daemon.rs` start the real `vaultwarden-mcp-broker mcp`, `daemon` (started by a client, killed and brought up again), `status`, `lock`, `open`.
 
-Не проверено: macOS и Linux (код `cfg(unix)`: сокет, `peer_cred`, `/proc`, `keyring`, `xdg-open` не собирался и не запускался); реальный Vaultwarden с 2FA (фальшивый сервер повторяет протокол `vwclient`, но не поведение Vaultwarden); Qwen Code как клиент.
+Not verified: macOS and Linux (the `cfg(unix)` code: socket, `peer_cred`, `/proc`, `keyring`, `xdg-open` has not been built or run); a real Vaultwarden with 2FA (the fake server reproduces the `vwclient` protocol, but not Vaultwarden's behavior); Qwen Code as a client. There has been no independent security audit.
 
-## Терминал и машины без экрана (L1)
+## Terminal and machines without a screen
 
-Подробно — [cli.md](cli.md). Для демона:
+Details are in [cli.md](cli.md). For the daemon:
 
-- Модуль `cli_api`: методы IPC `cli_*` (список и ответы на подтверждения, журнал, решения, настройки, разблокировка, выгрузка и приём сессии, статус). Таблица — [daemon-api.md](daemon-api.md), «IPC терминала». Методы, которые меняют состояние или принимают пароль, проходят `human()`: признак терминала от клиента, цепочка предков клиента (демон считает сам, `window_open_allowed`, та же, что для `open_window`), лимит 60 команд в минуту. Каждый вызов и каждый отказ пишется в журнал как `tool: cli`. Имя `cli` клиент записать в журнал не может.
-- Одно состояние: терминал и окно используют те же `Vault`, `Approvals`, `Decisions`, `Settings`, `AuditLog`.
-- Режим без экрана (`Window::is_headless`, источник — настройка `headless` и `sys::graphical_session`): браузер и уведомления не запускаются, `open_window` отвечает `headless`, `resolve` при заблокированном хранилище — `locked_headless`. Запрос подтверждения без наблюдателя (`Window::terminal_open`: `watch` опрашивал очередь в последние 20 с, или окно открыто) через `HEADLESS_GRACE` (20 с) отвечает агенту `approval_headless`; при наблюдателе ждёт полный таймаут.
-- Передача сессии (`Vault::export_transfer`, `import_transfer`): JSON `{v, kind, server, email, session_b64, unlocked_at, expires_at}` до 64 КиБ. Конец срока на принимающей машине: самый ранний из конца отправителя, `days` получателя и потолка политики получателя от ввода пароля; сервер и почта должны совпасть с сохранёнными. Шифрование кодом — на стороне клиента (`crates/cli/src/transfer.rs`), демон видит только blob.
-- В окружении демона сохраняются `DISPLAY` и `WAYLAND_DISPLAY` (Linux). В отладочной сборке `VW_MCP_BROKER_SESSION=screen|headless` и `DaemonConfig.screen` заменяют определение экрана, чтобы тесты не зависели от сессии.
+- The `cli_api` module: the IPC methods `cli_*` (list of and answers to approvals, audit trail, decisions, settings, unlock, session export and import, status). The table is in [daemon-api.md](daemon-api.md), "IPC of the terminal". Methods that change state or accept a password pass `human()`: a terminal flag from the client, the client's ancestor chain (computed by the daemon itself, `window_open_allowed`, the same as for `open_window`), a limit of 60 commands per minute. Every call and every refusal is written to the audit trail as `tool: cli`. A client cannot write the name `cli` to the audit trail.
+- One state: the terminal and the window use the same `Vault`, `Approvals`, `Decisions`, `Settings`, `AuditLog`.
+- Headless mode (`Window::is_headless`, the source is the `headless` setting and `sys::graphical_session`): the browser and notifications are not started, `open_window` answers `headless`, `resolve` with a locked vault answers `locked_headless`. An approval request without an observer (`Window::terminal_open`: `watch` polled the queue within the last 20 s, or the window is open) answers the agent `approval_headless` after `HEADLESS_GRACE` (20 s); with an observer it waits the full timeout.
+- Session transfer (`Vault::export_transfer`, `import_transfer`): JSON `{v, kind, server, email, session_b64, unlocked_at, expires_at}` up to 64 KiB. The end of the period on the receiving machine is the earliest of the sender's end, the receiver's `days` and the receiver's policy ceiling counted from the password entry; the server and email must match the saved ones. Encryption with a code is on the client side (`crates/cli/src/transfer.rs`); the daemon sees only the blob.
+- The daemon's environment keeps `DISPLAY` and `WAYLAND_DISPLAY` (Linux). In a debug build `VW_MCP_BROKER_SESSION=screen|headless` and `DaemonConfig.screen` replace the screen detection so that tests do not depend on the session.

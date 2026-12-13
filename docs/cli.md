@@ -1,117 +1,120 @@
-# Брокер в терминале: машины без экрана (L1)
+# The broker in a terminal: machines without a screen
 
-Всё, что человек делает в окне управления, доступно командами `vaultwarden-mcp-broker`: разблокировка, ответы на запросы агентов, журнал, решения «всегда», настройки. Режим для удалённой машины без браузера и рабочего стола, куда человек заходит по SSH. Дополнительно: передача ключа хранилища с ноутбука на такую машину без передачи пароля от хранилища.
+Everything a person does in the management window is also available as `vaultwarden-mcp-broker` commands: unlocking, answering agent requests, the audit trail, "Always allow" decisions, settings. This mode is for a remote machine with no browser or desktop that the person reaches over SSH. It also covers handing the vault key from a laptop to such a machine without sending the vault password.
 
-Код: `crates/cli` (команды, терминал, передача), `crates/broker/src/cli_cmd.rs` (аргументы), `crates/daemon/src/cli_api.rs` (методы IPC `cli_*`). Тексты и слова те же, что в окне ([ui-glossary.md](ui-glossary.md)). Контракт IPC — [daemon-api.md](daemon-api.md), раздел «IPC терминала». Код и тесты проверены на Windows 11; Linux-порт — следующий этап, терминал, пути и каналы вынесены за границы (`Term`, `Paths`, `Endpoint`).
+Code: `crates/cli` (commands, terminal, transfer), `crates/broker/src/cli_cmd.rs` (arguments), `crates/daemon/src/cli_api.rs` (the `cli_*` IPC methods). Texts and terms are the same as in the window ([ui-glossary.md](ui-glossary.md)). The IPC contract is in [daemon-api.md](daemon-api.md), section "Terminal IPC". The code and tests were checked on Windows 11; the Linux port is a later stage, and the terminal, paths and channels are already behind abstractions (`Term`, `Paths`, `Endpoint`).
 
-## Команды
+The prompts and messages the commands print are in Russian today and are quoted below verbatim, with an English translation in parentheses. The UI will be localized later.
 
-| Команда | Действие | Нужен человек у терминала |
+## Commands
+
+| Command | Action | A human at the terminal is required |
 |---|---|---|
-| `unlock [--server URL] [--email E] [--days N] [--password-stdin]` | разблокировать хранилище: адрес, почта, пароль от хранилища (ввод не виден), при втором факторе способ и код (до 3 попыток), срок хранения из списка с рекомендацией. Итог: «Разблокировано до …» | да |
-| `watch` | живая очередь запросов агентов: карточка, звонок (BEL), таймер, вопрос `[о]дин раз / [в]сегда / [з]апретить / [п]ропустить` | да |
-| `approvals` | список ожидающих запросов (карточки без вопроса) | нет |
-| `approve <номер> once\|always\|deny` | ответить на запрос | да |
-| `log [--since 1h] [--follow] [--agent X] [--result ok\|denied\|error] [--limit N]` | журнал; `--follow` печатает новые события | нет |
-| `decisions [list]`, `decisions revoke <номер>`, `decisions revoke-all` | решения «всегда» | отзыв — да |
-| `settings [get [ключ]]`, `settings set <ключ> <значение>` | настройки; ослабление защиты — ключевая фраза | `set` — да |
-| `lock` | заблокировать сейчас | нет (как в окне) |
-| `status` | срок ключа, число ожидающих, открытые окна и терминалы, предупреждения (`tamper_notice`, ослабленная защита), режим без экрана | нет |
-| `send <ssh-цель> [--days N] [--remote-bin путь] [-- аргументы ssh]` | передать ключ на удалённую машину | да |
-| `receive [--days N]` | принять ключ (его запускает `send` по ssh, вручную не нужен) | да |
+| `unlock [--server URL] [--email E] [--days N] [--password-stdin]` | unlock the vault: address, email, vault password (input hidden), the second-factor method and code if needed (up to 3 attempts), the password retention period chosen from a list with a recommendation. Result: «Разблокировано до …» ("Unlocked until …") | yes |
+| `watch` | live queue of agent requests: card, bell (BEL), timer, and the prompt `[о]дин раз / [в]сегда / [з]апретить / [п]ропустить` (once / always / deny / skip; the keys are the Russian letters о, в, з, п) | yes |
+| `approvals` | list of pending requests (cards without the prompt) | no |
+| `approve <number> once\|always\|deny` | answer a request | yes |
+| `log [--since 1h] [--follow] [--agent X] [--result ok\|denied\|error] [--limit N]` | audit trail; `--follow` prints new events | no |
+| `decisions [list]`, `decisions revoke <number>`, `decisions revoke-all` | "Always allow" decisions | revoking: yes |
+| `settings [get [key]]`, `settings set <key> <value>` | settings; weakening a protection requires a key phrase | `set`: yes |
+| `lock` | Lock now | no (same as in the window) |
+| `status` | key lifetime, number of pending requests, open windows and terminals, warnings (`tamper_notice`, weakened protection), screenless mode | no |
+| `send <ssh-target> [--days N] [--remote-bin path] [-- ssh arguments]` | send the key to a remote machine | yes |
+| `receive [--days N]` | receive the key (`send` starts it over ssh; you do not run it by hand) | yes |
 
-Коды выхода: 0 успех, 1 отказ или ошибка, 2 неверные аргументы, 3 команда человека запущена не человеком (нет терминала или среди предков агент).
+Exit codes: 0 success, 1 refusal or error, 2 invalid arguments, 3 a human-only command was run by something other than a human (no terminal, or an agent among the ancestors).
 
-Пароль от хранилища и коды подтверждения не принимаются ни аргументом, ни переменной окружения. `unlock` спрашивает их на скрытом вводе. Исключение: `--password-stdin`, только когда стандартный ввод не терминал (скрипт человека); с терминалом флаг отвергается. Код второго фактора при `--password-stdin` не спросить, команда отвечает, что нужен код, и просит запустить её в терминале. После вызова строки с паролем в памяти клиента затираются.
+The vault password and confirmation codes are accepted neither as an argument nor from an environment variable. `unlock` asks for them with hidden input. The exception is `--password-stdin`, allowed only when standard input is not a terminal (a script run by a human); with a terminal the flag is rejected. With `--password-stdin` the second-factor code cannot be asked for: the command says a code is needed and asks you to run it in a terminal. After the call, the client overwrites the password strings in memory.
 
-## Защита от агента (SB-01 в терминале)
+## Protection against an agent (window session binding applied to the terminal)
 
-Команды, которые меняют состояние или принимают пароль (`unlock`, `watch`, `approve`, `settings set`, `decisions revoke*`, `send`, `receive`), работают, только если выполнены три условия:
+Commands that change state or accept a password (`unlock`, `watch`, `approve`, `settings set`, `decisions revoke*`, `send`, `receive`) work only when three conditions hold:
 
-1. стандартные ввод и вывод процесса — терминал (клиент проверяет и сообщает демону);
-2. среди предков процесса нет распознанного агента (клиент проверяет заранее);
-3. демон сам проверяет цепочку предков клиента по IPC, тем же кодом, что для `open_window`. Это решающая проверка: клиент не может ей воспользоваться или обойти её.
+1. the process's standard input and output are a terminal (the client checks this and tells the daemon);
+2. there is no recognized agent among the process's ancestors (the client checks this up front);
+3. the daemon itself checks the client's ancestor chain over IPC, with the same code as for `open_window`. This is the check that decides: the client cannot use it or bypass it.
 
-Из процесса агента: «Это действие выполняет человек: откройте терминал сами (на этой машине по SSH или за клавиатурой) и запустите команду там». Каждый такой вызов, отказ и успех, пишется в журнал событием `cli` с командой (`note`), результатом, инициатором (`terminal` или имя агента) и pid. Опрос очереди командой `watch` не шумит в журнале (пишутся вход и отказы). Чтение (`status`, `log`, `approvals`, `decisions`, `settings get`) условий не имеет: оно отдаёт то же, что окно показывает после входа, а значений секретов там нет.
+From an agent's process the answer is: «Это действие выполняет человек: откройте терминал сами (на этой машине по SSH или за клавиатурой) и запустите команду там» (English: "This action is done by a human: open a terminal yourself (on this machine over SSH or at the keyboard) and run the command there"). Every such call, refused or successful, is written to the audit trail as a `cli` event with the command (`note`), the result, the initiator (`terminal` or the agent's name) and the pid. Queue polling by `watch` does not flood the audit trail (the login and refusals are recorded). Reading (`status`, `log`, `approvals`, `decisions`, `settings get`) has no conditions: it returns what the window shows after login, and secret values are never among that.
 
-Отладочная сборка (`dev-env`): `VW_MCP_BROKER_SKIP_AGENT_CHECK` и `VW_MCP_BROKER_ASSUME_TTY` для тестов, `VW_MCP_BROKER_SSH` подменяет программу `ssh`, `VW_MCP_BROKER_SESSION=screen|headless` задаёт, есть ли экран. Релиз их не читает.
+Debug build (`dev-env`): `VW_MCP_BROKER_SKIP_AGENT_CHECK` and `VW_MCP_BROKER_ASSUME_TTY` for tests, `VW_MCP_BROKER_SSH` replaces the `ssh` program, `VW_MCP_BROKER_SESSION=screen|headless` sets whether there is a screen. A release build does not read them.
 
-Лимит: 60 команд человека в минуту; ввод пароля — тот же лимит 5 в минуту, что в окне.
+Limit: 60 human commands per minute; password entry has the same limit of 5 per minute as in the window.
 
-## Машина без экрана
+## A machine without a screen
 
-Настройка `headless` в `settings.json`: `auto` (по умолчанию), `true`, `false`.
+The `headless` setting in `settings.json`: `auto` (default), `true`, `false`.
 
-- `auto`: экрана нет в сессии 0 Windows (службы, сессия OpenSSH-сервера, Планировщик задач вне входа); на Linux (L2) нет `DISPLAY` и `WAYLAND_DISPLAY`.
-- `true`: экрана нет, что бы ни говорила сессия. `false`: экран есть.
+- `auto`: there is no screen in Windows session 0 (services, the OpenSSH server session, Task Scheduler jobs outside a logon); on Linux (L2) there is no `DISPLAY` and no `WAYLAND_DISPLAY`.
+- `true`: no screen, whatever the session says. `false`: there is a screen.
 
-Без экрана демон не открывает браузер и не показывает уведомление, `vaultwarden-mcp-broker open` отвечает, что окна нет, `setup` не открывает окно. Агенту при заблокированном хранилище: «Хранилище заблокировано, а на этой машине нет экрана для окна. Попроси пользователя запустить `vaultwarden-mcp-broker watch` (запросы) или `vaultwarden-mcp-broker unlock` (пароль от хранилища) на этой машине». Запрос ждёт ответа до 5 минут, как обычно; но если 20 секунд никто не опрашивает очередь (`watch` не запущен и окна нет), агент получает отказ с той же подсказкой. Режим виден в `status` и в `GET /api/status` (`mode.headless`, `mode.setting`) и `GET /api/settings`.
+Without a screen the daemon does not open a browser or show a notification, `vaultwarden-mcp-broker open` answers that there is no window, and `setup` does not open the window. When the vault is locked, the agent gets: «Хранилище заблокировано, а на этой машине нет экрана для окна. Попроси пользователя запустить `vaultwarden-mcp-broker watch` (запросы) или `vaultwarden-mcp-broker unlock` (пароль от хранилища) на этой машине» (English: "The vault is locked and this machine has no screen for the window. Ask the user to run `vaultwarden-mcp-broker watch` (requests) or `vaultwarden-mcp-broker unlock` (vault password) on this machine"). A request waits for an answer for up to 5 minutes as usual; but if nobody has polled the queue for 20 seconds (`watch` is not running and there is no window), the agent gets a refusal with the same hint. The mode is visible in `status`, in `GET /api/status` (`mode.headless`, `mode.setting`) and in `GET /api/settings`.
 
-## Сценарии
+## Scenarios
 
-### Настроить удалённый сервер по SSH
+### Set up a remote server over SSH
 
-1. Установите брокер на сервере и подключите агента: `vaultwarden-mcp-broker setup`. Окно не открывается, команда печатает следующий шаг («запустите `vaultwarden-mcp-broker unlock`»). `--no-open` остаётся и здесь.
-2. На сервере (по SSH, в терминале): `vaultwarden-mcp-broker unlock`. Команда спросит адрес хранилища (предложит адрес из настроек или `policy.json`), почту, пароль от хранилища (ввод не виден), второй фактор, если он включён, и срок хранения. Итог: «Разблокировано до 20 декабря 2026».
-3. Перезапустите агента, чтобы он увидел брокера.
+1. Install the broker on the server and connect the agent: `vaultwarden-mcp-broker setup`. No window opens; the command prints the next step («запустите `vaultwarden-mcp-broker unlock`», "run `vaultwarden-mcp-broker unlock`"). `--no-open` still exists here.
+2. On the server (over SSH, in a terminal): `vaultwarden-mcp-broker unlock`. The command asks for the vault address (it suggests the one from the settings or from `policy.json`), the email, the vault password (input hidden), the second factor if enabled, and the password retention period. Result: «Разблокировано до 20 декабря 2026» ("Unlocked until 20 December 2026").
+3. Restart the agent so that it sees the broker.
 
-Либо без пароля на сервере: сценарий «передать ключ с ноутбука».
+Or without typing the password on the server: see "Send the key from a laptop".
 
-### Ежедневная работа
+### Daily use
 
-- Запросы: в отдельном окне tmux держите `vaultwarden-mcp-broker watch`. Пришёл запрос: звонок, карточка (агент, запись, поля, адрес, метод и путь или команда/файл), таймер. Ответ: `о` один раз, `в` всегда (только запросы к сайту с совпавшим адресом), `з` запретить, `п` пропустить (карточка останется, другая очередь не блокируется; ответит окно, другой терминал или таймаут). Предупреждения («адрес не совпал с адресом записи», «агент не подтверждён») выделены жирным и цветом, при них «всегда» не предлагается. `watch` не падает на узком терминале (строки переносятся по ширине), переживает обрыв SSH (при потере терминала завершается и ничего не отвечает за человека; запросы ждут своего таймаута) и перезапуск демона (переподключается сам).
-- Без `watch`: `vaultwarden-mcp-broker approvals`, затем `vaultwarden-mcp-broker approve <номер> once`.
-- Журнал: `vaultwarden-mcp-broker log --since 1h --result denied`, `vaultwarden-mcp-broker log --follow --agent claude-code`.
-- Решения «всегда»: `vaultwarden-mcp-broker decisions`, `decisions revoke <номер>`, `decisions revoke-all`.
-- Заблокировать: `vaultwarden-mcp-broker lock`.
+- Requests: keep `vaultwarden-mcp-broker watch` running in a separate tmux window. When a request arrives you get a bell, a card (agent, item, fields, address, method and path, or command/file) and a timer. Answers: `о` allow once, `в` always (only for requests to a site whose address matched), `з` deny, `п` skip (the card stays, the rest of the queue is not blocked; the window, another terminal or the timeout will answer it). Warnings («адрес не совпал с адресом записи» "the address does not match the item's address", «агент не подтверждён» "the agent is not verified") are shown in bold and color, and "always" is not offered with them. `watch` does not break on a narrow terminal (lines wrap to the width), survives an SSH drop (when the terminal is lost it exits and answers nothing on the person's behalf; requests wait for their timeout) and a daemon restart (it reconnects by itself).
+- Without `watch`: `vaultwarden-mcp-broker approvals`, then `vaultwarden-mcp-broker approve <number> once`.
+- Audit trail: `vaultwarden-mcp-broker log --since 1h --result denied`, `vaultwarden-mcp-broker log --follow --agent claude-code`.
+- "Always allow" decisions: `vaultwarden-mcp-broker decisions`, `decisions revoke <number>`, `decisions revoke-all`.
+- Lock: `vaultwarden-mcp-broker lock`.
 
-Настройки: `settings` показывает все, `settings get retention_days`, `settings set retention_days 3`. Ключи: `server`, `email`, `retention_days`, `ask_on_first_use`, `bind_host`, `idle_lock_minutes`, `headless`. Ослабление защиты (`ask_on_first_use false`, `bind_host false`) не проходит молча: демон возвращает риск и фразу, команда просит ввести её («отключить подтверждения», «отключить привязку к адресу»); вместо кода из окна подтверждает ключевая фраза, набранная в терминале человека. Смена `server` и `email` только при заблокированном хранилище и с подтверждением «да»: пароль от хранилища будет уходить на новый адрес. Потолок срока из `policy.json` действует всегда.
+Settings: `settings` shows all of them, `settings get retention_days`, `settings set retention_days 3`. Keys: `server`, `email`, `retention_days`, `ask_on_first_use`, `bind_host`, `idle_lock_minutes`, `headless`. Weakening a protection (`ask_on_first_use false`, `bind_host false`) does not pass silently: the daemon returns the risk and a phrase, and the command asks you to type it («отключить подтверждения» "disable confirmations", «отключить привязку к адресу» "disable host binding"); instead of the code from the window, a key phrase typed in the human's terminal confirms the change. Changing `server` and `email` is possible only while the vault is locked and with a «да» ("yes") confirmation: the vault password will be sent to the new address. The password retention ceiling from `policy.json` always applies.
 
-### Передать ключ с ноутбука
+### Send the key from a laptop
 
-На ноутбуке хранилище разблокировано. Брокер установлен и на сервере (команда `vaultwarden-mcp-broker` в `PATH` по SSH; иначе `--remote-bin`).
+The vault is unlocked on the laptop. The broker is also installed on the server (the `vaultwarden-mcp-broker` command is on the `PATH` over SSH; otherwise use `--remote-bin`).
 
 ```text
 vaultwarden-mcp-broker send me@server --days 3
 ```
 
-1. `send` запускает `ssh -T me@server vaultwarden-mcp-broker receive --days 3` (ваши аргументы ssh: после `--`, например `-- -p 2222`).
-2. Сервер печатает: «Код подтверждения: 1234 5678». Этот текст приходит через ssh в ваш терминал на ноутбуке.
-3. `send` спрашивает код: введите его.
-4. Ноутбук просит у своего демона выгрузку сессии и отправляет её зашифрованной. Сервер расшифровывает, проверяет формат и версию, восстанавливает разблокировку и отвечает: «Хранилище разблокировано до …». Пароль от хранилища не вводится и не передаётся.
+1. `send` runs `ssh -T me@server vaultwarden-mcp-broker receive --days 3` (your own ssh arguments go after `--`, for example `-- -p 2222`).
+2. The server prints «Код подтверждения: 1234 5678» ("Confirmation code: 1234 5678"). This text arrives over ssh in your terminal on the laptop.
+3. `send` asks for the code: type it in.
+4. The laptop asks its daemon for a session export and sends it encrypted. The server decrypts it, checks the format and version, restores the unlocked state and answers: «Хранилище разблокировано до …» ("The vault is unlocked until …"). The vault password is neither typed nor transferred.
 
-Что передаётся: сервер и почта, ключ пользователя и токен обновления (то же, что демон хранит в `session.bin`), время ввода пароля, конец срока. Мастер-пароль демон не хранит, поэтому передать его не может.
+What is transferred: the server and email, the user key and the refresh token (the same data the daemon keeps in `session.bin`), the time the password was entered, and the end of the retention period. The daemon does not store the master (vault) password, so it cannot transfer it.
 
-Срок на сервере: самый ранний из трёх: конец, который дал ноутбук (не позже его собственного конца и потолка политики от ввода пароля), `--days` на сервере (от текущего момента), потолок политики сервера от ввода пароля на ноутбуке. Ключ, который у ноутбука только в памяти (срок «до перезапуска»), приходит без конца и остаётся в памяти сервера, если не задан `--days`. На сервере уже сохранены другой сервер хранилища или другая почта: передача отклоняется (пароль от хранилища при следующей разблокировке ушёл бы на чужой адрес).
+Retention period on the server: the earliest of three: the end given by the laptop (no later than its own end and the policy ceiling counted from the password entry), `--days` on the server (counted from now), and the server's policy ceiling counted from the password entry on the laptop. A key that exists only in the laptop's memory (retention "until restart") arrives with no end and stays in the server's memory unless `--days` is given. If the server already has a different vault server or a different email saved, the transfer is rejected (on the next unlock the vault password would otherwise go to a foreign address).
 
-#### Схема шифрования передачи
+#### Transfer encryption scheme
 
-Канал ssh уже зашифрован. Код нужен против другого: процесс того же пользователя на сервере может читать стандартный ввод `receive` (канал) и получил бы ключ хранилища. Поэтому передача дополнительно зашифрована ключом из одноразового кода, который этот процесс не видит (код идёт на терминал ноутбука по стандартному выводу ошибок ssh).
+The ssh channel is already encrypted. The code protects against something else: a process of the same user on the server can read the standard input of `receive` (the pipe) and would obtain the vault key. So the transfer is additionally encrypted with a key derived from a one-time code that this process does not see (the code goes to the laptop's terminal through ssh's standard error).
 
-- Код: 8 десятичных цифр (около 26,6 бита), `receive` вырабатывает без смещения из системного генератора и показывает на стандартной ошибке.
-- Ключ: Argon2id (m = 64 МиБ, t = 3, p = 1) от цифр кода и случайной соли 16 байт, результат 32 байта. Параметры пересылает `receive` в `hello`, `send` принимает их только в границах (память 19–256 МиБ, проходов 2–10, потоков 1–4): враждебный сервер не удешевит подбор и не заставит сжечь память. Стоимость одной догадки около 0,1–0,3 с и 64 МиБ.
-- Шифр: AES-256-GCM, одноразовый nonce из генератора. AAD = версия протокола, параметры Argon2 и соль: подмена любого из них ломает расшифровку.
-- Ограничение попыток: код живёт один запуск `receive`, принимается один blob. Неверный код или изменённый blob завершают запуск с отказом; новая передача создаёт новый код. Тот, кто увёл blob из канала, не получает онлайн-попыток вовсе, остаётся офлайн-подбор 10^8 кодов, по Argon2id около 10^7 секунд на ядро (месяцы), а blob стоит не больше срока ключа и без токена обновления на сервере бесполезен. Для кода это ощутимая, но не абсолютная защита (см. остаточные риски).
-- Протокол: строки `SBX1 {json}` по каналу ssh; всё остальное в канале (баннеры) пропускается (не более 50 строк). Таймаут шага 120 с. Данные только в стандартном вводе и выводе процесса ssh: ни в аргументах, ни в файлах, ни в переменных.
-- Версия формата `v1` и вида `vaultwarden-mcp-broker-session`; другая версия или вид, лишний размер (больше 64 КиБ), время ввода пароля в будущем (больше 5 минут вперёд) или срок, который уже вышел, отклоняются.
+- Code: 8 decimal digits (about 26.6 bits), generated by `receive` without bias from the system random generator and shown on standard error.
+- Key: Argon2id (m = 64 MiB, t = 3, p = 1) from the code digits and a random 16-byte salt, 32-byte output. `receive` sends the parameters in `hello`; `send` accepts them only within bounds (memory 19-256 MiB, passes 2-10, lanes 1-4), so a hostile server cannot make guessing cheaper or make the client burn memory. One guess costs about 0.1-0.3 s and 64 MiB.
+- Cipher: AES-256-GCM with a random one-time nonce. AAD = protocol version, Argon2 parameters and salt: tampering with any of them breaks decryption.
+- Attempt limiting: the code lives for one run of `receive` and accepts one blob. A wrong code or a modified blob ends the run with a refusal; a new transfer creates a new code. Someone who steals the blob from the channel gets no online attempts at all; what remains is an offline search over 10^8 codes, about 10^7 CPU-seconds with Argon2id (months), and the blob is worth no more than the key's lifetime and is useless without the refresh token on the server. For a code this is noticeable but not absolute protection (see residual risks).
+- Protocol: lines `SBX1 {json}` over the ssh channel; everything else in the channel (banners) is skipped (at most 50 lines). Step timeout 120 s. Data goes only through the standard input and output of the ssh process: not in arguments, files or variables.
+- The format version is `v1` and the kind is `vaultwarden-mcp-broker-session`; a different version or kind, an oversized blob (over 64 KiB), a password-entry time in the future (more than 5 minutes ahead) or an already expired retention period are rejected.
 
-### Что видит агент
+### What the agent sees
 
-- Хранилище заблокировано, экрана нет: отказ без значений и подсказка запустить `vaultwarden-mcp-broker watch` или `vaultwarden-mcp-broker unlock`.
-- Запрос без наблюдающего терминала: отказ с подсказкой запустить `watch`; запрос в журнале.
-- Агент сам запускает `unlock`, `approve`, `send`, `receive`: «Это действие выполняет человек…», запись `cli` с именем агента в журнале.
-- Значения из хранилища агент не получает ни в каком режиме.
+- Vault locked, no screen: a refusal without values and a hint to run `vaultwarden-mcp-broker watch` or `vaultwarden-mcp-broker unlock`.
+- A request with no terminal watching: a refusal with a hint to run `watch`; the request is in the audit trail.
+- The agent itself runs `unlock`, `approve`, `send` or `receive`: «Это действие выполняет человек…» ("This action is done by a human…"), and a `cli` entry with the agent's name in the audit trail.
+- The agent never receives values from the vault in any mode.
 
-## Ограничения и остаточные риски
+## Limitations and residual risks
 
-- Признак «стандартный ввод и вывод — терминал» приходит от клиента, демон проверить его не может. Агент, который сам говорит по IPC, остановлен проверкой образа процесса и цепочки предков, а не признаком; тот же предел у окна (SB-01, [daemon.md](daemon.md)). Агент, которого демон не распознал (неизвестное имя, процесс вне цепочки), этой защиты обойдёт. Усиление Linux (L2): сверка управляющего терминала сеанса (`/proc/<pid>/stat`, tty_nr).
-- Код передачи: 8 цифр. Расшифровывает blob только тот, кто видит ещё и стандартную ошибку ssh. Атакующий, который читает и канал, и терминал ноутбука, уже владеет и ноутбуком. Офлайн-подбор кода при Argon2id 64 МиБ дорог, но не невозможен для мощного атакующего с перехваченным blob.
-- Ключ в blob совпадает по силе с `session.bin`: перехваченный и расшифрованный blob даёт доступ к хранилищу до конца срока или отзыва токена обновления (меняйте мастер-пароль или отзывайте устройство на сервере).
-- Часы: срок считается по часам обеих машин; расхождение больше 5 минут отклоняет передачу.
-- `watch` держит соединение с демоном; потеря SSH без tmux завершает команду, запросы ждут таймаута или ответа из другого терминала.
-- Подтверждение ослабления защиты в терминале — фраза, а не отдельный канал: её видит и набирает тот же человек и тот же терминал. Для агента это защита по пункту «человек у терминала».
-- Нет ConPTY-тестов на реальной консоли: команды проверены на подставном терминале (`cli::fake`), реальный `StdTerm` на `rpassword` и стандартных потоках; живая проверка по SSH к Windows-серверу и Linux-порт остаются на L2.
+- The "standard input and output are a terminal" flag comes from the client; the daemon cannot verify it. An agent that speaks IPC itself is stopped by the check of the process image and the ancestor chain, not by the flag; the window has the same limit (window session binding, [daemon.md](daemon.md)). An agent the daemon does not recognize (an unknown name, a process outside the chain) bypasses this protection. Hardening on Linux (L2): matching the session's controlling terminal (`/proc/<pid>/stat`, `tty_nr`).
+- The transfer code has 8 digits. Only someone who also sees ssh's standard error can decrypt the blob. An attacker who reads both the channel and the laptop's terminal already owns the laptop. Offline guessing of the code with Argon2id at 64 MiB is expensive but not impossible for a powerful attacker holding an intercepted blob.
+- The key in the blob is as strong as `session.bin`: an intercepted and decrypted blob gives access to the vault until the retention period ends or the refresh token is revoked (change the master password or revoke the device on the server).
+- Clocks: the retention period is computed with the clocks of both machines; a difference of more than 5 minutes rejects the transfer.
+- `watch` holds a connection to the daemon; losing SSH without tmux ends the command, and requests wait for the timeout or an answer from another terminal.
+- Confirming a weakened protection in the terminal is a phrase, not a separate channel: the same person at the same terminal sees and types it. Against an agent, protection comes from the "human at the terminal" rule.
+- There are no ConPTY tests on a real console: the commands were tested against a fake terminal (`cli::fake`), and the real `StdTerm` is built on `rpassword` and the standard streams. A live check over SSH to a Windows server and the Linux port are still to do (L2).
+- There has been no independent security audit of the transfer scheme or of the rest of the broker.
 
-## Проверка
+## Testing
 
-`cargo test --workspace` (тесты команд `crates/cli/tests`, IPC `crates/daemon/tests/cli.rs`, бинарник `crates/broker/tests/cli.rs`). Тесты используют подставной Vaultwarden (`vwclient::testkit`), два демона с разными каталогами данных для `send`/`receive` и подставной терминал; тесты не требуют экрана и не зависят от сессии Windows.
+`cargo test --workspace` (command tests in `crates/cli/tests`, IPC in `crates/daemon/tests/cli.rs`, the binary in `crates/broker/tests/cli.rs`). The tests use a fake Vaultwarden (`vwclient::testkit`), two daemons with separate data directories for `send`/`receive`, and a fake terminal; they need no screen and do not depend on the Windows session.

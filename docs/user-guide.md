@@ -1,59 +1,63 @@
-# Vaultwarden MCP Broker: как начать
+# Vaultwarden MCP Broker: getting started
 
-Брокер даёт вашему агенту (Claude Code, Codex, Qwen Code) пользоваться паролями и токенами из хранилища паролей. Сам агент значения не видит: он просит брокера, а брокер подставляет пароль на месте.
+The broker lets your AI agent (Claude Code, Codex, Qwen Code) use passwords and tokens from your Vaultwarden vault. The agent never sees the values: it asks the broker, and the broker substitutes the password at the last step.
 
-## Установка за семь шагов
+Windows is the supported platform today. Linux and macOS support is in development. Release binaries are not code-signed, and the project has not had an independent security audit (see [SECURITY.md](../SECURITY.md)).
 
-1. Скачайте файл `vaultwarden-mcp-broker-windows-x64.exe` со страницы релизов: https://github.com/jonasasx/vaultwarden-mcp-broker/releases. Откройте самый верхний релиз, в разделе «Assets» нажмите на файл. Затем дважды щёлкните по скачанному файлу. Если Windows спросит, доверять ли файлу, выберите «Подробнее» и «Выполнить в любом случае».
-2. Подождите несколько секунд. Само окно установки не появится: программа всё делает в фоне. Права администратора не нужны.
-3. Появится сообщение со списком сделанного. Нажмите «ОК».
-4. В браузере откроется страница «Vaultwarden MCP Broker». Если ничего не открылось, откройте «Vaultwarden MCP Broker» из меню «Пуск»: установка добавляет туда ярлык (Пуск → Vaultwarden MCP Broker, при необходимости через «Все приложения» или поиск).
-5. На странице «Подключение брокера» заполните одну форму: адрес хранилища (его мог подставить администратор), почта и пароль от хранилища. Выберите, как долго не спрашивать пароль на этом компьютере (по умолчанию 7 дней), и нажмите «Войти в хранилище». Брокер сначала проверит адрес и только потом отправит пароль. Если хранилище просит код подтверждения, введите его.
-6. На втором шаге «Агенты» у вашего агента должно стоять «Подключён» (или «Найден, перезапустите агента»). Закройте агента и откройте снова.
-7. Проверьте работу: попросите агента что-нибудь сделать с паролем из хранилища, например зайти на сайт. На главной странице брокера появится запрос. Прочитайте в блоке «Что именно», что собирается сделать агент, и нажмите «Разрешить один раз». «Запретить» отказывает.
+The window is currently in Russian. Screen labels are quoted below in Russian with an English translation in parentheses; the interface will be localized later. [ui-glossary.md](ui-glossary.md) maps each Russian term to its English equivalent.
 
-## Как проверить, что файл не подменён
+## Installation in seven steps
 
-В описании релиза указана контрольная сумма SHA-256. Откройте PowerShell в папке со скачанным файлом и выполните `Get-FileHash .\vaultwarden-mcp-broker.exe`. Значение в строке `Hash` должно совпасть с суммой из описания релиза. Не совпало: файл не запускайте и сообщите об этом, как описано в [SECURITY.md](../SECURITY.md).
+1. Download `vaultwarden-mcp-broker-windows-x64.exe` from the releases page: https://github.com/jonasasx/vaultwarden-mcp-broker/releases. Open the topmost release, click the file under "Assets", then double-click the downloaded file. If Windows SmartScreen asks whether to trust the file (the binary is not code-signed), choose «Подробнее» ("More info") and then «Выполнить в любом случае» ("Run anyway"). Before running it, [check the file against its SHA-256 sum](#how-to-check-the-file-was-not-tampered-with).
+2. Wait a few seconds. No installer window appears: the program works in the background. Administrator rights are not needed.
+3. A message lists what was done. Click «ОК» ("OK").
+4. A browser page "Vaultwarden MCP Broker" opens. If nothing opens, start "Vaultwarden MCP Broker" from the Start menu: the installation adds a shortcut there (Start, then Vaultwarden MCP Broker; use "All apps" or search if needed).
+5. On the page «Подключение брокера» ("Connect the broker"), fill in one form: the vault address, your email, and your vault password. Choose how long the broker should not ask for the password on this computer (7 days by default) and click «Войти в хранилище» ("Sign in to the vault"). The broker checks the address first and only then sends the password. If the vault asks for a verification code, enter it.
+6. On the second step, «Агенты» ("Agents"), your agent should show «Подключён» ("Connected") or «Найден, перезапустите агента» ("Found, restart the agent"). Close the agent and open it again.
+7. Test it: ask the agent to do something with a password from the vault, for example sign in to a site. A request appears on the broker's home page. Read the «Что именно» ("What exactly") block to see what the agent is about to do, then click «Разрешить один раз» ("Allow once"). «Запретить» ("Deny") refuses.
 
-## Запросы агента
+## How to check the file was not tampered with
 
-- Каждый запрос ждёт ответа 5 минут. Последние 30 секунд отсчёт красный. Не ответили вовремя: агент получает отказ с пояснением, что вы не ответили, и вы увидите это в журнале.
-- Когда окно закрыто или вкладка не на виду, брокер сам покажет уведомление Windows «Агент ждёт вашего ответа». Нажмите на него, и окно откроется. На странице «Настройки» можно включить звук и уведомление браузера.
-- «Разрешать всегда» есть только у запросов к сайту, и только когда агент подтверждён, а адрес совпадает с адресом записи. Команды, запись файлов и инструменты можно разрешить только «Один раз». Отозвать «всегда» можно на странице «Разрешения».
-- Жёлтая плашка в запросе означает, что агент назвался так, как брокер проверить не смог, или адрес запроса не совпал с адресом записи. Если вы не просили агента об этом, нажмите «Запретить».
+The release description lists the SHA-256 checksum. Open PowerShell in the folder with the downloaded file and run `Get-FileHash .\vaultwarden-mcp-broker-windows-x64.exe` (use the actual file name). The value in the `Hash` line must match the checksum in the release description. If it does not match, do not run the file and report it as described in [SECURITY.md](../SECURITY.md).
 
-## Где найти программу
+## Agent requests
 
-Пуск → Vaultwarden MCP Broker. Ярлык открывает окно управления; если брокер не запущен, он стартует сам. Пароль от хранилища для этого вводить не нужно. Ярлык пропадает вместе с программой при удалении; повторный запуск `vaultwarden-mcp-broker.exe` возвращает его на место.
+- Each request waits 5 minutes for an answer. The countdown turns red for the last 30 seconds. If you do not answer in time, the agent gets a refusal saying that you did not respond, and the event appears in the log.
+- When the window is closed or the tab is not visible, the broker shows a Windows notification «Агент ждёт вашего ответа» ("An agent is waiting for your answer"). Click it and the window opens. On the «Настройки» ("Settings") page you can enable a sound and a browser notification.
+- «Разрешать всегда» ("Always allow") is offered only for requests to a website, and only when the agent is verified and the address matches the address of the vault item. Commands, file writes and tools can only be allowed «Один раз» ("Once"). You can revoke an "always" decision on the «Разрешения» ("Permissions") page.
+- A yellow banner in a request means that the agent introduced itself in a way the broker could not verify, or that the request address did not match the address of the item. If you did not ask the agent to do this, click «Запретить» ("Deny").
 
-## Если окно пишет «Окно устарело»
+## Where to find the program
 
-Окно помнит вход только в открытой вкладке. После обновления страницы, закрытия вкладки или долгого перерыва закройте окно и откройте «Vaultwarden MCP Broker» из меню «Пуск». Пароль для этого вводить не нужно.
+Start, then Vaultwarden MCP Broker. The shortcut opens the management window; if the broker is not running, it starts by itself. You do not need to enter the vault password for this. The shortcut disappears together with the program on uninstall; running `vaultwarden-mcp-broker.exe` again restores it.
 
-## Если помощник пишет, что секрет нельзя отправить на этот адрес
+## If the window says «Окно устарело» ("The window is out of date")
 
-Секрет привязан к адресам из своей записи в хранилище паролей. Откройте запись, добавьте нужный адрес в поле «Сайт» (URI) и повторите просьбу.
+The window remembers its sign-in only in the open tab. After refreshing the page, closing the tab, or a long break, close the window and open "Vaultwarden MCP Broker" from the Start menu. You do not need to enter the password for this.
 
-## Что дальше
+## If the agent says the secret cannot be sent to this address
 
-- Брокер запускается вместе с Windows. Когда срок вышел, страница попросит пароль от хранилища снова. Пока хранилище заблокировано, агенты не могут пользоваться записями: вверху страницы стоит «Хранилище заблокировано».
-- Чтобы закрыть доступ прямо сейчас, нажмите «Заблокировать сейчас» на главной странице.
-- Если агент перестал видеть брокера, на странице «Настройки» нажмите «Подключить» рядом с его названием и перезапустите агента.
-- Метка «Защита ослаблена» на главной странице значит, что в настройках отключён вопрос при первом использовании записи или привязка к адресу. Включить защиту обратно можно там же. Отключение требует код, который окно показывает и просит ввести.
-- Удалить брокера: «Параметры → Приложения → Установленные приложения → Vaultwarden MCP Broker → Удалить».
+A secret is bound to the addresses stored in its vault item. Open the item in your vault, add the needed address to the "Website" (URI) field, and repeat the request.
 
-Что-то не получилось: на странице с ошибкой нажмите «Скопировать сведения для поддержки» и приложите текст к сообщению об ошибке в репозитории проекта. Пароли и коды в этот текст не попадают.
+## What next
 
-Единый словарь окна: [ui-glossary.md](ui-glossary.md).
+- The broker starts together with Windows. When the retention period expires, the page asks for the vault password again. While the vault is locked, agents cannot use items; the top of the page shows «Хранилище заблокировано» ("The vault is locked").
+- To cut off access right now, click «Заблокировать сейчас» ("Lock now") on the home page.
+- If an agent stops seeing the broker, click «Подключить» ("Connect") next to its name on the «Настройки» ("Settings") page and restart the agent.
+- The «Защита ослаблена» ("Protection weakened") label on the home page means that the first-use confirmation or the address binding is turned off in the settings. You can turn the protection back on in the same place. Turning it off requires a code that the window shows and asks you to type.
+- To uninstall the broker: "Settings, Apps, Installed apps, Vaultwarden MCP Broker, Uninstall" (Windows Settings).
 
-## Если у вас сервер без экрана
+If something did not work, click «Скопировать сведения для поддержки» ("Copy details for support") on the error page and attach the text to an issue in the project repository. Passwords and codes are never included in this text.
 
-Сервер, куда вы заходите только по SSH (нет браузера и рабочего стола), работает без окна: всё делается командами в терминале. Подробности и схема передачи ключа — [cli.md](cli.md).
+The window's unified vocabulary: [ui-glossary.md](ui-glossary.md).
 
-1. Установите брокера на сервере: `vaultwarden-mcp-broker setup`. Окно не откроется, команда подскажет следующий шаг.
-2. В терминале сервера: `vaultwarden-mcp-broker unlock`. Введите адрес хранилища, почту, пароль от хранилища (ввод не виден), при необходимости код подтверждения и срок, на который не спрашивать пароль.
-3. Запросы агентов смотрите командой `vaultwarden-mcp-broker watch` (удобно в отдельном окне tmux). Пришёл запрос: прочитайте карточку и ответьте `о` (разрешить один раз), `в` (разрешать всегда, если доступно), `з` (запретить) или `п` (пропустить).
-4. Не хотите вводить пароль на сервере: разблокируйте хранилище на своём компьютере и выполните `vaultwarden-mcp-broker send вы@сервер`. Сервер покажет код из 8 цифр, введите его на своём компьютере. Пароль от хранилища при этом не передаётся.
-5. Агент просит вас что-то запустить на сервере («Попроси пользователя запустить `vaultwarden-mcp-broker watch`…»): откройте терминал сами и выполните команду. Из окна агента эти команды не работают, так и задумано.
-6. Состояние: `vaultwarden-mcp-broker status`; журнал: `vaultwarden-mcp-broker log --since 1h`; заблокировать: `vaultwarden-mcp-broker lock`.
+## If your server has no screen
+
+A server you only reach over SSH (no browser, no desktop) works without the window: everything is done with terminal commands. For details and the key transfer scheme, see [cli.md](cli.md).
+
+1. Install the broker on the server: `vaultwarden-mcp-broker setup`. No window opens; the command suggests the next step.
+2. In the server's terminal: `vaultwarden-mcp-broker unlock`. Enter the vault address, your email, the vault password (input is hidden), a verification code if needed, and how long not to ask for the password.
+3. Watch agent requests with `vaultwarden-mcp-broker watch` (convenient in a separate tmux window). When a request arrives, read the card and answer `о` (Allow once), `в` (Always allow, if available), `з` (Deny) or `п` (skip). These are the Russian key letters of the current interface.
+4. If you would rather not type the password on the server, unlock the vault on your own computer and run `vaultwarden-mcp-broker send you@server`. The server shows an 8-digit code; enter it on your computer. The vault password is not transferred.
+5. If the agent asks you to run something on the server ("Ask the user to run `vaultwarden-mcp-broker watch`..."), open a terminal yourself and run the command. These commands do not work from inside the agent's window; this is by design.
+6. Status: `vaultwarden-mcp-broker status`; log: `vaultwarden-mcp-broker log --since 1h`; lock: `vaultwarden-mcp-broker lock`.

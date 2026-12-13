@@ -1,51 +1,57 @@
-# Движок брокера (`crates/engine`)
+# Broker engine (`crates/engine`)
 
-Крейты `crates/engine` (библиотека) и `crates/broker` (бинарник `vaultwarden-mcp-broker`: `mcp`, `wrap`). Описание поведения — [engine.md](engine.md); демон и окно управления — [daemon.md](daemon.md).
+The crates `crates/engine` (library) and `crates/broker` (the `vaultwarden-mcp-broker` binary: `mcp`, `wrap`). Behaviour is described in [engine.md](engine.md) (a historical description of the first Go implementation); the daemon and the management window are covered in [daemon.md](daemon.md).
 
-## Архитектура
+## Architecture
 
-`types` (контракты) · `support` (память, `FileResolver`, `FileAuditor`) · `placeholder` · `json` (JSON с порядком ключей и литералами чисел) · `encode` + `scrub` (варианты, Ахо-Корасик, нечёткий поиск, `Stream`) · `engine` (аренда значений на вызов, политика, ошибки) · `http` · `exec` · `proc` (единственный `unsafe`: Job Object, группа процессов) · `writefile` · `mcp` · `wrap`. Всё на tokio. Отмена вызова — сброс future: аренда затирается, дерево процессов убивается в `Drop`.
+`types` (contracts) · `support` (memory, `FileResolver`, `FileAuditor`) · `placeholder` · `json` (JSON that preserves key order and number literals) · `encode` + `scrub` (variants, Aho-Corasick, fuzzy matching, `Stream`) · `engine` (per-call lease of values, policy, errors) · `http` · `exec` · `proc` (the only `unsafe`: Job Object, process group) · `writefile` · `mcp` · `wrap`. Everything runs on tokio. A call is cancelled by dropping its future: the lease is wiped and the process tree is killed in `Drop`.
 
-## Трейты для демона
+## Traits for the daemon
 
-`Resolver::resolve(&Ref) -> Result<Secret, SecretError>` (значение + URI записи; async), `Approver::approve(&ApprovalRequest) -> Result<Decision, ApproveError>` (async; таймаут ставит движок, ошибка = отказ), `Auditor::audit(Event)`, `DecisionStore::{get,put}`, `SettingsSource::settings()` (читается на каждый вызов). `Engine::new(Config)`, `set_approver`, `set_client`, `call_tool`, `Server::serve`, `run_wrap`. Адаптер демона: `Resolver` поверх `vwclient`.
+`Resolver::resolve(&Ref) -> Result<Secret, SecretError>` (value plus the item's URIs; async), `Approver::approve(&ApprovalRequest) -> Result<Decision, ApproveError>` (async; the engine sets the timeout, an error counts as a denial), `Auditor::audit(Event)`, `DecisionStore::{get,put}`, `SettingsSource::settings()` (read on every call). `Engine::new(Config)`, `set_approver`, `set_client`, `call_tool`, `Server::serve`, `run_wrap`. The daemon adapter is a `Resolver` on top of `vwclient`.
 
-## Тексты отказов агенту
+## Refusal texts shown to the agent
 
-Агент видит короткий русский текст без имён записей и значений, в нём всегда сказано, что делать дальше. Запись не найдена и адрес не разрешён для записи (привязка к хосту) дают **один и тот же текст**, чтобы агент перебором не узнавал, какие записи есть и какие у них адреса (SB-19): «секрет недоступен: запись или поле не найдены, либо адрес не разрешён для этой записи: ничего не отправлено и не запущено. Проверь написание плейсхолдера и адрес; если всё верно, не повторяй вызов и попроси пользователя проверить запись и её адреса в хранилище». Отказ пользователя: не повторять без нового разрешения и сообщить об отказе.  Подтверждение недоступно: попросить открыть окно брокера.
+The agent sees a short Russian text without item names or values; it always says what to do next. A missing item and an address that is not allowed for the item (host binding) produce **the same text**, so that the agent cannot enumerate which items exist and which addresses they have (a security review decision):
 
-## Особенности реализации
+«секрет недоступен: запись или поле не найдены, либо адрес не разрешён для этой записи: ничего не отправлено и не запущено. Проверь написание плейсхолдера и адрес; если всё верно, не повторяй вызов и попроси пользователя проверить запись и её адреса в хранилище»
 
-- Секреты в типах с затиранием (`zeroize`), `Debug`/`Display` = `[REDACTED]`. Затираются: аренда, копии в очистителе, заголовки, тело, переменные окружения и stdin до передачи, строки JSON после подстановки в wrap, буферы вывода потомка. Не затирается: внутренности hyper/reqwest (значения заголовков, URL, копия тела), `OsString` окружения в `std::process::Command` и блок окружения Windows, таблицы `aho-corasick`, буферы чтения каналов ОС.
-- Wrap сохраняет порядок ключей и литералы чисел при перезаписи строки.
-- Варианты очистки: добавлено JSON-экранирование в стиле serde (`\b`, `\f`).
-- `status_text` берётся из канонической фразы статуса; порт в `host` для аудита опускается, если он стандартный для схемы.
-- Ошибки соединения классифицируются по цепочке `source()` без текста reqwest (в нём URL).
-- Unix: группа процессов и `kill(-pgid)`; kill-on-close при жёстком убийстве брокера есть только в Windows.
+(English: "secret unavailable: the item or field was not found, or the address is not allowed for this item: nothing was sent or run. Check the placeholder spelling and the address; if both are correct, do not repeat the call and ask the user to check the item and its addresses in the vault".)
 
-## Зависимости
+When the user denies a request, the agent must not repeat it without a new permission and must report the denial. When approval is unavailable, the agent should ask the user to open the broker window.
 
-tokio, tokio-util (`CancellationToken`) — рантайм, процессы, отмена; async-trait — `dyn Resolver/Approver`; aho-corasick — поиск; zeroize, sha2 — затирание и sha256; serde/serde_json — аудит, схемы, `secrets.json`; reqwest (rustls, http2, system-proxy; как у `vwclient`) — HTTP; dunce — realpath без `\\?\` (junction разрешает `canonicalize`); windows-sys (JobObjects, Threading) и libc — `proc`. Base64, hex, percent-кодирование, JSON-разбор — свои (побайтовый контроль формы значений для очистки).
+## Implementation notes
 
-## Проверка
+- Secrets live in zeroizing types (`zeroize`); `Debug`/`Display` print `[REDACTED]`. Wiped: the lease, copies in the scrubber, headers, body, environment variables and stdin before they are handed over, JSON strings after substitution in wrap, the child's output buffers. Not wiped: the internals of hyper/reqwest (header values, URL, a copy of the body), the `OsString` environment inside `std::process::Command` and the Windows environment block, the `aho-corasick` tables, the OS pipe read buffers.
+- Wrap preserves key order and number literals when it rewrites a line.
+- Scrubbing variants: serde-style JSON escaping (`\b`, `\f`) was added.
+- `status_text` comes from the canonical status phrase; the port in the audit `host` is omitted if it is the default for the scheme.
+- Connection errors are classified through the `source()` chain without reqwest's text (which contains the URL).
+- Unix: process group and `kill(-pgid)`; kill-on-close when the broker is killed hard exists only on Windows.
 
-`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` чисто; `cargo test -p engine -p broker`, в том числе тест с реальным `@playwright/mcp` (помечен `ignore`, нужны локальный Chrome и тестовый сайт; запуск `-- --ignored`). Проверка мутациями: отключение очистки, kill-on-close, привязки к хосту и снятия заголовков при редиректе ломает соответствующие тесты.
+## Dependencies
 
-Замеры (release, i7-10510U-класс, Windows 11): очистка 1 МБ 27 мс, без кандидатов 20 мс; `http_request` 0,39 мс; `exec` bash 157 мс; вызов MCP напрямую 0,31 мс, через wrap 1,06 мс (накладные 0,75 мс на промежуточный процесс).
+tokio and tokio-util (`CancellationToken`): runtime, processes, cancellation; async-trait: `dyn Resolver/Approver`; aho-corasick: matching; zeroize and sha2: wiping and sha256; serde/serde_json: audit trail, schemas, `secrets.json`; reqwest (rustls, http2, system-proxy; same as `vwclient`): HTTP; dunce: realpath without `\\?\` (`canonicalize` resolves junctions); windows-sys (JobObjects, Threading) and libc: `proc`. Base64, hex, percent-encoding and JSON parsing are implemented in the crate (byte-level control over the forms of a value, needed for scrubbing).
 
-## Что не проверено
+## Verification
 
- Linux/macOS (нет кросс-компилятора для `aws-lc-sys`; код `proc` для Unix не собирался), `.cmd`-шим только на тестовом `shim.cmd`, не на живом `npx.cmd`; HTTPS против реального сервера не прогонялся; системный прокси в Windows для адресов localhost (reqwest их не исключает сам); очистка значения, разрезанного между двумя уведомлениями, не сделана.
+`cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` are clean; `cargo test -p engine -p broker`, including a test with a real `@playwright/mcp` (marked `ignore`; it needs a local Chrome and a test site; run with `-- --ignored`). Mutation checks: disabling scrubbing, kill-on-close, host binding, or header stripping on redirects breaks the corresponding tests.
 
-## Исправления по результатам проверки безопасности
+Measurements (release, i7-10510U class, Windows 11): scrubbing 1 MB takes 27 ms, 20 ms with no candidates; `http_request` 0.39 ms; `exec` bash 157 ms; a direct MCP call 0.31 ms, through wrap 1.06 ms (0.75 ms overhead for the intermediate process).
 
-Находки SB-01…SB-22 (номера используются в тестах и документах); что сделано в движке:
+## Not verified
 
-- **Аудит и ответ без подставленных значений (SB-02).** В журнал и в `final_url` ответа попадает путь URL **как набран** (плейсхолдеры нераскрыты, без query и фрагмента); текстовые поля события (`path`, `error`, `note`, `host`, `at`) прогоняются через очистку.
-- **Что видит пользователь (SB-04).** `CallContext.details` и `ApprovalRequest.details` (`CallDetails`): схема, метод, путь, команда (300 символов), файл, начало шаблона. «Всегда» только для `http_request` (`always_allowed`); ответ «всегда» на `exec`, `write_file`, `mcp_tool` считается «один раз» и не запоминается, сохранённые такие решения не читаются.
-- **Привязка к хосту (SB-09, модуль `netguard`).** Схема, хост и порт сверяются с URI записи, нормализация хоста по правилам URL, поддомены только для `*.`; `user:pass@` в URL запроса и `\` в авторитете отклоняются; заголовок `Host` запрещён; редирект на схему не http(s) или с учётными данными не выполняется.
-- **Куда можно соединяться (SB-10).** `ip_blocked` и `resolve_checked`: закрытые диапазоны, разрешение имени самим движком, соединение на проверенный адрес (`resolve_to_addrs`, клиент на каждый шаг; пул соединений не используется), исключение — конечная точка из URI записи или `Config.allow_private_hosts` (тесты). Редиректы проверяются на каждом шаге.
-- **`write_file` (SB-08, SB-11).** Хэш только без плейсхолдеров; имена Windows, 8.3, ADS, расширенные списки запрета по составляющим пути; эксклюзивное создание или замена переименованием временного файла; повторная проверка каталога после создания; DACL владельца (`ownacl`, второй модуль с `unsafe`).
-- **Окружение (SB-13).** `BROKER_BASH` читается только с feature `dev-env`.
+Linux/macOS (there is no cross-compiler for `aws-lc-sys`; the Unix `proc` code has not been built); the `.cmd` shim was tested only with a test `shim.cmd`, not with a live `npx.cmd`; HTTPS has not been run against a real server; the Windows system proxy for localhost addresses (reqwest does not exclude them itself); scrubbing of a value split across two notifications is not implemented.
 
-Тесты: `crates/engine/tests/hardening.rs` (идентификатор находки в имени теста), модульные тесты `netguard` и `writefile`.
+## Fixes from the security review
+
+What was done in the engine (the tests in `hardening.rs` carry an `sbNN_` prefix that refers to the finding numbering of the review; the review report itself is not published):
+
+- **Audit trail and reply without substituted values.** The audit trail and the `final_url` of the reply contain the URL path **as typed** (placeholders unexpanded, no query or fragment); the text fields of an event (`path`, `error`, `note`, `host`, `at`) are passed through scrubbing.
+- **What the user sees.** `CallContext.details` and `ApprovalRequest.details` (`CallDetails`) carry the scheme, method, path, command (300 characters), file, and the start of the template. "Always allow" is offered only for `http_request` (`always_allowed`); an "Always allow" answer for `exec`, `write_file` and `mcp_tool` is treated as "Allow once" and is not remembered, and stored decisions of that kind are not read.
+- **Host binding (module `netguard`).** Scheme, host and port are compared with the item's URI; the host is normalized by URL rules; subdomains match only for `*.` entries; `user:pass@` in the request URL and `\` in the authority are rejected; the `Host` header is forbidden; a redirect to a non-http(s) scheme or one that carries credentials is not followed.
+- **Where connections may go.** `ip_blocked` and `resolve_checked`: closed address ranges are blocked, the engine resolves the name itself and connects to the checked address (`resolve_to_addrs`, a client per step, no connection pool). The exception is the endpoint from the item's URI or `Config.allow_private_hosts` (tests). Redirects are checked at every step.
+- **`write_file`.** The hash is returned only when the content has no placeholders; Windows reserved names, 8.3 names and ADS are refused; the deny lists work on path components and were extended; the file is created exclusively or replaced by renaming a temporary file; the directory is re-checked after creation; the file gets an owner-only DACL (`ownacl`, the second module with `unsafe`).
+- **Environment.** `BROKER_BASH` is read only with the `dev-env` feature.
+
+Tests: `crates/engine/tests/hardening.rs` (see the prefix note above), unit tests of `netguard` and `writefile`.

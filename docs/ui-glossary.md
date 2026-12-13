@@ -1,29 +1,32 @@
-# Окно управления: единый словарь
+# Management window: unified glossary
 
-Окно говорит с пользователем без технической подготовки. Одно понятие называется одним словом везде: в экранах, ответах демона, журнале и руководстве. Проверяют это `src/lib/texts.test.ts` и e2e (`expectVocabulary` в `ui/e2e/helpers.ts`).
+The window speaks to users without technical background. One concept has one word everywhere: on screens, in daemon responses, in the log and in the guide. This is checked by `src/lib/texts.test.ts` and by the e2e tests (`expectVocabulary` in `ui/e2e/helpers.ts`).
 
-| Понятие | Слово в окне | Не используем |
-|---|---|---|
-| Пароль, которым входят в Vaultwarden | **пароль от хранилища** | мастер-пароль, master password |
-| Сервис с паролями | **хранилище** | vault, сервер (кроме адреса) |
-| ИИ-помощник | **агент** | клиент, MCP-клиент, бот |
-| Строка в хранилище | **запись** | item, секрет, элемент |
-| Значение из записи | **пароль из хранилища** (если важно, что берётся: «пароль», «логин», «одноразовый код») | плейсхолдер, секрет |
-| Сохранённый на диске вход | **сохранённый вход** (в тексте про срок — «запоминает зашифрованный ключ доступа», дословно из UX-ревью U-14) | ключ, KDF, токен |
-| Срок, на который запомнен пароль | **срок хранения пароля**, «Как долго не спрашивать пароль на этом компьютере» | TTL, сессия |
-| Ответ на запрос | **Разрешить один раз**, **Запретить**, **Разрешать всегда** | Allow, Deny |
-| Остановка доступа | **Заблокировать сейчас** (одно действие, без «Выйти из хранилища») | выйти, logout |
-| Вход в окно | **Окно устарело**, «откройте «Vaultwarden MCP Broker» из меню «Пуск»» | терминал, команда, vaultwarden-mcp-broker open |
-| Браузерные инструменты агента | **браузер агента** | Playwright, MCP |
-| Ослабленная защита | метка **Защита ослаблена** | небезопасный режим |
+The interface is currently in Russian and will be localized in a separate step. This glossary is bilingual: it gives the Russian term shown in the interface, its English equivalent for documentation and for the future English interface, and how the term is used.
 
-Терминальные команды `vaultwarden-mcp-broker` ([cli.md](cli.md)) говорят теми же словами: «пароль от хранилища», «хранилище», «агент», «запись», «Разрешить один раз» (`о`), «Разрешать всегда» (`в`), «Запретить» (`з`), «Заблокировать сейчас», «Защита ослаблена». Режим без экрана: «на этой машине нет экрана для окна». Слово «терминал» там обязательно, это единственный способ управлять брокером; в окне его по-прежнему нет, кроме блока «Для опытных».
+| Concept | Russian term in the interface | English equivalent | Not used (Russian / English) |
+|---|---|---|---|
+| The password used to sign in to Vaultwarden | **пароль от хранилища** | vault password (the Vaultwarden master password) | мастер-пароль, master password |
+| The service that stores passwords | **хранилище** | vault | сервер (except for the address) / "server" |
+| The AI assistant | **агент** | agent | клиент, MCP-клиент, бот / client, MCP client, bot |
+| A row in the vault | **запись** | item | item (English loan word), секрет, элемент / secret, element |
+| A value taken from an item | **пароль из хранилища** (when it matters what is taken: «пароль», «логин», «одноразовый код») | password from the vault ("password", "login", "one-time code" when specific) | плейсхолдер, секрет / placeholder, secret (in user-facing text) |
+| Sign-in stored on disk | **сохранённый вход** (in text about the period: «запоминает зашифрованный ключ доступа», verbatim from a UX review) | saved sign-in ("remembers an encrypted access key") | ключ, KDF, токен / key, KDF, token |
+| How long the password stays remembered | **срок хранения пароля**, «Как долго не спрашивать пароль на этом компьютере» | password retention period ("How long not to ask for the password on this computer") | TTL, сессия / session |
+| Answer to a request | **Разрешить один раз**, **Запретить**, **Разрешать всегда** | Allow once, Deny, Always allow | Allow, Deny (untranslated) |
+| Stopping access | **Заблокировать сейчас** (a single action, no «Выйти из хранилища») | Lock now (no "Sign out of the vault") | выйти, logout |
+| Opening the window | **Окно устарело**, «откройте «Vaultwarden MCP Broker» из меню «Пуск»» | The window is out of date; "open Vaultwarden MCP Broker from the Start menu" | терминал, команда, `vaultwarden-mcp-broker open` / terminal, command |
+| The agent's browser tools | **браузер агента** | agent's browser | Playwright, MCP |
+| Weakened protection | label **Защита ослаблена** | Protection weakened | небезопасный режим / unsafe mode |
+| The section with commands and technical details | **Для опытных** (`<details data-expert>`, component `ExpertBlock`) | For advanced users | n/a |
 
-Слова «мастер-пароль», «MCP», «Playwright», «KDF», «терминал» и «ключ» (кроме дословной подписи срока хранения) не показываются нигде, кроме блока «Для опытных» (`<details data-expert>`, компонент `ExpertBlock`): там команды, адрес окна, технические подробности. Блок свёрнут по умолчанию.
+The terminal commands of `vaultwarden-mcp-broker` ([cli.md](cli.md)) use the same words: «пароль от хранилища» (vault password), «хранилище» (vault), «агент» (agent), «запись» (item), «Разрешить один раз» (Allow once, key `о`), «Разрешать всегда» (Always allow, key `в`), «Запретить» (Deny, key `з`), «Заблокировать сейчас» (Lock now), «Защита ослаблена» (Protection weakened). Headless mode: «на этой машине нет экрана для окна» ("this machine has no screen for the window"). The word «терминал» (terminal) is required there, because the terminal is the only way to control the broker; in the window it still does not appear, except in the «Для опытных» (For advanced users) block.
 
-## Форма
+The words «мастер-пароль» (master password), «MCP», «Playwright», «KDF», «терминал» (terminal) and «ключ» (key, except the verbatim retention-period label) are not shown anywhere except in the «Для опытных» block (`<details data-expert>`, component `ExpertBlock`): it holds commands, the window address and technical details. The block is collapsed by default. In English documentation the technical terms are of course used freely; the restriction applies to the interface text.
 
-- Даты: «19 декабря 2026», время «18:10». Месяц словом, без «г.».
-- Ошибки: что случилось и что делать, без кодов и жаргона. Если пользователю самому не помочь (внутренняя ошибка, нет связи), под текстом кнопка «Скопировать сведения для поддержки».
-- Кнопки: глагол («Разрешить один раз», «Войти в хранилище», «Перейти на главную»).
-- Служебный текст не мельче 14 px, мишени касания на узком экране не ниже 44 px.
+## Form
+
+- Dates: «19 декабря 2026» (19 December 2026), time «18:10». The month is written as a word, without «г.». In an English interface use "19 December 2026" and a 24-hour clock.
+- Errors: say what happened and what to do, without codes or jargon. If the user cannot help themselves (internal error, no connection), put a «Скопировать сведения для поддержки» ("Copy details for support") button under the text.
+- Buttons: a verb («Разрешить один раз» "Allow once", «Войти в хранилище» "Sign in to the vault", «Перейти на главную» "Go to the home page").
+- Auxiliary text is not smaller than 14 px; touch targets on a narrow screen are not smaller than 44 px.
