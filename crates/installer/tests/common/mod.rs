@@ -68,6 +68,7 @@ impl Fx {
                 r"Software\vaultwarden-mcp-broker-test\t{}-{n}",
                 std::process::id()
             ),
+            hub_dir: Some(root.join("home").join(".agent-hub")),
             cli_timeout: Duration::from_secs(30),
             self_exe: PathBuf::from("unused"),
         };

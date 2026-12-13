@@ -1,6 +1,6 @@
 # vaultwarden-mcp-broker
 
-An MCP broker for [Vaultwarden](https://github.com/dani-garcia/vaultwarden) (and other Bitwarden-compatible servers). AI agents such as Claude Code, Codex and Qwen Code use passwords and tokens from your vault without ever seeing them.
+An MCP broker for [Vaultwarden](https://github.com/dani-garcia/vaultwarden) (and other Bitwarden-compatible servers). AI agents such as Claude Code, Codex, Qwen Code and [Agent Hub](https://github.com/jonasasx/agent-hub) sessions use passwords and tokens from your vault without ever seeing them.
 
 ## Why
 
@@ -19,6 +19,10 @@ An agent that needs a password usually gets it pasted into the chat, an environm
 9. A background daemon holds the unlocked vault; the MCP clients that agents start are thin and never get the master password or the vault key.
 10. Other MCP servers (for example Playwright) can be wrapped, so that placeholders in their arguments are substituted and their output is scrubbed.
 
+## Works with Claude Code, Codex, Qwen Code and Agent Hub
+
+The installer connects Claude Code, Codex and Qwen Code through the official `mcp add` command of each. [Agent Hub](https://github.com/jonasasx/agent-hub), an open-source hub for agent sessions on all of your machines, adds an MCP server to its registry only after a person confirms it in the hub, so the broker cannot connect it by itself. The window and `agents connect agent-hub` show the ready entry to add and read from the hub's registry cache on the machine whether the broker is listed; they never write to the hub. Details and limits: [docs/agent-hub.md](docs/agent-hub.md).
+
 ## Quick start (Windows)
 
 1. Download `vaultwarden-mcp-broker-windows-x64.exe` from the [releases page](https://github.com/jonasasx/vaultwarden-mcp-broker/releases). The file is not code-signed yet, so Windows SmartScreen asks for confirmation. Check the release's checksum and attestation as described in [docs/releasing.md](docs/releasing.md#verifying-a-download).
@@ -34,6 +38,7 @@ On a machine without a screen use the terminal commands (`unlock`, `watch`, `sen
 - Windows is the only platform that is built, tested and checked by hand. Linux and macOS compile, but their code paths (key store, IPC socket, process checks) are in development; the CI jobs for them are expected to fail until the port is done.
 - Binaries are not code-signed yet. Updates are meant to be verified with an Ed25519 signed manifest; the automatic update flow in the client is not finished.
 - Tested against Vaultwarden 1.37.x. Other Bitwarden-compatible servers may work. Not supported: WebAuthn, Duo and YubiKey second factors, SSO login, writing to the vault.
+- The Agent Hub integration is tested against a fake hub directory and registry cache, not against a running hub.
 - The documentation is currently in Russian; an English translation is planned.
 - The project is young and has had no independent security audit.
 

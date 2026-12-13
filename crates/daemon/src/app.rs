@@ -308,6 +308,7 @@ pub fn found_agents() -> Vec<FoundAgent> {
         ("claude-code", "Claude Code", ".claude"),
         ("codex", "Codex", ".codex"),
         ("qwen-code", "Qwen Code", ".qwen"),
+        ("agent-hub", "Agent Hub", ".agent-hub"),
     ]
     .into_iter()
     .map(|(id, name, dir)| FoundAgent {

@@ -14,4 +14,5 @@
 | [vwclient.md](vwclient.md) | Vaultwarden/Bitwarden protocol client: what is supported and what is not (written from the first, Go, implementation). |
 | [vwclient-rust.md](vwclient-rust.md) | The current Rust client (`crates/vwclient`): architecture and differences from `vwclient.md`. |
 | [sessions.md](sessions.md) | Sessions. |
+| [agent-hub.md](agent-hub.md) | Using the broker from [Agent Hub](https://github.com/jonasasx/agent-hub): the manual connection step, the ready entry, how the state is read, how the hub appears in approvals, limits. |
 | [releasing.md](releasing.md) | How a release is built, signed and published; update manifest trust; key rotation. |

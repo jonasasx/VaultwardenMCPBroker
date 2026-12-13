@@ -45,6 +45,8 @@ test('мастер: хранилище и пароль в одной форме,
   await expect(list.getByText('Claude Code')).toBeVisible();
   await expect(list.getByText('Claude Code').locator('xpath=ancestor::li')).toContainText('Найден, перезапустите агента');
   await expect(page.getByRole('button', { name: 'Подключить' })).toHaveCount(0);
+  // Agent Hub подключают вручную: без кнопки, статус говорит о ручном шаге
+  await expect(list.getByText('Agent Hub').locator('xpath=ancestor::li')).toContainText('Нужен ручной шаг');
   // блок «Проверьте»
   const check = page.getByTestId('wizard-check');
   await expect(check).toContainText('Проверьте, что всё работает');
@@ -139,8 +141,11 @@ test('мастер: подключение агентов кнопками, ко
   await expect(claude.getByRole('button', { name: 'Отключить' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Подключить' })).toHaveCount(1);
   await expect(page.getByTestId('agent-qwen-code')).toContainText('Не найден');
-  await expect(page.getByTestId('agent-agent-registry')).toContainText('Подключается вручную');
-  await expect(page.getByTestId('agent-agent-registry')).toContainText('"command": "vaultwarden-mcp-broker"');
+  const hub = page.getByTestId('agent-agent-hub');
+  await expect(hub).toContainText('Нужен ручной шаг');
+  await expect(hub).toContainText('подтвердите добавление в самом Agent Hub');
+  await expect(hub).toContainText('"mode": "per-session"');
+  await expect(hub.getByRole('button', { name: 'Подключить' })).toHaveCount(0);
   await claude.getByRole('button', { name: 'Отключить' }).click();
   await expect(claude.getByRole('button', { name: 'Подключить' })).toBeVisible();
 });

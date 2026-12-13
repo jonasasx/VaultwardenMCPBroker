@@ -7,10 +7,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use daemon::integrations::{ActionResult, ClientView, Fail, FailKind, Integrations, WrapItem};
+use daemon::integrations::{
+    ActionResult, ClientView, Fail, FailKind, Integrations, ManualEntry, WrapItem,
+};
 
 use crate::agents::{self, AgentError, AgentId, Link, Outcome};
 use crate::config::Config;
+use crate::hub::{self, HUB_ID, HUB_NAME};
 use crate::wrap;
 
 const VERSION_TTL: Duration = Duration::from_secs(120);
@@ -118,16 +121,101 @@ impl Inner {
     }
 }
 
+impl Inner {
+    /// Agent Hub: only read (its registry cache); adding the broker needs a person in the hub.
+    fn hub_view(&self) -> ClientView {
+        let s = hub::status(&self.cfg, &self.exe);
+        let view = s.view();
+        let manual = s.wants_entry().then(|| ManualEntry {
+            title: "Запись для подключения в Agent Hub".into(),
+            text: hub::entry(&self.exe),
+        });
+        ClientView {
+            id: HUB_ID.into(),
+            name: HUB_NAME.into(),
+            installed: view != hub::View::NotFound,
+            connected: view == hub::View::Connected,
+            version: None,
+            reason: s.reason(),
+            state: match view {
+                hub::View::NotFound => "not_installed",
+                hub::View::Manual => "manual",
+                hub::View::Connected => "connected",
+            }
+            .into(),
+            manual,
+        }
+    }
+}
+
+impl Manager {
+    /// Agent Hub cannot be connected or disconnected from here: the answer says so, or that nothing is left to do.
+    async fn hub_action(&self, connect: bool) -> Result<(ActionResult, ClientView), Fail> {
+        let me = Arc::clone(&self.0);
+        let (s, view) =
+            tokio::task::spawn_blocking(move || (hub::status(&me.cfg, &me.exe), me.hub_view()))
+                .await
+                .map_err(|_| internal())?;
+        let listed = matches!(s.link, hub::HubLink::Connected);
+        let ok = |result: &str, message: &str| {
+            Ok((
+                ActionResult {
+                    result: result.into(),
+                    message: message.into(),
+                },
+                view.clone(),
+            ))
+        };
+        if !s.installed {
+            return Err(Fail {
+                kind: FailKind::Conflict,
+                code: "not_installed",
+                message: "Agent Hub не найден на этом компьютере".into(),
+            });
+        }
+        match (connect, listed) {
+            (true, true) => ok("already_connected", "Брокер уже есть в реестре Agent Hub"),
+            (true, false) => Err(Fail {
+                kind: FailKind::Conflict,
+                code: "manual_required",
+                message: format!("{}.", hub::MANUAL_STEP),
+            }),
+            (false, false) if s.link == hub::HubLink::NotListed => {
+                ok("not_connected", "Брокера нет в реестре Agent Hub")
+            }
+            (false, _) if s.link == hub::HubLink::Foreign => Err(Fail {
+                kind: FailKind::Conflict,
+                code: "name_taken",
+                message: AgentError::NameTaken.to_string(),
+            }),
+            (false, _) => Err(Fail {
+                kind: FailKind::Conflict,
+                code: "manual_required",
+                message:
+                    "Запись брокера удаляется в самом Agent Hub. Брокер чужие настройки не меняет"
+                        .into(),
+            }),
+        }
+    }
+}
+
 #[async_trait]
 impl Integrations for Manager {
     async fn clients(&self) -> Vec<ClientView> {
         let me = Arc::clone(&self.0);
-        tokio::task::spawn_blocking(move || AgentId::ALL.into_iter().map(|a| me.view(a)).collect())
-            .await
-            .unwrap_or_default()
+        tokio::task::spawn_blocking(move || {
+            let mut v: Vec<ClientView> = AgentId::ALL.into_iter().map(|a| me.view(a)).collect();
+            v.push(me.hub_view());
+            v
+        })
+        .await
+        .unwrap_or_default()
     }
 
     async fn connect(&self, id: &str) -> Result<(ActionResult, ClientView), Fail> {
+        if id == HUB_ID {
+            return self.hub_action(true).await;
+        }
         let agent = AgentId::parse(id).ok_or(Fail {
             kind: FailKind::NotFound,
             code: "unknown_client",
@@ -172,6 +260,9 @@ impl Integrations for Manager {
     }
 
     async fn disconnect(&self, id: &str) -> Result<(ActionResult, ClientView), Fail> {
+        if id == HUB_ID {
+            return self.hub_action(false).await;
+        }
         let agent = AgentId::parse(id).ok_or(Fail {
             kind: FailKind::NotFound,
             code: "unknown_client",

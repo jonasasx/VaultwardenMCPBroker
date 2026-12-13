@@ -4,6 +4,13 @@
 //! their arguments, the broker itself) are skipped; the walk stops at the roots of a session (`services`,
 //! `wininit`, `explorer`), so an agent that merely lives higher up is not mistaken for the caller. Only known
 //! agents are named; anything else gives `None`, never a random process name.
+//!
+//! Agent Hub (<https://github.com/jonasasx/agent-hub>) runs sessions of the other agents and starts the MCP servers of
+//! its registry itself, so the parent of a broker started through the hub is the hub's agent: `node` running
+//! `supervisor.mjs` or `agent.mjs` from the hub's state directory (`~/.agent-hub`, `%USERPROFILE%\.agent-hub`).
+//! It is recognised by that directory in the arguments of an interpreter, or by an image called `agent-hub`.
+//! A hub installed to a directory with another name is not recognised; the name the client gives (`clientInfo`)
+//! is still shown.
 
 use crate::sys::ProcInfo;
 
@@ -27,14 +34,25 @@ fn stem(name: &str) -> String {
     lower
 }
 
-/// A name of a known agent (`claude`, `codex`, `qwen`) to the id the window knows.
+/// A name of a known agent (`claude`, `codex`, `qwen`, `agent-hub`) to the id the window knows.
 fn canonical(stem: &str) -> Option<&'static str> {
     Some(match stem {
         "claude" | "claude-code" => "claude-code",
         "codex" => "codex",
         "qwen" | "qwen-code" => "qwen-code",
+        "agent-hub" => "agent-hub",
         _ => return None,
     })
+}
+
+/// A path segment of a command line that names an agent: the above, or the state directory of Agent Hub. A folder
+/// that is merely called `agent-hub` (a clone of its repository) does not count, only the dotted one.
+fn canonical_segment(stem: &str) -> Option<&'static str> {
+    match stem {
+        ".agent-hub" => Some("agent-hub"),
+        "agent-hub" => None,
+        other => canonical(other),
+    }
 }
 
 /// The agent named in a command line: the first few non-option words, each cut into path segments
@@ -46,7 +64,7 @@ fn agent_in_args(args: &str) -> Option<&'static str> {
         .find_map(|w| {
             w.split(['\\', '/'])
                 .rev()
-                .find_map(|seg| canonical(&stem(seg)))
+                .find_map(|seg| canonical_segment(&stem(seg)))
         })
 }
 
@@ -194,6 +212,77 @@ mod tests {
         // while a broker started by an agent is still refused
         let chain = [p("vaultwarden-mcp-broker.exe", "open"), p("claude.exe", "")];
         assert_eq!(agent(&chain).as_deref(), Some("claude-code"));
+    }
+
+    #[test]
+    fn agent_hub_on_windows_is_the_node_of_its_state_directory() {
+        // the broker `mcp` that the hub's gateway started: parent node (agent.mjs), above it the supervisor, a task
+        let chain = [
+            p(
+                "node.exe",
+                r#""C:\Users\u\.agent-hub\node\node.exe" "C:\Users\u\.agent-hub\app\versions\1.4.0\agent.mjs""#,
+            ),
+            p(
+                "node.exe",
+                r#""C:\Users\u\.agent-hub\node\node.exe" --env-file="C:\Users\u\.agent-hub\agent.env" "C:\Users\u\.agent-hub\app\supervisor.mjs""#,
+            ),
+            p("svchost.exe", r"C:\Windows\system32\svchost.exe -k netsvcs"),
+            p("services.exe", ""),
+        ];
+        assert_eq!(agent(&chain).as_deref(), Some("agent-hub"));
+        // a space in the user name splits the path into two words
+        let spaced = p(
+            "node.exe",
+            r#""C:\Users\Ann Lee\.agent-hub\node\node.exe" "C:\Users\Ann Lee\.agent-hub\app\supervisor.mjs""#,
+        );
+        assert_eq!(agent(&[spaced]).as_deref(), Some("agent-hub"));
+    }
+
+    #[test]
+    fn agent_hub_on_linux_and_macos() {
+        let sys = p(
+            "node",
+            "/home/u/.agent-hub/node/bin/node --env-file=/home/u/.agent-hub/agent.env /home/u/.agent-hub/app/supervisor.mjs",
+        );
+        assert_eq!(agent(&[sys]).as_deref(), Some("agent-hub"));
+        let mac = p(
+            "node",
+            "/Users/u/.agent-hub/node/bin/node /Users/u/.agent-hub/app/versions/1.4.0/agent.mjs",
+        );
+        assert_eq!(agent(&[mac]).as_deref(), Some("agent-hub"));
+        assert_eq!(
+            agent(&[p("agent-hub", "")]).as_deref(),
+            Some("agent-hub"),
+            "an image called agent-hub"
+        );
+    }
+
+    #[test]
+    fn a_clone_of_the_hub_repository_is_not_the_hub_agent() {
+        let dev = p("node.exe", r"node.exe C:\src\agent-hub\agent\dist\main.js");
+        assert_eq!(agent(&[dev]), None);
+        // the directory must be in the first words, not in a late option
+        let other = p(
+            "node",
+            "node /srv/app/server.js a b c --state /home/u/.agent-hub",
+        );
+        assert_eq!(agent(&[other]), None);
+        // a node process of an unrelated project
+        assert_eq!(
+            agent(&[p("node", "node /home/u/work/agent/index.js")]),
+            None
+        );
+    }
+
+    #[test]
+    fn the_hub_is_named_before_an_agent_higher_up() {
+        // the hub started from a terminal where Claude Code once ran: the nearest one is named
+        let chain = [
+            p("node", "node /home/u/.agent-hub/app/versions/1/agent.mjs"),
+            p("bash", ""),
+            p("claude", ""),
+        ];
+        assert_eq!(agent(&chain).as_deref(), Some("agent-hub"));
     }
 
     #[test]

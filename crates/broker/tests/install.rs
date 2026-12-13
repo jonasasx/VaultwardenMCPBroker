@@ -88,6 +88,7 @@ impl Sb {
         c.env("VW_MCP_BROKER_INSTALL_DIR", &self.install)
             .env("VW_MCP_BROKER_DATA_DIR", &self.data)
             .env("VW_MCP_BROKER_HOME", &self.home)
+            .env("VW_MCP_BROKER_HUB_DIR", self.home.join(".agent-hub"))
             .env("VW_MCP_BROKER_CLI_PATH", &self.bin)
             .env("VW_MCP_BROKER_REGISTRY_ROOT", &self.reg_root)
             .env("VW_MCP_BROKER_START_MENU_DIR", self.start_menu())
@@ -122,6 +123,7 @@ impl Sb {
             start_menu: self.start_menu(),
             cli_dirs: Some(vec![self.bin.clone()]),
             registry_root: self.reg_root.clone(),
+            hub_dir: Some(self.home.join(".agent-hub")),
             cli_timeout: Duration::from_secs(30),
             self_exe: broker(),
         }
@@ -253,6 +255,82 @@ impl Win {
 
 // ---------- tests ----------
 
+/// Agent Hub from a terminal: the state comes from a fake registry cache in the sandbox, nothing is written there
+/// and no agent CLI is called.
+#[test]
+fn agent_hub_commands_read_the_cache_and_change_nothing() {
+    let sb = Sb::new(&["claude"]);
+    let exe = broker();
+    let hub = sb.home.join(".agent-hub");
+    let installed = sb.installed();
+
+    // not installed: nothing to do
+    let o = sb.run(&exe, &["agents", "connect", "agent-hub"]);
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("не найден"), "{}", text(&o));
+    let o = sb.run(&exe, &["agents", "status"]);
+    assert!(
+        text(&o).contains("Agent Hub") && text(&o).contains("не установлен"),
+        "{}",
+        text(&o)
+    );
+
+    // present, no cache: a manual step, the entry for this installation, exit code 3
+    std::fs::create_dir_all(&hub).unwrap();
+    let o = sb.run(&exe, &["agents", "connect", "agent-hub"]);
+    let out = text(&o);
+    assert_eq!(o.status.code(), Some(3), "{out}");
+    assert!(
+        out.contains("нужен ручной шаг") && out.contains("mcp_add"),
+        "{out}"
+    );
+    let json_start = out.find('{').expect("the entry");
+    let v: Value = serde_json::from_str(&out[json_start..]).unwrap();
+    assert_eq!(v["server"]["name"], "vaultwarden-mcp-broker");
+    assert_eq!(v["server"]["mode"], "per-session");
+    assert_eq!(v["server"]["args"], json!(["mcp"]));
+    assert_eq!(
+        v["server"]["command"],
+        installed.to_string_lossy().as_ref(),
+        "the entry points to the installed program of this machine"
+    );
+    let o = sb.run(&exe, &["agents", "disconnect", "agent-hub"]);
+    assert!(o.status.success(), "nothing to remove: {}", text(&o));
+
+    // listed: connected, connect is a no-op, disconnect is left to the hub
+    let cache = json!({"protocol": "1.13", "revision": 1, "generatedAt": 1, "registryEnabled": true, "servers": [{
+        "id": "6f1c2d5e-3b0a-4c7e-9d11-0a1b2c3d4e5f", "name": "vaultwarden-mcp-broker", "enabled": true,
+        "transport": "stdio", "mode": "per-session", "command": installed.to_string_lossy(), "args": ["mcp"],
+        "secrets": [], "machineScope": {"allMachines": false, "machineIds": ["m-1"]}, "projectIds": [], "revision": 1
+    }]});
+    std::fs::write(hub.join("mcp-registry.json"), cache.to_string()).unwrap();
+    let before = std::fs::read(hub.join("mcp-registry.json")).unwrap();
+    let o = sb.run(&exe, &["agents", "status"]);
+    assert!(
+        text(&o).contains("подключён (по кэшу реестра хаба)"),
+        "{}",
+        text(&o)
+    );
+    let o = sb.run(&exe, &["agents", "connect", "agent-hub"]);
+    assert!(o.status.success(), "{}", text(&o));
+    let o = sb.run(&exe, &["agents", "disconnect", "agent-hub"]);
+    assert_eq!(o.status.code(), Some(3), "{}", text(&o));
+    assert_eq!(
+        std::fs::read(hub.join("mcp-registry.json")).unwrap(),
+        before
+    );
+    assert_eq!(
+        std::fs::read_dir(&hub).unwrap().count(),
+        1,
+        "nothing else appeared in the hub's directory"
+    );
+    assert!(sb.calls().is_empty(), "no agent CLI was called");
+
+    // `all` is the agents with a CLI: the hub is not in it, and a missing CLI is skipped
+    let o = sb.run(&exe, &["agents", "connect", "all", "--dry-run"]);
+    assert!(!text(&o).contains("Agent Hub"), "{}", text(&o));
+}
+
 #[test]
 fn dry_run_shows_the_plan_and_changes_nothing() {
     let sb = Sb::new(&["claude", "codex"]);
@@ -316,6 +394,7 @@ async fn setup_installs_connects_agents_and_is_idempotent() {
             .contains_key("vaultwarden-mcp-broker")
     );
     assert!(out.contains("Qwen Code: не установлен"), "{out}");
+    assert!(out.contains("Agent Hub"), "{out}");
     assert!(out.contains("Ярлык в меню «Пуск»: создан"), "{out}");
     assert!(
         sb.shortcut().is_file(),
@@ -367,6 +446,10 @@ async fn setup_installs_connects_agents_and_is_idempotent() {
     assert_eq!(by("codex")["version"], "0.200.0");
     assert_eq!(by("qwen-code")["installed"], false);
     assert_eq!(by("qwen-code")["state"], "not_installed");
+    // Agent Hub is listed after the agents with a CLI; its state comes from a registry cache that is absent here
+    assert_eq!(by("agent-hub")["state"], "not_installed");
+    assert_eq!(by("agent-hub")["connected"], false);
+    assert!(by("agent-hub")["manual"].is_null());
     assert!(
         by("qwen-code")["reason"]
             .as_str()

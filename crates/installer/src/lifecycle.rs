@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 use crate::agents::{self, AgentError, AgentId, Link, Outcome, disconnect, status};
 use crate::cli;
 use crate::config::{Config, EXE_NAME, VERSION};
+use crate::hub;
 use crate::registry;
 use crate::wrap;
 
@@ -697,6 +698,7 @@ async fn setup_checked(cfg: &Config, o: &SetupOpts) -> Report {
                 Err(e) => r.push(&t, StepStatus::Failed, e.to_string()),
             }
         }
+        hub_setup_step(cfg, &dst, &mut r);
     }
 
     // 7. the window
@@ -908,6 +910,14 @@ pub async fn uninstall(cfg: &Config, o: &UninstallOpts) -> Report {
             Err(e) => r.push(&t, StepStatus::Failed, e.to_string()),
         }
     }
+    let hub = hub::status(cfg, &cfg.exe_path());
+    if hub.installed && hub.link != hub::HubLink::NotListed {
+        r.push(
+            "Отключение: Agent Hub",
+            StepStatus::Skipped,
+            "удалите сервер vaultwarden-mcp-broker в реестре хаба (mcp_remove или страница MCP): брокер его не трогает",
+        );
+    }
     let t = "Остановка брокера";
     if dry {
         let up = running(cfg).await;
@@ -1041,7 +1051,28 @@ pub fn agents_status_lines(cfg: &Config) -> Vec<String> {
         };
         v.push(format!("{:<12} {text}", id.display()));
     }
+    v.push(format!(
+        "{:<12} {}",
+        hub::HUB_NAME,
+        hub::status(cfg, &exe).line()
+    ));
     v
+}
+
+/// The step "Подключение: Agent Hub" of `setup`: the hub takes a server only after a person confirms it in the hub,
+/// so the step reports the state and where the entry is, and changes nothing.
+fn hub_setup_step(cfg: &Config, exe: &Path, r: &mut Report) {
+    let t = "Подключение: Agent Hub";
+    let s = hub::status(cfg, exe);
+    match s.view() {
+        hub::View::NotFound => r.push(t, StepStatus::Skipped, "не установлен на этом компьютере"),
+        hub::View::Connected => r.push(t, StepStatus::Skipped, "брокер уже есть в реестре хаба"),
+        hub::View::Manual => r.push(
+            t,
+            StepStatus::Skipped,
+            "хаб требует подтверждения человеком: запись для mcp_add — в окне брокера (кнопка «Скопировать запись») или `agents connect agent-hub`",
+        ),
+    }
 }
 
 #[cfg(test)]

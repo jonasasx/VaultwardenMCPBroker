@@ -298,7 +298,7 @@ test('настройки: защита ввода в браузере агент
   await expect(page.getByText('защита включена')).toBeVisible();
   await expect(sw.first()).toBeChecked();
   await expect(page.getByTestId('agent-claude-code')).toContainText('Найден, не подключён');
-  await expect(page.getByTestId('agent-agent-registry')).toContainText('Подключается вручную');
+  await expect(page.getByTestId('agent-agent-hub')).toContainText('Нужен ручной шаг');
   await expect(page.getByTestId('wrap-list').locator('[data-expert]')).toContainText('npx @playwright/mcp@latest');
   await expectVocabulary(page, 'защита браузера');
 });
@@ -310,4 +310,42 @@ test('настройки: ошибка сохранения показывает
   await page.getByRole('option', { name: 'Через 30 мин' }).click();
   await expect(page.getByText('Не удалось сохранить настройки').first()).toBeVisible();
   await expect(page.getByRole('button', { name: 'Скопировать сведения для поддержки' })).toBeVisible();
+});
+
+test('настройки: Agent Hub — ручной шаг с готовой записью, без кнопок подключения', async ({ page, request, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await scenario(request, { capabilities: { clients: true, wrap: false }, hub: 'manual' });
+  await openWindow(page, '', '/settings');
+  const hub = page.getByTestId('agent-agent-hub');
+  await expect(hub).toContainText('Нужен ручной шаг');
+  await expect(hub).toContainText('подтвердите добавление в самом Agent Hub');
+  await expect(hub.getByRole('button', { name: 'Подключить' })).toHaveCount(0);
+  await expect(hub.getByRole('button', { name: 'Отключить' })).toHaveCount(0);
+  // запись лежит в блоке «Для опытных», кнопка копирует её целиком
+  await expect(hub.locator('[data-expert]')).toContainText('"mode": "per-session"');
+  await hub.getByRole('button', { name: 'Скопировать запись' }).click();
+  await expect(hub.getByText('Скопировано')).toBeVisible();
+  const copied = JSON.parse(await page.evaluate(() => navigator.clipboard.readText())) as { server: Record<string, unknown> };
+  expect(copied.server).toMatchObject({ name: 'vaultwarden-mcp-broker', enabled: true, transport: 'stdio', mode: 'per-session', args: ['mcp'] });
+  await expectVocabulary(page, 'Agent Hub: ручной шаг');
+});
+
+test('настройки: Agent Hub — состояния «не найден», «подключён», «запись устарела», «имя занято»', async ({ page, request }) => {
+  const states: [string, string, boolean][] = [
+    ['not_installed', 'Не найден', false],
+    ['connected', 'Подключён', false],
+    ['stale', 'указывает на другой файл', true],
+    ['foreign', 'занято другим сервером', false],
+  ];
+  for (const [hubState, text, hasEntry] of states) {
+    await scenario(request, { capabilities: { clients: true, wrap: false }, hub: hubState });
+    await page.goto('about:blank'); // другой адрес окна: страница загружается заново, а не только меняет хэш
+    await openWindow(page, '', '/settings');
+    const hub = page.getByTestId('agent-agent-hub');
+    await expect(hub).toContainText(text);
+    await expect(hub.getByRole('button', { name: 'Скопировать запись' })).toHaveCount(hasEntry ? 1 : 0);
+    await expect(hub.getByRole('button', { name: /Подключить|Починить|Отключить/ })).toHaveCount(0);
+    if (hubState === 'connected') await expect(hub).toContainText('Убрать подключение можно только в самом Agent Hub');
+    await expectVocabulary(page, `Agent Hub: ${hubState}`);
+  }
 });

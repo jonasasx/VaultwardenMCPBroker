@@ -127,6 +127,7 @@ fn agent_label(id: &str) -> String {
         "claude-code" | "claude" => "Claude Code".into(),
         "codex" => "Codex".into(),
         "qwen-code" | "qwen" => "Qwen Code".into(),
+        "agent-hub" | "agent_hub" | "agent-hub-validator" => "Agent Hub".into(),
         "" | "unknown" => "Агент".into(),
         other => other.chars().filter(|c| !c.is_control()).take(40).collect(),
     }

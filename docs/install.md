@@ -11,7 +11,7 @@ Some messages quoted below are in Russian today (the UI will be localized later)
 3. Autostart: the value `VaultwardenMcpBroker` in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, with the command `"<path>\vaultwarden-mcp-broker.exe" daemon`.
 4. An entry in "Installed apps": `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\vaultwarden-mcp-broker` (name, version, `UninstallString` = `"<path>" uninstall`).
 5. A Start menu shortcut for the current user: `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Vaultwarden MCP Broker.lnk`. Its target is the installed `vaultwarden-mcp-broker.exe`, the arguments are `open` (and `--data-dir` if it is set), the working directory is the program directory, the icon comes from the exe, and the tooltip is «Окно управления Vaultwarden MCP Broker» ("Vaultwarden MCP Broker management window"). It is created through COM (`IShellLink`, `IPersistFile`, the module `crates/installer/src/shortcut.rs`), with no external utilities. A repeated run compares the target, arguments, directory, icon and tooltip, and repairs the shortcut if they differ (for example, when the program moved); it does not create duplicates. The shortcut opens the management window and, if the broker is not running, starts it. A launch from the Start menu comes from `explorer.exe`, so the "agent among the ancestors" check lets it through. If the window cannot be opened, a message box shows the reason.
-6. Connects the agents it finds, using their official commands: `claude mcp add --scope user vaultwarden-mcp-broker -- <path> mcp`, `codex mcp add vaultwarden-mcp-broker -- <path> mcp`, `qwen mcp add --scope user vaultwarden-mcp-broker <path> mcp`. The installer does not edit the agents' settings files and does not call `claude mcp list`. If there is no agent, the step is skipped with a status.
+6. Connects the agents it finds, using their official commands: `claude mcp add --scope user vaultwarden-mcp-broker -- <path> mcp`, `codex mcp add vaultwarden-mcp-broker -- <path> mcp`, `qwen mcp add --scope user vaultwarden-mcp-broker <path> mcp`. The installer does not edit the agents' settings files and does not call `claude mcp list`. If there is no agent, the step is skipped with a status. Agent Hub has no such command and takes a server only after a person confirms it in the hub, so for it the step only reports the state (from the hub's registry cache, read only) and points to the entry that the window and `agents connect agent-hub` show; see [agent-hub.md](agent-hub.md).
 7. Opens the management window in the browser. On a machine without a screen (session 0, setting `headless=true`; [cli.md](cli.md)) the window is not opened: the installer prints the next step, which is to run `vaultwarden-mcp-broker unlock` in a terminal; watch requests with `vaultwarden-mcp-broker watch`. `--no-open` still disables opening.
 
 On a restart, the "Starting the broker" step reports the state of the vault: «сохранённый ключ восстановлен без пароля» ("the saved key was restored without a password") or «хранилище заблокировано: пароль нужно ввести в окне управления» ("the vault is locked: the password must be entered in the management window"). The state is requested from the installed broker with the `status` command.
@@ -27,8 +27,9 @@ A repeated run checks every step and changes only what differs: it serves as bot
 | `setup [--no-open] [--no-agents] [--dry-run]` | install or repair; `--dry-run` shows the plan and changes nothing |
 | `update --from <file> (--sha256 <hash> or --manifest <file>) [--force] [--dry-run]` | replace the program with a file: the file is not run or installed until its SHA-256 is verified (the hash from the release announcement or a signed manifest, [releasing.md](releasing.md)); then it is checked with the `version` command and the daemon is restarted; an older version only with `--force` |
 | `uninstall [--purge] [--dry-run] [--quiet]` | uninstall; without `--purge` the data stays |
-| `agents status` | how the agents are connected (reads their settings) |
+| `agents status` | how the agents are connected (reads their settings; for Agent Hub, its registry cache) |
 | `agents connect\|disconnect <claude-code\|codex\|qwen-code\|all>` | connect or disconnect an agent; only the `vaultwarden-mcp-broker` entry is removed |
+| `agents connect\|disconnect agent-hub` | changes nothing: prints the state and the entry to add in the hub (exit code 3 while a manual step remains); [agent-hub.md](agent-hub.md). `all` does not include the hub |
 | `agents wrap [<agent:server>]`, `agents unwrap <agent:server\|all>` | wrapping of other MCP servers (Playwright and others); without an argument it lists them; off by default |
 
 When started without a console (double-click, "Installed apps"), the result is shown in a message box; from a terminal it is printed as text.
@@ -42,6 +43,7 @@ When started without a console (double-click, "Installed apps"), the result is s
 | `HKCU\...\Run`, `HKCU\...\Uninstall\vaultwarden-mcp-broker` | autostart, the uninstall entry |
 | `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Vaultwarden MCP Broker.lnk` | the Start menu shortcut |
 | agents' settings | only through their `mcp add` and `mcp remove` commands |
+| Agent Hub's state directory (`~/.agent-hub`) | read only: the registry cache `mcp-registry.json`; nothing is written there |
 
 ## How to uninstall
 

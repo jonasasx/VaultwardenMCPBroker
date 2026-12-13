@@ -48,6 +48,7 @@ const USAGE: &str = "usage:
   vaultwarden-mcp-broker update --from <file> (--sha256 <hash> | --manifest <file> [--signature <file>]) [--force] [--dry-run]
   vaultwarden-mcp-broker uninstall [--purge] [--dry-run] [--quiet]
   vaultwarden-mcp-broker agents status | connect <id|all> | disconnect <id|all> [--dry-run]
+    (id: claude-code codex qwen-code agent-hub; all = the agents with a CLI; agent-hub changes nothing: it prints the entry to add there)
   vaultwarden-mcp-broker agents wrap [<id>] | unwrap <id|all> [--dry-run]
 flags: --provider daemon|file:<secrets.json> (default daemon) --audit <file> --client <name>
        --ask=true|false --bind-host=true|false --approve deny|once|always (file provider)

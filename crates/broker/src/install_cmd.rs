@@ -269,6 +269,44 @@ fn print_done(title: &str, res: &Result<Done, AgentError>, dry: bool) -> bool {
     }
 }
 
+/// `agents connect|disconnect agent-hub`: Agent Hub takes a server only after a person confirms it in the hub, so
+/// nothing is changed here. Connect prints the entry to add. Exit code 0 when there is nothing to do (the hub is
+/// not here, the broker is already listed for connect, not listed for disconnect), 3 when a manual step remains.
+fn hub_cmd(cfg: &installer::Config, exe: &std::path::Path, connect: bool) -> i32 {
+    use installer::hub::{self, HubLink};
+    let s = hub::status(cfg, exe);
+    if !s.installed {
+        println!(
+            "Agent Hub: не найден на этом компьютере ({}), пропущено",
+            s.dir.display()
+        );
+        return 0;
+    }
+    if connect {
+        if s.link == HubLink::Connected {
+            println!("Agent Hub: брокер уже есть в реестре хаба, ничего не делаю");
+            return 0;
+        }
+        println!("Agent Hub: нужен ручной шаг. {}.", hub::TERMINAL_STEP);
+        if s.link != HubLink::NotListed {
+            println!("{}", s.reason().unwrap_or_default());
+        }
+        if s.wants_entry() {
+            println!("Запись для mcp_add:");
+            println!("{}", hub::entry(exe));
+        }
+        return 3;
+    }
+    if s.link == HubLink::NotListed {
+        println!("Agent Hub: брокера нет в реестре хаба, ничего не делаю");
+        return 0;
+    }
+    println!(
+        "Agent Hub: нужен ручной шаг. Запись удаляется в самом хабе (mcp_remove или страница MCP); брокер чужие настройки не меняет."
+    );
+    3
+}
+
 pub(crate) fn agents_cmd(args: &[String], have_console: bool) -> i32 {
     let mut pos: Vec<String> = Vec::new();
     let mut flags: Vec<String> = Vec::new();
@@ -309,13 +347,18 @@ pub(crate) fn agents_cmd(args: &[String], have_console: bool) -> i32 {
                 println!("{l}");
             }
         }
+        ("connect" | "disconnect", Some(installer::hub::HUB_ID)) => {
+            return hub_cmd(&cfg, &exe, sub == "connect");
+        }
         ("connect" | "disconnect", Some(t)) => {
             let ids: Vec<AgentId> = if t == "all" {
                 AgentId::ALL.to_vec()
             } else if let Some(a) = AgentId::parse(t) {
                 vec![a]
             } else {
-                eprintln!("Неизвестный агент «{t}». Доступны: claude-code, codex, qwen-code, all");
+                eprintln!(
+                    "Неизвестный агент «{t}». Доступны: claude-code, codex, qwen-code, agent-hub, all"
+                );
                 return 2;
             };
             for id in ids {

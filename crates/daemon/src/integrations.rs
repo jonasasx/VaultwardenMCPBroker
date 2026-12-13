@@ -6,7 +6,7 @@
 use async_trait::async_trait;
 use serde::Serialize;
 
-/// Text the user can copy (for an agent that accepts a connection only by hand).
+/// Text the user can copy (the entry for Agent Hub, which accepts a connection only by hand).
 #[derive(Clone, Debug, Serialize)]
 pub struct ManualEntry {
     /// What it is for.
@@ -18,7 +18,7 @@ pub struct ManualEntry {
 /// An agent as the window shows it.
 #[derive(Clone, Debug, Serialize)]
 pub struct ClientView {
-    /// `claude-code`, `codex`, `qwen-code`.
+    /// `claude-code`, `codex`, `qwen-code`, `agent-hub`.
     pub id: String,
     /// Name for the user.
     pub name: String,
@@ -32,7 +32,7 @@ pub struct ClientView {
     pub reason: Option<String>,
     /// `connected`, `not_connected`, `repair`, `not_installed`, `manual`, `unavailable`.
     pub state: String,
-    /// Entry to copy, when the agent cannot be connected automatically.
+    /// Entry to copy, when the agent cannot be connected automatically (`agent-hub`).
     pub manual: Option<ManualEntry>,
 }
 

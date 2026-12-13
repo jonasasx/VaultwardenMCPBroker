@@ -32,6 +32,8 @@ pub mod env {
     pub const CLI_PATH: &str = "VW_MCP_BROKER_CLI_PATH";
     /// The "Start" menu folder of the user (`...\Start Menu\Programs`) that holds the shortcut.
     pub const START_MENU_DIR: &str = "VW_MCP_BROKER_START_MENU_DIR";
+    /// The state directory of Agent Hub that is read (`~/.agent-hub`); nothing is ever written there.
+    pub const HUB_DIR: &str = "VW_MCP_BROKER_HUB_DIR";
 }
 
 /// `<appdata>\Microsoft\Windows\Start Menu\Programs`: the per-user "Start" menu folder.
@@ -66,6 +68,9 @@ pub struct Config {
     pub cli_dirs: Option<Vec<PathBuf>>,
     /// Registry subtree below `HKEY_CURRENT_USER`; `Software` in production.
     pub registry_root: String,
+    /// The state directory of Agent Hub (read only). `None`: `AGENT_STATE_DIR`, `AGENT_HUB_HOME`, else
+    /// `<home>/.agent-hub`.
+    pub hub_dir: Option<PathBuf>,
     /// How long one agent CLI may run.
     pub cli_timeout: Duration,
     /// The running program: the source of a copy.
@@ -140,6 +145,7 @@ impl Config {
             start_menu,
             cli_dirs,
             registry_root,
+            hub_dir: dev_var(env::HUB_DIR),
             cli_timeout: Duration::from_secs(45),
             self_exe,
         })

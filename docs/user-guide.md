@@ -1,6 +1,6 @@
 # Vaultwarden MCP Broker: getting started
 
-The broker lets your AI agent (Claude Code, Codex, Qwen Code) use passwords and tokens from your Vaultwarden vault. The agent never sees the values: it asks the broker, and the broker substitutes the password at the last step.
+The broker lets your AI agent (Claude Code, Codex, Qwen Code, or their sessions in [Agent Hub](agent-hub.md)) use passwords and tokens from your Vaultwarden vault. The agent never sees the values: it asks the broker, and the broker substitutes the password at the last step.
 
 Windows is the supported platform today. Linux and macOS support is in development. Release binaries are not code-signed, and the project has not had an independent security audit (see [SECURITY.md](../SECURITY.md)).
 

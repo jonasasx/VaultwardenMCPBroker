@@ -11,7 +11,10 @@ import { ErrorState, Notice } from './StateViews';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 
-const WANTED = ['claude-code', 'codex', 'qwen-code'];
+// Agent Hub подключают вручную в самом Agent Hub: окно показывает состояние и запись, но не меняет его.
+const HUB_ID = 'agent-hub';
+
+const WANTED = ['claude-code', 'codex', 'qwen-code', 'agent-hub'];
 
 // An agent that is not in the list goes after the known ones.
 const rank = (id: string) => (WANTED.includes(id) ? WANTED.indexOf(id) : WANTED.length);
@@ -22,7 +25,7 @@ const BADGE: Record<ClientState, { label: string; variant: 'success' | 'info' | 
   not_connected: { label: 'Найден, не подключён', variant: 'warning' },
   repair: { label: 'Нужно починить подключение', variant: 'warning' },
   not_installed: { label: 'Не найден', variant: 'outline' },
-  manual: { label: 'Подключается вручную', variant: 'outline' },
+  manual: { label: 'Нужен ручной шаг', variant: 'warning' },
   unavailable: { label: 'Недоступно', variant: 'outline' },
 };
 
@@ -46,7 +49,13 @@ function FoundList({ agents }: { agents: AgentInfo[] }) {
         {rows.map((a) => (
           <li key={a.id} className="flex items-center justify-between gap-2 px-3 py-3">
             <span className="truncate text-sm font-medium">{agentName(a.id)}</span>
-            {a.found ? <Badge variant="info">Найден, перезапустите агента</Badge> : <Badge variant="outline">Не найден</Badge>}
+            {a.id === 'agent-hub' && a.found ? (
+              <Badge variant="warning">Нужен ручной шаг</Badge>
+            ) : a.found ? (
+              <Badge variant="info">Найден, перезапустите агента</Badge>
+            ) : (
+              <Badge variant="outline">Не найден</Badge>
+            )}
           </li>
         ))}
       </ul>
@@ -115,7 +124,7 @@ function ClientRow({ client, onChanged }: { client: ClientView; onChanged: (c: C
               {client.state === 'repair' ? 'Починить подключение' : 'Подключить'}
             </Button>
           )}
-          {client.state === 'connected' && (
+          {client.state === 'connected' && client.id !== HUB_ID && (
             <Button size="sm" variant="outline" onClick={() => void act('disconnect')} disabled={busy}>
               {busy && <Loader2 className="size-3.5 animate-spin" aria-hidden />}
               Отключить
@@ -124,6 +133,9 @@ function ClientRow({ client, onChanged }: { client: ClientView; onChanged: (c: C
         </div>
       </div>
       {client.reason && <p className="text-sm text-muted-foreground">{client.reason}</p>}
+      {client.id === HUB_ID && client.state === 'connected' && (
+        <p className="text-sm text-muted-foreground">Состояние определено по списку подключений Agent Hub на этом компьютере. Убрать подключение можно только в самом Agent Hub.</p>
+      )}
       {client.manual && (
         <div className="flex flex-col gap-2 rounded-lg bg-muted p-3">
           <p className="text-sm font-medium">{client.manual.title}</p>

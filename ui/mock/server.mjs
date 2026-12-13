@@ -38,6 +38,7 @@ function defaults() {
       { id: 'claude-code', name: 'Claude Code', found: true },
       { id: 'codex', name: 'Codex', found: true },
       { id: 'qwen-code', name: 'Qwen Code', found: false },
+      { id: 'agent-hub', name: 'Agent Hub', found: true },
     ],
     capabilities: undefined,
     policy: { max_retention_days: 30, choices: [0, 1, 3, 7, 14, 30], invalid: false, default_server: '' },
@@ -62,6 +63,7 @@ function defaults() {
     version: '0.1.0',
     port: 47821,
     connected: {},
+    hub: 'manual', // Agent Hub: not_installed | manual | stale | foreign | connected (его подключают вручную в самом хабе)
     wrapped: {},
     calls: [],
     warning: null,
@@ -127,9 +129,35 @@ function status() {
   return st;
 }
 
+/** Agent Hub: состояние берётся из кэша его реестра, подключает человек в самом хабе (docs/agent-hub.md). */
+function hubView() {
+  const entry = {
+    title: 'Запись для подключения в Agent Hub',
+    text: JSON.stringify({ server: { name: 'vaultwarden-mcp-broker', enabled: true, transport: 'stdio', mode: 'per-session', command: 'C:\\Users\\user\\AppData\\Local\\Programs\\vaultwarden-mcp-broker\\vaultwarden-mcp-broker.exe', args: ['mcp'] } }, null, 2),
+  };
+  const base = { id: 'agent-hub', name: 'Agent Hub', version: null };
+  const reasons = {
+    manual: 'Agent Hub добавляет подключения только после подтверждения человеком: скопируйте запись ниже, попросите агента в Agent Hub добавить её и подтвердите добавление в самом Agent Hub.',
+    stale: 'Запись брокера в Agent Hub указывает на другой файл или на другие параметры запуска. Обновите её в Agent Hub значениями ниже и подтвердите изменение.',
+    foreign: 'Имя брокера в Agent Hub занято другим сервером. Брокер его не трогает: удалите или переименуйте его в Agent Hub.',
+  };
+  switch (S.hub) {
+    case 'not_installed':
+      return { ...base, installed: false, connected: false, reason: 'Agent Hub не найден на этом компьютере', state: 'not_installed', manual: null };
+    case 'connected':
+      return { ...base, installed: true, connected: true, reason: null, state: 'connected', manual: null };
+    case 'foreign':
+      return { ...base, installed: true, connected: false, reason: reasons.foreign, state: 'manual', manual: null };
+    case 'stale':
+      return { ...base, installed: true, connected: false, reason: reasons.stale, state: 'manual', manual: entry };
+    default:
+      return { ...base, installed: true, connected: false, reason: reasons.manual, state: 'manual', manual: entry };
+  }
+}
+
 /** Агенты для списка подключения (как GET /api/clients демона с этапом R3c). */
 function clientViews() {
-  const views = S.agents.map((a) => {
+  const views = S.agents.filter((a) => a.id !== 'agent-hub').map((a) => {
     const connected = Boolean(S.connected[a.id]);
     const repair = S.repair?.includes(a.id);
     return {
@@ -143,16 +171,7 @@ function clientViews() {
       manual: null,
     };
   });
-  views.push({
-    id: 'agent-registry',
-    name: 'Agent registry',
-    installed: true,
-    connected: false,
-    version: null,
-    reason: 'Этот агент добавляет подключения только после подтверждения человеком: скопируйте запись ниже и добавьте её в самом агенте',
-    state: 'manual',
-    manual: { title: 'Запись для подключения в Agent registry', text: '{"command": "vaultwarden-mcp-broker", "args": ["mcp"]}' },
-  });
+  views.push(hubView());
   return views;
 }
 
@@ -422,12 +441,16 @@ async function api(req, res, u, body) {
     if (!view) return err(res, 404, 'not_found', 'Такого агента нет');
     if (req.method === 'POST' && seg[2] === 'connect') {
       if (view.state === 'not_installed') return err(res, 409, 'not_installed', `${view.name} не найден на этом компьютере`);
-      if (view.state === 'manual') return err(res, 409, 'manual_required', 'Этого агента подключают вручную: скопируйте запись ниже');
+      if (seg[1] === 'agent-hub') {
+        if (view.state === 'connected') return send(res, 200, { result: 'already_connected', message: 'Брокер уже есть в списке подключений Agent Hub', client: view });
+        return err(res, 409, 'manual_required', 'Agent Hub добавляет подключения только после подтверждения человеком: скопируйте запись ниже');
+      }
       const already = view.state === 'connected';
       S.connected[seg[1]] = true;
       return send(res, 200, { result: already ? 'already_connected' : 'connected', message: already ? `${view.name} уже подключён` : `${view.name} подключён. Перезапустите агента, чтобы он увидел брокер`, client: clientViews().find((c) => c.id === seg[1]) });
     }
     if (req.method === 'POST' && seg[2] === 'disconnect') {
+      if (seg[1] === 'agent-hub') return err(res, 409, 'manual_required', 'Запись брокера удаляется в самом Agent Hub. Брокер чужие настройки не меняет');
       delete S.connected[seg[1]];
       return send(res, 200, { result: 'disconnected', message: `${view.name} отключён`, client: clientViews().find((c) => c.id === seg[1]) });
     }

@@ -41,6 +41,9 @@ describe('тексты', () => {
     expect(agentName('claude-code')).toBe('Claude Code');
     expect(agentName('qwen-code')).toBe('Qwen Code');
     expect(agentName('my-agent')).toBe('my-agent');
+    expect(agentName('agent-hub')).toBe('Agent Hub');
+    expect(agentName('agent_hub')).toBe('Agent Hub');
+    expect(agentName('agent-hub-validator')).toBe('Agent Hub');
     expect(agentName('unknown')).toBe('Неизвестный агент');
     expect(fieldList(['password', 'username'])).toBe('пароль, логин');
     expect(fieldList(['token'])).toBe('поле «token»');

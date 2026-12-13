@@ -84,7 +84,17 @@ export function approvalSentence(a: Pick<Approval, 'client' | 'item' | 'action' 
             : `просит использовать ${what}`;
   // агент назвался неопределённо, а демон его узнал по процессам: называем найденного
   const unnamed = !a.client || a.client === 'unknown';
-  return { agent: agentName(unnamed && a.agent && a.agent !== 'unknown' ? a.agent : a.client), rest };
+  const name = agentName(unnamed && a.agent && a.agent !== 'unknown' ? a.agent : a.client);
+  // Agent Hub запускает брокера для сессий других агентов: называем обоих
+  return { agent: runsInHub(a) ? `${name} (через Agent Hub)` : name, rest };
+}
+
+const HUB_ID = 'agent-hub';
+
+/** Агент назвался Claude Code, Codex или Qwen Code, а брокера запустил процесс Agent Hub: так и устроен Agent Hub. */
+function runsInHub(a: { client: string; agent?: string | null }): boolean {
+  if (!a.client || a.agent !== HUB_ID) return false;
+  return ['Claude Code', 'Codex', 'Qwen Code'].includes(agentName(a.client));
 }
 
 export interface TrustNote {
@@ -107,7 +117,7 @@ export function agentTrustNote(a: Pick<Approval, 'client' | 'agent'>): TrustNote
         : 'Агент не назвался, и брокер не смог его определить. Если вы не просили об этом, нажмите «Запретить».',
     };
   }
-  if (named && agentName(found) !== agentName(a.client)) {
+  if (named && agentName(found) !== agentName(a.client) && !runsInHub(a)) {
     return {
       kind: 'mismatch',
       text: `Агент назвался «${agentName(a.client)}», а брокер нашёл запущенным «${agentName(found)}». Если вы не просили об этом, нажмите «Запретить».`,

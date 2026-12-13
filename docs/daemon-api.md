@@ -65,7 +65,8 @@ Response 200: `{"result": "ok"}`. The session stops being valid.
   "agents": [
     {"id": "claude-code", "name": "Claude Code", "found": true},
     {"id": "codex", "name": "Codex", "found": true},
-    {"id": "qwen-code", "name": "Qwen Code", "found": false}
+    {"id": "qwen-code", "name": "Qwen Code", "found": false},
+    {"id": "agent-hub", "name": "Agent Hub", "found": true}
   ],
   "capabilities": {"clients": true, "wrap": true},
   "policy": {"max_retention_days": 30, "choices": [0, 1, 3, 7, 14, 30], "invalid": false, "default_server": "https://vault.example.com"},
@@ -86,7 +87,7 @@ Response 200: `{"result": "ok"}`. The session stops being valid.
 | `restore_pending` | the key is saved, the daemon is waiting for the server |
 | `server`, `email` | the connected account (when `locked`, taken from the settings) |
 | `configured` | both the server and the e-mail are set |
-| `agents` | agents found on the machine by their settings directories (`~/.claude`, `~/.codex`, `~/.qwen`); `found` means the directory exists. For connecting and for state, use `GET /api/clients` |
+| `agents` | agents found on the machine by their settings directories (`~/.claude`, `~/.codex`, `~/.qwen`, `~/.agent-hub`); `found` means the directory exists. For connecting and for state, use `GET /api/clients` |
 | `capabilities` | what this daemon build can do: `clients` - connecting agents, `wrap` - wrapping other MCP servers. `false` means hide the corresponding screens (the routes answer 503 `unavailable`) |
 | `clients` | the number of currently connected `vaultwarden-mcp-broker mcp`/`wrap` processes |
 | `window_opened_by_agent` | `null` or the id of the agent (`claude-code`, ...) if this session's window was opened by an agent. If not `null`, show the warning «Это окно открыл агент, а не вы» ("This window was opened by an agent, not by you") and do not offer to weaken protection. In a release build the daemon does not open a window for an agent; the field is a safety net in case the process-chain check is bypassed |
@@ -315,20 +316,23 @@ Strengthening protection (`true`) and the other fields need no code. The choice 
   "connected_at": "2026-12-12T17:55:00Z", "last_request": "2026-12-12T18:10:09Z"}]}
 ```
 
-These are the `vaultwarden-mcp-broker mcp` and `vaultwarden-mcp-broker wrap` processes that hold a connection to the daemon. `agent` is determined from the chain of parents (`claude.exe` → `claude-code`, `codex` → `codex`, `qwen` → `qwen-code`; an interpreter `node`/`python` is recognized by its arguments, for example `...\@anthropic-ai\claude-code\cli.js`). Services and shells (`svchost`, `cmd`, `powershell`, `conhost`) and the broker itself are skipped, and the climb stops at `services`, `wininit`, `explorer`. If nobody is recognized, the value is `null`, not the name of a random process. If the client introduced itself (`--client`), its value is used. `args` are the client's command-line arguments (the first 8).
+These are the `vaultwarden-mcp-broker mcp` and `vaultwarden-mcp-broker wrap` processes that hold a connection to the daemon. `agent` is determined from the chain of parents (`claude.exe` → `claude-code`, `codex` → `codex`, `qwen` → `qwen-code`, an image `agent-hub` or an interpreter whose first arguments contain the state directory `.agent-hub` of Agent Hub → `agent-hub`; an interpreter `node`/`python` is recognized by its arguments, for example `...\@anthropic-ai\claude-code\cli.js`). Services and shells (`svchost`, `cmd`, `powershell`, `conhost`) and the broker itself are skipped, and the climb stops at `services`, `wininit`, `explorer`. If nobody is recognized, the value is `null`, not the name of a random process. If the client introduced itself (`--client`), its value is used. `args` are the client's command-line arguments (the first 8).
 
 The list of connected processes is `/api/connections`: the name `/api/clients` is taken by the list of agents.
 
 ### `GET /api/clients` - agents on this machine
 
-Agents the broker can be connected to: Claude Code, Codex and Qwen Code. The state is read from the agents' settings (without starting their programs); the version comes from the command `<agent> --version`, and the result is cached for 2 minutes.
+Agents the broker can be connected to: Claude Code, Codex, Qwen Code, and Agent Hub (read only, see below). The state is read from the agents' settings (without starting their programs); the version comes from the command `<agent> --version`, and the result is cached for 2 minutes.
 
 ```json
 {"clients": [
   {"id": "claude-code", "name": "Claude Code", "installed": true, "connected": true,
    "version": "2.1.78", "reason": null, "state": "connected", "manual": null},
   {"id": "qwen-code", "name": "Qwen Code", "installed": false, "connected": false,
-   "version": null, "reason": "Программа не найдена на этом компьютере", "state": "not_installed", "manual": null}
+   "version": null, "reason": "Программа не найдена на этом компьютере", "state": "not_installed", "manual": null},
+  {"id": "agent-hub", "name": "Agent Hub", "installed": true, "connected": false,
+   "version": null, "reason": "Agent Hub добавляет подключения только после подтверждения человеком: …", "state": "manual",
+   "manual": {"title": "Запись для подключения в Agent Hub", "text": "{ …JSON… }"}}
 ]}
 ```
 
@@ -341,9 +345,9 @@ Agents the broker can be connected to: Claude Code, Codex and Qwen Code. The sta
 | `repair` | the broker's entry is outdated (a different path to the program): the "Connect" button will update it; `reason` explains |
 | `not_installed` | "Not found on this computer" («Не найден на этом компьютере»), no buttons; `reason` is the text |
 | `unavailable` | the agent's settings could not be read or the name `vaultwarden-mcp-broker` is taken by a foreign entry (the broker does not touch it); `reason` is the text |
-| `manual` | an agent that can only be connected manually (there are none at present): show `reason` and a field with `manual.text` with a "Copy" button («Скопировать») |
+| `manual` | only Agent Hub: it takes a connection only after a person confirms it in the hub. Show `reason` and, when `manual` is not `null`, a field with `manual.text` with a "Copy" button («Скопировать»). The state is read from the hub's registry cache; `manual` is `null` when the name `vaultwarden-mcp-broker` is taken by another server of the hub. When the broker is listed in the registry, the state is `connected` (no disconnect button: it is removed in the hub). See [agent-hub.md](agent-hub.md) |
 
-Order: `claude-code`, `codex`, `qwen-code`.
+Order: `claude-code`, `codex`, `qwen-code`, `agent-hub`.
 
 ### `POST /api/clients/{id}/connect`, `POST /api/clients/{id}/disconnect`
 
@@ -365,7 +369,7 @@ Response 200:
 | 404 | `unknown_client` | there is no such `id` |
 | 409 | `not_installed` | the agent's program was not found |
 | 409 | `name_taken` | the name `vaultwarden-mcp-broker` is taken by a foreign entry |
-| 409 | `manual_required` | the agent can only be connected manually (`manual` from the list) |
+| 409 | `manual_required` | Agent Hub: connect, or disconnect of a listed broker, is done in the hub (`manual` from the list). For `connect` of a listed broker the answer is 200 `already_connected`; for `disconnect` of a broker that is not listed, 200 `not_connected`; the daemon never changes anything of the hub |
 | 409 | `unsupported` | the agent does not support the operation |
 | 502 | `cli_failed` | the agent's command failed; `message` contains its output in a safe form (one line, up to 300 characters, without control characters, the user profile replaced with `~`) |
 | 502 | `not_registered` | the command succeeded but there is no entry in the agent's settings |

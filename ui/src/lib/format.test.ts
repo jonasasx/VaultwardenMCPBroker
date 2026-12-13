@@ -54,6 +54,24 @@ describe('запрос агента', () => {
     expect(agentTrustNote({ client: 'unknown', agent: null })?.kind).toBe('unverified');
     expect(agentTrustNote({ client: 'my-script', agent: 'codex' })).toMatchObject({ kind: 'mismatch', text: expect.stringContaining('нашёл запущенным «Codex»') });
   });
+  it('Agent Hub: он запускает брокера для сессий других агентов, это не несовпадение', () => {
+    const base = { item: 'X', action: 'exec', scope: 'exec' };
+    // Claude Code, Codex, Qwen Code под Agent Hub: называем обоих, плашки нет
+    expect(approvalSentence({ ...base, client: 'claude-code', agent: 'agent-hub' }).agent).toBe('Claude Code (через Agent Hub)');
+    expect(approvalSentence({ ...base, client: 'codex', agent: 'agent-hub' }).agent).toBe('Codex (через Agent Hub)');
+    expect(agentTrustNote({ client: 'claude-code', agent: 'agent-hub' })).toBeNull();
+    expect(agentTrustNote({ client: 'qwen-code', agent: 'agent-hub' })).toBeNull();
+    // сам Agent Hub (проверка записи, безымянный запуск)
+    expect(approvalSentence({ ...base, client: 'agent-hub-validator', agent: 'agent-hub' }).agent).toBe('Agent Hub');
+    expect(approvalSentence({ ...base, client: 'unknown', agent: 'agent-hub' }).agent).toBe('Agent Hub');
+    expect(agentTrustNote({ client: 'agent-hub-validator', agent: 'agent-hub' })).toBeNull();
+    // чужое имя под Agent Hub и Agent Hub вместо другого агента остаются подозрительными
+    expect(agentTrustNote({ client: 'my-script', agent: 'agent-hub' })).toMatchObject({ kind: 'mismatch', text: expect.stringContaining('нашёл запущенным «Agent Hub»') });
+    expect(agentTrustNote({ client: 'claude-code', agent: 'codex' })?.kind).toBe('mismatch');
+    expect(approvalSentence({ ...base, client: 'claude-code', agent: 'codex' }).agent).toBe('Claude Code');
+    // без подтверждения демоном — по-прежнему «не смог проверить»
+    expect(agentTrustNote({ client: 'agent-hub-validator', agent: null })?.kind).toBe('unverified');
+  });
   it('несовпадение адреса: называет адрес запроса и адреса записи (U-06)', () => {
     expect(hostMismatchText({ host: 'evil.example', record_hosts: ['tracker.example.test'] })).toContain('не совпадает с адресом записи: tracker.example.test');
     expect(hostMismatchText({ host: 'evil.example', record_hosts: [] })).toContain('не совпадает с адресом записи.');

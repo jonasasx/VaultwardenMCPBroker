@@ -10,6 +10,10 @@ const AGENT_NAMES: Record<string, string> = {
   codex: 'Codex',
   'qwen-code': 'Qwen Code',
   qwen: 'Qwen Code',
+  // Agent Hub запускает брокера сам; под этим именем он представляется и при проверке записи
+  'agent-hub': 'Agent Hub',
+  agent_hub: 'Agent Hub',
+  'agent-hub-validator': 'Agent Hub',
   unknown: 'Неизвестный агент',
 };
 
