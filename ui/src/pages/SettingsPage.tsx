@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Loader2, Lock } from 'lucide-react';
 import { AgentsPanel } from '@/components/AgentsPanel';
 import { WrapPanel } from '@/components/WrapPanel';
+import { UpdatesPanel } from '@/components/UpdatesPanel';
 import { ChoiceSelect } from '@/components/ChoiceSelect';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { ErrorNotice } from '@/components/ErrorNotice';
@@ -301,6 +302,18 @@ function SettingsForm({ initial }: { initial: SettingsResponse }) {
             </CardHeader>
             <CardContent>
               <WrapPanel />
+            </CardContent>
+          </Card>
+        )}
+
+        {status?.capabilities?.updates && (
+          <Card>
+            <CardHeader>
+              <CardTitle>Обновления</CardTitle>
+              <CardDescription>Новые версии брокера приходят с подписью разработчика: неподписанный файл брокер не установит.</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <UpdatesPanel policy={s.update_policy ?? 'auto'} policyBusy={toggle.busy} onPolicy={(p) => void patch({ update_policy: p }, 'Способ обновления сохранён.')} />
             </CardContent>
           </Card>
         )}

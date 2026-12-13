@@ -4,6 +4,7 @@ import { PageSkeleton } from '@/components/Skeleton';
 import { ErrorState, Notice } from '@/components/StateViews';
 import SiteHeader from '@/components/SiteHeader';
 import { GlobalBanners } from '@/components/GlobalBanners';
+import { UpdateBanner } from '@/components/UpdateBanner';
 import { SessionProblem } from '@/components/SessionProblem';
 import { MSG_UNAUTHORIZED, type ApiError } from '@/lib/api';
 import { bootstrapSession, type Boot } from '@/lib/session';
@@ -102,6 +103,7 @@ function Shell({ view, onRetry }: { view: Parameters<typeof HomePage>[0]['view']
     <>
       <SiteHeader pending={status.pending_approvals} showNav={!wizard} locked={status.state === 'locked' && status.configured} />
       <GlobalBanners />
+      <UpdateBanner />
       {error && (
         <div className="mx-auto w-full max-w-6xl px-4 pt-4 sm:px-6" data-testid="offline-banner">
           <Notice tone="warning">

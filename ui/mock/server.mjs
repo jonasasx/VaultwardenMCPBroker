@@ -42,7 +42,10 @@ function defaults() {
     ],
     capabilities: undefined,
     policy: { max_retention_days: 30, choices: [0, 1, 3, 7, 14, 30], invalid: false, default_server: '' },
-    settings: { retention_days: 7, ask_on_first_use: true, bind_host: true, idle_lock_minutes: 0 },
+    settings: { retention_days: 7, ask_on_first_use: true, bind_host: true, idle_lock_minutes: 0, update_policy: 'auto' },
+    // обновления брокера (capabilities.updates): сценарий задаёт state/latest/forced/notes/error/last_apply;
+    // onCheck — что покажет «Проверить сейчас» (частичный ответ), checkFails — проверка падает, applyMs — как долго «идёт обновление»
+    update: { state: 'up_to_date', latest: null, forced: false, notes: null, checkedAt: null, error: null, lastApply: null, canRollback: false, onCheck: null, checkFails: false, applyMs: 600, applyOutcome: 'applied' },
     windowOpenedByAgent: null, // id агента, открывшего окно этой сессии
     tamperNotice: null,
     sessionStale: false, // сессия старше 10 минут: ослабление защиты запрещено
@@ -91,6 +94,8 @@ function seedAudit(n) {
 
 function reset(scn) {
   S = { ...defaults(), ...scn };
+  S.update = { ...defaults().update, ...(scn.update ?? {}) };
+  S.settings = { ...defaults().settings, ...(scn.settings ?? {}) };
   if (scn.locked && !('lock_reason' in scn)) S.lock_reason = 'not_unlocked';
   if (S.locked) S.expiresAt = null;
   if (typeof scn.expires_at === 'string') S.expiresAt = Date.parse(scn.expires_at);
@@ -277,6 +282,36 @@ function checkServer(v) {
   return null;
 }
 
+function updateView() {
+  const u = S.update;
+  let blocked = null;
+  let blockedText = null;
+  if (u.state === 'available') {
+    if (liveApprovals().length > 0) {
+      blocked = 'approvals_pending';
+      blockedText = 'Агенты ждут вашего ответа. Ответьте на запросы, и обновление можно будет поставить: во время обновления брокер перезапускается.';
+    } else if (!S.locked && S.memory_only) {
+      blocked = 'consent_required';
+      blockedText = 'Пароль хранится только в памяти брокера. После обновления хранилище заблокируется, и пароль придётся ввести снова.';
+    }
+  }
+  return {
+    enabled: true,
+    current: S.version,
+    policy: S.settings.update_policy ?? 'auto',
+    state: u.state,
+    latest: u.latest,
+    forced: u.forced,
+    notes: u.notes,
+    checked_at: u.checkedAt,
+    error: u.error,
+    blocked,
+    blocked_text: blockedText,
+    last_apply: u.lastApply,
+    can_rollback: u.canRollback,
+  };
+}
+
 function settingsOut() {
   return {
     settings: { server: S.server, email: S.email, ...S.settings },
@@ -415,8 +450,40 @@ async function api(req, res, u, body) {
     }
     S.server = next.server.trim();
     S.email = next.email.trim();
-    S.settings = { retention_days: next.retention_days, ask_on_first_use: next.ask_on_first_use, bind_host: next.bind_host, idle_lock_minutes: next.idle_lock_minutes };
+    if ('update_policy' in body && !['auto', 'notify', 'off'].includes(body.update_policy)) return err(res, 400, 'invalid_field', 'Способ обновления: auto, notify или off', 'update_policy');
+    S.settings = { retention_days: next.retention_days, ask_on_first_use: next.ask_on_first_use, bind_host: next.bind_host, idle_lock_minutes: next.idle_lock_minutes, update_policy: next.update_policy ?? 'auto' };
     return send(res, 200, settingsOut());
+  }
+  if (seg[0] === 'update') {
+    if (!S.capabilities?.updates) return err(res, 503, 'unavailable', 'Обновления в этой сборке брокера недоступны');
+    const u = S.update;
+    if (route === 'GET /api/update') return send(res, 200, updateView());
+    if (route === 'POST /api/update/check') {
+      if (u.checkFails) return err(res, 502, 'update_check_failed', 'Не удалось проверить обновления: сервер релизов не отвечает. Повторите позже');
+      Object.assign(u, u.onCheck ?? {}, { checkedAt: iso(Date.now()), error: null });
+      return send(res, 200, updateView());
+    }
+    if (route === 'POST /api/update/apply') {
+      if (u.state !== 'available') return err(res, 409, 'no_update', 'Новой версии нет');
+      if (S.windowOpenedByAgent) return err(res, 403, 'session_opened_by_agent', 'Это окно открыл агент, а не вы: обновлять здесь нельзя. Закройте окно и откройте его сами');
+      const v = updateView();
+      if (v.blocked === 'approvals_pending') return err(res, 409, 'approvals_pending', v.blocked_text);
+      if (v.blocked === 'consent_required' && body.allow_lock !== true) return err(res, 409, 'consent_required', v.blocked_text);
+      const from = S.version;
+      const to = u.latest;
+      u.state = 'applying';
+      const mine = S;
+      setTimeout(() => {
+        if (S !== mine) return;
+        const ok = u.applyOutcome === 'applied';
+        if (ok) {
+          S.version = to;
+          if (body.allow_lock === true) { S.locked = true; S.lock_reason = 'not_unlocked'; }
+        }
+        Object.assign(u, { state: ok ? 'up_to_date' : 'available', error: null, forced: ok ? false : u.forced, lastApply: { at: iso(Date.now()), from, to, outcome: u.applyOutcome, detail: ok ? '' : 'Новая версия не запустилась.' }, canRollback: ok });
+      }, u.applyMs);
+      return send(res, 200, { result: 'started', update: updateView() });
+    }
   }
   if (route === 'GET /api/decisions') return send(res, 200, { decisions: S.decisions });
   if (req.method === 'DELETE' && seg[0] === 'decisions' && seg[1]) {

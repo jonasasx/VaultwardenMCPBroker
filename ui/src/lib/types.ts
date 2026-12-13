@@ -80,7 +80,7 @@ export interface Status {
   policy: Policy;
   window: { port: number };
   /** Возможности сборки демона: `clients` — подключение агентов (этап R3c), `wrap` — обёртка чужих MCP. */
-  capabilities?: { clients?: boolean; wrap?: boolean };
+  capabilities?: { clients?: boolean; wrap?: boolean; updates?: boolean };
   /** Агент, открывший окно этой сессии; `null`, если окно открыл человек. Не `null` — показать предупреждение. */
   window_opened_by_agent?: string | null;
   /** Файлы настроек или решений были изменены не через демон: сброшены; текст для пользователя. */
@@ -159,6 +159,8 @@ export interface Settings {
   ask_on_first_use: boolean;
   bind_host: boolean;
   idle_lock_minutes: number;
+  /** Как брокер обновляется: `auto` — сам, `notify` — только сообщает, `off` — не проверяет. */
+  update_policy?: UpdatePolicy;
 }
 
 /** Служебные поля `PUT /api/settings` (docs/daemon-api.md): код подтверждения ослабления защиты и подтверждение смены сервера. */
@@ -187,3 +189,35 @@ export type UnlockResponse =
   | { result: 'twofactor_required'; providers: string[]; attempt: number; retry: boolean; message: string };
 
 export type TwoFactorProvider = 'authenticator' | 'email';
+
+export type UpdatePolicy = 'auto' | 'notify' | 'off';
+
+export type UpdateState = 'unchecked' | 'up_to_date' | 'available' | 'applying' | 'error';
+
+/** Итог последнего обновления: `applied` — готово, `rolled_back` — не удалось, возвращена прежняя версия. */
+export interface UpdateResult {
+  at: string;
+  from: string;
+  to: string;
+  outcome: 'applied' | 'rolled_back' | 'failed';
+  detail: string;
+}
+
+/** Ответ GET /api/update (docs/daemon-api.md). */
+export interface UpdateInfo {
+  enabled: boolean;
+  current: string;
+  policy: UpdatePolicy;
+  state: UpdateState;
+  latest: string | null;
+  /** Версия обязательна: старая больше не поддерживается. */
+  forced: boolean;
+  notes: string | null;
+  checked_at: string | null;
+  error: string | null;
+  /** Почему нельзя обновить сейчас: есть неотвеченные запросы агентов или нужно согласие на блокировку хранилища. */
+  blocked: null | 'approvals_pending' | 'consent_required';
+  blocked_text: string | null;
+  last_apply: UpdateResult | null;
+  can_rollback: boolean;
+}

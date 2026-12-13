@@ -77,7 +77,7 @@ const SCREENS: Screen[] = [
       await expect(p.getByText('Tracker example').filter({ visible: true }).first()).toBeVisible();
     },
   },
-  { name: 'настройки', path: '/settings', setup: (r) => scenario(r, { capabilities: { clients: true, wrap: true } }), ready: async (p) => {
+  { name: 'настройки', path: '/settings', setup: (r) => scenario(r, { capabilities: { clients: true, wrap: true, updates: true }, update: { state: 'available', latest: '0.2.0', notes: 'Исправления.', checkedAt: '2026-12-13T10:00:00Z' } }), ready: async (p) => {
       await expect(p.getByText('Защитить ввод паролей в браузере агента', { exact: true })).toBeVisible();
     },
   },

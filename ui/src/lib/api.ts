@@ -15,6 +15,7 @@ import type {
   StoredDecision,
   TwoFactorProvider,
   UnlockResponse,
+  UpdateInfo,
 } from './types';
 
 /** Ошибка запроса. `message` — русский текст для пользователя (от демона или наш для обрыва связи). */
@@ -134,6 +135,9 @@ export const api = {
   },
   settings: () => http.get<SettingsResponse>('/settings').then((r) => r.data),
   saveSettings: (patch: Partial<Settings> & SettingsConfirm) => http.put<SettingsResponse>('/settings', patch).then((r) => r.data),
+  update: () => http.get<UpdateInfo>('/update').then((r) => r.data),
+  checkUpdate: () => http.post<UpdateInfo>('/update/check', {}).then((r) => r.data),
+  applyUpdate: (allowLock: boolean) => http.post<{ result: string; update: UpdateInfo }>('/update/apply', { allow_lock: allowLock }).then((r) => r.data),
   decisions: () => http.get<{ decisions: StoredDecision[] }>('/decisions').then((r) => r.data.decisions),
   revokeDecision: (id: string) => http.delete(`/decisions/${encodeURIComponent(id)}`).then((r) => r.data),
   /** Подключение агентов — этап R3c (флаг `capabilities.clients` в статусе). */

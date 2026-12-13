@@ -17,6 +17,7 @@ The interface is currently in Russian and will be localized in a separate step. 
 | Stopping access | **Заблокировать сейчас** (a single action, no «Выйти из хранилища») | Lock now (no "Sign out of the vault") | выйти, logout |
 | Opening the window | **Окно устарело**, «откройте «Vaultwarden MCP Broker» из меню «Пуск»» | The window is out of date; "open Vaultwarden MCP Broker from the Start menu" | терминал, команда, `vaultwarden-mcp-broker open` / terminal, command |
 | The agent's browser tools | **браузер агента** | agent's browser | Playwright, MCP |
+| Updating the program | **обновление**, **версия**, «Проверить сейчас», «Обновить сейчас», «Ставить автоматически», «Только сообщать», «Не проверять» | update, version, Check now, Update now, Install automatically, Only notify, Do not check | апдейт, релиз, патч, манифест, подпись ключом / update (loan word), release, patch, manifest |
 | Weakened protection | label **Защита ослаблена** | Protection weakened | небезопасный режим / unsafe mode |
 | The section with commands and technical details | **Для опытных** (`<details data-expert>`, component `ExpertBlock`) | For advanced users | n/a |
 
