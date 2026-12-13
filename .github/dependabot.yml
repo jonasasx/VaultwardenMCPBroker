@@ -1,10 +1,12 @@
 # Dependency updates. Actions are pinned to commit SHAs; Dependabot moves the SHA and the version comment.
+# Updates are grouped and rate limited: this is a security tool, every bump is reviewed by hand.
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
+      interval: monthly
+    open-pull-requests-limit: 2
     groups:
       actions:
         patterns: ["*"]
@@ -13,14 +15,22 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    open-pull-requests-limit: 3
     groups:
       rust-minor-patch:
         update-types: [minor, patch]
+    ignore:
+      # the Windows API bindings change shape between minor versions: bump them by hand together with the code
+      - dependency-name: windows
+        update-types: [version-update:semver-major, version-update:semver-minor]
+      - dependency-name: windows-sys
+        update-types: [version-update:semver-major, version-update:semver-minor]
 
   - package-ecosystem: npm
     directory: /ui
     schedule:
       interval: weekly
+    open-pull-requests-limit: 3
     groups:
       ui-minor-patch:
         update-types: [minor, patch]
@@ -28,4 +38,5 @@ updates:
   - package-ecosystem: pip
     directory: /release
     schedule:
-      interval: weekly
+      interval: monthly
+    open-pull-requests-limit: 1
