@@ -36,6 +36,19 @@ The project handles passwords, so these rules are strict:
 - Keep `unsafe` out of the crates that forbid it (`vwclient`, `broker`). The few `unsafe` modules (`term`, `sys`, `proc`, `ownacl`, `console`, `shortcut`) stay small and every block has a `SAFETY` comment.
 - A change that weakens a protection (the host binding, the approval for a first use, output scrubbing) needs a test that fails without the protection, and an entry in the docs.
 
+## Images in the README
+
+The screenshots, the diagrams and the terminal pictures are generated, so they can be retaken after the interface changes (for example after the English localization). Everything runs on made-up data; nothing real is involved.
+
+```text
+cd ui && npm ci && cd ../scripts && npm ci && cd ..
+node scripts/screenshots.mjs                 # docs/images/ui/*.png from a demo stand (add --locale en-US after localization)
+node scripts/make-diagrams.mjs               # banner, problem and idea pictures, social preview source
+node scripts/make-social.mjs                 # docs/images/social-preview.png
+CAPTURE_DIR=docs/images/terminal cargo test -p cli --test capture -- --ignored
+node scripts/terminal-svg.mjs                # docs/images/terminal-*.svg from the captured transcripts
+```
+
 ## Pull requests
 
 - One topic per pull request, with tests for new behaviour and for each fixed bug.

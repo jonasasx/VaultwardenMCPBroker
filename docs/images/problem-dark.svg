@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="460" viewBox="0 0 1200 460" role="img" aria-label="A password pasted to an agent ends up in the transcript, the logs, tool output and files">
+<title>A password pasted to an agent ends up in the transcript, the logs, tool output and files</title>
+
+  <rect x="20" y="110" width="340" height="200" rx="18" fill="#12262B" stroke="#27505A" stroke-width="1.5"/>
+  <text x="44" y="144" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="16" font-weight="700" fill="#9FB3BC" text-anchor="start" letter-spacing="0.5">Model context</text>
+  <rect x="44" y="162" width="292" height="128" rx="12" fill="#0A171A" stroke="none" stroke-width="1.5"/>
+  <text x="60" y="192" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="16" font-weight="400" fill="#E6EDF3" text-anchor="start">You: call the GitHub API</text>
+  <text x="60" y="216" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="16" font-weight="400" fill="#E6EDF3" text-anchor="start">with my token:</text>
+  <rect x="58" y="230" width="264" height="40" rx="8" fill="#3A1A1F" stroke="#7A3640" stroke-width="1.5"/>
+  <text x="190" y="256" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="17" font-weight="700" fill="#FF7B86" text-anchor="middle">ghp_9xK2m4Qz7vB1…</text>
+  <path d="M360 172 C 530 172, 530 60, 686 60" fill="none" stroke="#FF7B86" stroke-width="3" stroke-dasharray="7 6" stroke-linecap="round"/>
+  <polygon points="698,60 686,53 686,67" fill="#FF7B86"/>
+  <rect x="700" y="20" width="480" height="80" rx="14" fill="#12262B" stroke="#27505A" stroke-width="1.5"/>
+  <text x="720" y="50" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#E6EDF3" text-anchor="start">Chat transcript</text>
+  <rect x="716" y="60" width="448" height="30" rx="7" fill="#3A1A1F" stroke="#7A3640" stroke-width="1.5"/>
+  <text x="732" y="81" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14" font-weight="600" fill="#FF7B86" text-anchor="start">use ghp_9xK2… for the API</text>
+  <path d="M360 197 C 530 197, 530 160, 686 160" fill="none" stroke="#FF7B86" stroke-width="3" stroke-dasharray="7 6" stroke-linecap="round"/>
+  <polygon points="698,160 686,153 686,167" fill="#FF7B86"/>
+  <rect x="700" y="120" width="480" height="80" rx="14" fill="#12262B" stroke="#27505A" stroke-width="1.5"/>
+  <text x="720" y="150" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#E6EDF3" text-anchor="start">Session logs</text>
+  <rect x="716" y="160" width="448" height="30" rx="7" fill="#3A1A1F" stroke="#7A3640" stroke-width="1.5"/>
+  <text x="732" y="181" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14" font-weight="600" fill="#FF7B86" text-anchor="start">Authorization: Bearer ghp_9xK2…</text>
+  <path d="M360 222 C 530 222, 530 260, 686 260" fill="none" stroke="#FF7B86" stroke-width="3" stroke-dasharray="7 6" stroke-linecap="round"/>
+  <polygon points="698,260 686,253 686,267" fill="#FF7B86"/>
+  <rect x="700" y="220" width="480" height="80" rx="14" fill="#12262B" stroke="#27505A" stroke-width="1.5"/>
+  <text x="720" y="250" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#E6EDF3" text-anchor="start">Tool output</text>
+  <rect x="716" y="260" width="448" height="30" rx="7" fill="#3A1A1F" stroke="#7A3640" stroke-width="1.5"/>
+  <text x="732" y="281" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14" font-weight="600" fill="#FF7B86" text-anchor="start">TOKEN=ghp_9xK2…</text>
+  <path d="M360 247 C 530 247, 530 360, 686 360" fill="none" stroke="#FF7B86" stroke-width="3" stroke-dasharray="7 6" stroke-linecap="round"/>
+  <polygon points="698,360 686,353 686,367" fill="#FF7B86"/>
+  <rect x="700" y="320" width="480" height="80" rx="14" fill="#12262B" stroke="#27505A" stroke-width="1.5"/>
+  <text x="720" y="350" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#E6EDF3" text-anchor="start">Files and shell history</text>
+  <rect x="716" y="360" width="448" height="30" rx="7" fill="#3A1A1F" stroke="#7A3640" stroke-width="1.5"/>
+  <text x="732" y="381" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14" font-weight="600" fill="#FF7B86" text-anchor="start">export GH_TOKEN=ghp_9xK2…</text>
+  <text x="600" y="438" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="18" font-weight="400" fill="#9FB3BC" text-anchor="middle">Once a value is in the context, it is copied wherever the session goes.</text>
+</svg>

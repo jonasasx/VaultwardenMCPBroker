@@ -3,12 +3,12 @@
 //! with the addresses and stops (removing everything) when stdin closes or a `quit` line arrives.
 //!
 //! ```text
-//! cargo run -p daemon --example dev_stack --features testkit -- [--approval-timeout SECS] [--no-2fa] [--default-server URL]
+//! cargo run -p daemon --example dev_stack --features testkit -- [--approval-timeout SECS] [--no-2fa] [--default-server URL] [--demo]
 //! ```
 //!
 //! The control server stands in for what the tests cannot do from a browser: it makes the daemon print a fresh
 //! sign-in URL (`POST /login`) and plays an agent that asks for a value (`POST /resolve`, which waits for the
-//! user's answer in the window). Nothing real is involved: the account, its password and the 2FA code are
+//! user's answer in the window) and the engine that writes the audit trail (`POST /audit`). Nothing real is involved: the account, its password and the 2FA code are
 //! made-up values printed in the first line.
 
 #![allow(missing_docs, clippy::print_stdout, clippy::print_stderr)]
@@ -33,7 +33,7 @@ use hyper_util::rt::TokioIo;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::sync::Notify;
-use vwclient::testkit::fake_with_data;
+use vwclient::testkit::{fake_demo, fake_with_data};
 
 const TOTP: &str = "123456";
 
@@ -109,6 +109,18 @@ async fn control(
                 ),
             }
         }
+        // plays the engine of the broker: writes an event into the audit trail as the engine does after a tool call
+        (&Method::POST, "/audit") => match ctl
+            .client
+            .call::<Value>("audit", json!({"event": body}))
+            .await
+        {
+            Ok(_) => reply(StatusCode::OK, &json!({"ok": true})),
+            Err(e) => reply(
+                StatusCode::OK,
+                &json!({"ok": false, "error": format!("{e:?}")}),
+            ),
+        },
         (&Method::POST, "/quit") => {
             ctl.quit.notify_one();
             reply(StatusCode::OK, &json!({"result": "ok"}))
@@ -129,7 +141,11 @@ async fn main() {
         .and_then(|v| v.parse::<u64>().ok())
         .unwrap_or(120);
 
-    let (fake, acct) = fake_with_data().await;
+    let (fake, acct) = if flag("--demo") {
+        fake_demo().await
+    } else {
+        fake_with_data().await
+    };
     if !flag("--no-2fa") {
         fake.st().totp_code = Some(TOTP.to_string());
     }

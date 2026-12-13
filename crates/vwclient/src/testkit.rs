@@ -715,6 +715,33 @@ pub async fn fake_with_data() -> (Fake, Arc<Account>) {
     (f, a)
 }
 
+/// Fake with a small, tidy set of made-up items for screenshots and demos (`dev_stack --demo`). The values are
+/// obviously fake and exist only inside the fake server.
+pub async fn fake_demo() -> (Fake, Arc<Account>) {
+    let acct = Account::new(
+        "maria@example.com",
+        "demo-vault-pw",
+        KdfParams::pbkdf2(5000),
+    );
+    let f = Fake::start(acct).await;
+    let a = Arc::clone(&f.acct);
+    // no address in the item: every use is a question (the card offers "always" for the host of the request)
+    f.add_item(&Item {
+        user: "maria".into(),
+        ..Item::login("GitHub token", "ghp_demo_not_a_real_token")
+    });
+    f.add_item(&Item {
+        uris: vec!["https://staging.example.com".into()],
+        user: "deploy-bot".into(),
+        ..Item::login("Staging API", "staging-demo-secret")
+    });
+    f.add_item(&Item {
+        user: "ci".into(),
+        ..Item::login("CI deploy key", "deploy-demo-key")
+    });
+    (f, a)
+}
+
 pub async fn unlock_sync(f: &Fake, a: &Account) -> Client {
     let c = f.client();
     c.unlock(a.creds()).await.expect("unlock");

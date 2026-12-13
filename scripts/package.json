@@ -1,0 +1,12 @@
+{
+  "name": "vaultwarden-mcp-broker-scripts",
+  "private": true,
+  "type": "module",
+  "description": "Tools that retake the images of README.md (screenshots, social preview). Playwright comes from ../ui.",
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "sharp": "0.34.5"
+  }
+}

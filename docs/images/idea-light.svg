@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1220" height="460" viewBox="0 0 1220 460" role="img" aria-label="The agent writes a placeholder; the broker substitutes the value outside the model and scrubs the answer">
+<title>The agent writes a placeholder; the broker substitutes the value outside the model and scrubs the answer</title>
+
+  <text x="175" y="40" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#52606D" text-anchor="middle" letter-spacing="1.5">THE MODEL’S SIDE</text>
+  <text x="605" y="40" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#0F7F8C" text-anchor="middle" letter-spacing="1.5">THE BROKER, OUTSIDE THE MODEL</text>
+  <text x="1040" y="40" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#52606D" text-anchor="middle" letter-spacing="1.5">THE SERVICE</text>
+  <rect x="20" y="60" width="310" height="330" rx="18" fill="#FFFFFF" stroke="#C5D3D9" stroke-width="1.5"/>
+  <text x="44" y="98" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="19" font-weight="700" fill="#1F2933" text-anchor="start">Agent</text>
+  <text x="44" y="122" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#52606D" text-anchor="start">writes a placeholder, not a password</text>
+  <rect x="44" y="140" width="262" height="112" rx="12" fill="#EEF3F5" stroke="none" stroke-width="1.5"/>
+  <text x="60" y="168" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14" font-weight="700" fill="#0F7F8C" text-anchor="start">http_request</text>
+  <text x="60" y="192" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" font-weight="400" fill="#1F2933" text-anchor="start">GET api.github.com/user</text>
+  <text x="60" y="214" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" font-weight="400" fill="#1F2933" text-anchor="start">Authorization: Bearer</text>
+  <text x="60" y="236" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14" font-weight="700" fill="#0F7F8C" text-anchor="start">{{vw:GitHub token}}</text>
+  <text x="44" y="288" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="400" fill="#52606D" text-anchor="start">Sees back:</text>
+  <rect x="44" y="298" width="262" height="62" rx="12" fill="#EEF3F5" stroke="none" stroke-width="1.5"/>
+  <text x="58" y="324" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="12" font-weight="400" fill="#1F2933" text-anchor="start">200 OK {"token": "[REDACTED:</text>
+  <text x="58" y="345" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="12" font-weight="400" fill="#1F2933" text-anchor="start">GitHub token:password]"}</text>
+
+  <rect x="420" y="60" width="370" height="330" rx="18" fill="#E0F4F6" stroke="#2BC6D1" stroke-width="2"/>
+  <text x="470" y="98" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="19" font-weight="700" fill="#1F2933" text-anchor="start">Broker</text>
+  
+  <circle cx="470" cy="146" r="16" fill="#0F7F8C"/>
+  <text x="470" y="152" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#FFFFFF" text-anchor="middle">1</text>
+  <text x="498" y="144" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#1F2933" text-anchor="start">Look up the item</text>
+  <text x="498" y="166" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="400" fill="#52606D" text-anchor="start">exact name, in the unlocked vault</text>
+  
+  <circle cx="470" cy="206" r="16" fill="#0F7F8C"/>
+  <text x="470" y="212" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#FFFFFF" text-anchor="middle">2</text>
+  <text x="498" y="204" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#1F2933" text-anchor="start">Check or ask you</text>
+  <text x="498" y="226" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="400" fill="#52606D" text-anchor="start">item’s address, or a click in the window</text>
+  
+  <circle cx="470" cy="266" r="16" fill="#0F7F8C"/>
+  <text x="470" y="272" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#FFFFFF" text-anchor="middle">3</text>
+  <text x="498" y="264" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#1F2933" text-anchor="start">Substitute at the last step</text>
+  <text x="498" y="286" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="400" fill="#52606D" text-anchor="start">into the request, env or file</text>
+  
+  <circle cx="470" cy="326" r="16" fill="#0F7F8C"/>
+  <text x="470" y="332" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#FFFFFF" text-anchor="middle">4</text>
+  <text x="498" y="324" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#1F2933" text-anchor="start">Scrub the answer</text>
+  <text x="498" y="346" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="400" fill="#52606D" text-anchor="start">~40 encodings of the value removed</text>
+
+  <rect x="880" y="60" width="320" height="330" rx="18" fill="#FFFFFF" stroke="#C5D3D9" stroke-width="1.5"/>
+  <text x="904" y="98" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="19" font-weight="700" fill="#1F2933" text-anchor="start">api.github.com</text>
+  <text x="904" y="122" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#52606D" text-anchor="start">receives the real value</text>
+  <rect x="904" y="140" width="272" height="112" rx="12" fill="#EEF3F5" stroke="none" stroke-width="1.5"/>
+  <text x="920" y="168" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14" font-weight="700" fill="#0F7F8C" text-anchor="start">GET /user</text>
+  <text x="920" y="192" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" font-weight="400" fill="#1F2933" text-anchor="start">Authorization: Bearer</text>
+  <rect x="916" y="204" width="248" height="34" rx="8" fill="#FDECEE" stroke="#F1B5BC" stroke-width="1.5"/>
+  <text x="1040" y="227" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14" font-weight="700" fill="#C62F3E" text-anchor="middle">ghp_9xK2m4Qz7vB1…</text>
+  <text x="904" y="288" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#C62F3E" text-anchor="start">The value exists only here</text>
+  <text x="904" y="310" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="400" fill="#52606D" text-anchor="start">and inside the broker.</text>
+
+  <line x1="375" y1="52" x2="375" y2="400" stroke="#52606D" stroke-width="1.5" stroke-dasharray="3 6" opacity="0.7"/>
+  <path d="M330 190 H408" stroke="#0F7F8C" stroke-width="3.5" fill="none" stroke-linecap="round"/><polygon points="420,190 408,183 408,197" fill="#0F7F8C"/>
+  <path d="M790 190 H868" stroke="#C62F3E" stroke-width="3.5" fill="none" stroke-linecap="round"/><polygon points="880,190 868,183 868,197" fill="#C62F3E"/>
+  <path d="M880 340 H802" stroke="#C62F3E" stroke-width="3.5" fill="none" stroke-linecap="round"/><polygon points="790,340 802,333 802,347" fill="#C62F3E"/>
+  <path d="M420 340 H342" stroke="#0F7F8C" stroke-width="3.5" fill="none" stroke-linecap="round"/><polygon points="330,340 342,333 342,347" fill="#0F7F8C"/>
+  <text x="375" y="176" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#0F7F8C" text-anchor="middle">placeholder</text>
+  <text x="835" y="176" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#C62F3E" text-anchor="middle">value</text>
+  <text x="835" y="366" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#C62F3E" text-anchor="middle">answer</text>
+  <text x="375" y="366" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#0F7F8C" text-anchor="middle">scrubbed</text>
+  <text x="610" y="432" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="17" font-weight="400" fill="#52606D" text-anchor="middle">The value never enters the model’s context, the transcript, the logs or the audit trail.</text>
+</svg>

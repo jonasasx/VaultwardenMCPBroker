@@ -1,37 +1,331 @@
-# vaultwarden-mcp-broker
+<div align="center">
 
-An MCP broker for [Vaultwarden](https://github.com/dani-garcia/vaultwarden) (and other Bitwarden-compatible servers). AI agents such as Claude Code, Codex, Qwen Code and [Agent Hub](https://github.com/jonasasx/agent-hub) sessions use passwords and tokens from your vault without ever seeing them.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/banner-dark.svg">
+  <img alt="vaultwarden-mcp-broker: AI agents use the passwords and tokens from your vault without ever seeing them" src="docs/images/banner-light.svg" width="880">
+</picture>
 
-## Why
+[![ci](https://github.com/jonasasx/vaultwarden-mcp-broker/actions/workflows/ci.yml/badge.svg)](https://github.com/jonasasx/vaultwarden-mcp-broker/actions/workflows/ci.yml)
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-0F7F8C)](#license)
+[![Release](https://img.shields.io/github/v/release/jonasasx/vaultwarden-mcp-broker?include_prereleases&color=0F7F8C)](https://github.com/jonasasx/vaultwarden-mcp-broker/releases)
+[![Platform: Windows](https://img.shields.io/badge/platform-Windows%20(Linux%20and%20macOS%20in%20progress)-555)](#status-and-limitations)
+[![MCP](https://img.shields.io/badge/MCP-server-2BC6D1)](https://modelcontextprotocol.io)
 
-An agent that needs a password usually gets it pasted into the chat, an environment variable or a file. From then on the value sits in transcripts, logs and tool output. The broker keeps the value out of the agent's reach: the agent writes a placeholder, the broker substitutes the real value at the last moment and scrubs it from whatever comes back.
+[**Download**](https://github.com/jonasasx/vaultwarden-mcp-broker/releases) &nbsp;&middot;&nbsp; [**Quick start**](#quick-start-windows) &nbsp;&middot;&nbsp; [**Documentation**](docs/README.md) &nbsp;&middot;&nbsp; [**Security model**](#why-you-can-trust-it)
 
-## How it works
+</div>
 
-1. You unlock your vault once in the broker's local window (or in a terminal on a machine without a screen). The broker talks to the Vaultwarden server itself; there is no `bw` CLI involved.
-2. The broker registers itself with your agents as an MCP server named `vaultwarden-mcp-broker`, with three tools: `http_request`, `exec` and `write_file`.
-3. The agent writes a placeholder instead of a secret: `{{vw:item}}` (the password of the item) or `{{vw:item:field}}` (`username`, `totp`, `notes`, `uri` or a custom field).
-4. The broker looks the item up by exact name and asks you in the window: allow once, deny, or (for requests to a site) always.
-5. A request goes only to the host named in the item's URI. The value is placed into the request, the command's environment or the file at the last step.
-6. Everything that comes back (the response, the command output and stderr) is scrubbed of the value in about forty encodings (percent, base64, hex, JSON, reversed and others) before the agent sees it.
-7. Every use is written to a local audit log without values.
-8. The key is stored under OS protection (DPAPI on Windows) for the period you choose and is wiped when it ends or when you lock the vault.
-9. A background daemon holds the unlocked vault; the MCP clients that agents start are thin and never get the master password or the vault key.
-10. Other MCP servers (for example Playwright) can be wrapped, so that placeholders in their arguments are substituted and their output is scrubbed.
+**vaultwarden-mcp-broker** lets AI agents (Claude Code, Codex, Qwen Code, [Agent Hub](https://github.com/jonasasx/agent-hub) sessions) use the passwords and tokens from your [Vaultwarden](https://github.com/dani-garcia/vaultwarden) vault. The agent writes a placeholder such as `{{vw:GitHub token}}`. The broker, a local program on your machine, puts the real value into the request at the last step, asks you when it matters, and removes the value from whatever comes back. The password never enters the model's context, the transcript or the logs.
 
-## Works with Claude Code, Codex, Qwen Code and Agent Hub
+- **One small binary, no `bw` CLI.** It speaks the Bitwarden protocol itself and works with your own vault: no service account, no API key.
+- **You stay in control.** Commands, file writes and items without an address wait for your click, with the exact request on the card.
+- **Honest about its limits.** It stops mistakes and prompt injection. It does not stop a hostile program running as you; [the list is below](#what-it-does-not-protect-against).
 
-The installer connects Claude Code, Codex and Qwen Code through the official `mcp add` command of each. [Agent Hub](https://github.com/jonasasx/agent-hub), an open-source hub for agent sessions on all of your machines, adds an MCP server to its registry only after a person confirms it in the hub, so the broker cannot connect it by itself. The window and `agents connect agent-hub` show the ready entry to add and read from the hub's registry cache on the machine whether the broker is listed; they never write to the hub. Details and limits: [docs/agent-hub.md](docs/agent-hub.md).
+## The problem
+
+An agent that needs a password usually gets it pasted into the chat, an environment variable or a file. From then on the value sits in the transcript, in logs, in tool output and in shell history, and it stays there after the task is done.
+
+<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/problem-dark.svg">
+  <img alt="A password pasted to an agent is copied into the chat transcript, session logs, tool output, and files or shell history" src="docs/images/problem-light.svg" width="860">
+</picture>
+</p>
+
+## The idea
+
+The agent never holds the secret. It holds a name for it.
+
+<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/idea-dark.svg">
+  <img alt="The agent writes a placeholder; the broker looks up the item, checks or asks, substitutes the value outside the model and scrubs the answer" src="docs/images/idea-light.svg" width="900">
+</picture>
+</p>
+
+```text
+You     Check which issues are assigned to me on GitHub.
+Agent   http_request  GET https://api.github.com/issues
+                      Authorization: Bearer {{vw:GitHub token}}
+Broker  asks you in its window: "Claude Code asks to send a request to api.github.com
+        with your password «GitHub token»".   You click: Allow once.
+Agent   gets: 200 OK, the list of issues. The token is not in the reply, and an echo of it
+        would read [REDACTED:GitHub token:password].
+```
+
+Placeholders: `{{vw:item}}` is the item's password; `{{vw:item:field}}` is `username`, `totp` (the current one-time code), `notes`, `uri` or a custom field. The agent has three tools: `http_request` (instead of `curl`), `exec` (a command that needs a secret, which becomes an environment variable of that command only) and `write_file` (a `.env` or a config with a secret).
+
+## What it looks like
+
+The window is a page served by the local daemon on `127.0.0.1`. The screenshots come from a demo stand with a fake vault and made-up items (`scripts/screenshots.mjs`). **The interface language is Russian for now; an English interface is planned.** Labels are explained in [docs/ui-glossary.md](docs/ui-glossary.md).
+
+**An agent asks to use a token.** The card shows who, which item, where and what exactly, with a five-minute timer. "Always allow" is offered for this site only.
+
+<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/ui/request-dark-desktop.png">
+  <img alt="Approval card: Claude Code asks to send a request to api.github.com with the password of the item GitHub token; buttons Allow once, Deny, Always allow for api.github.com" src="docs/images/ui/request-light-desktop.png" width="880">
+</picture>
+</p>
+
+**Warnings are written out in the card.** On the left, the agent calls itself Codex, but the broker found Claude Code running, and the request is a command, so there is no "Always allow". On the right, the request goes to an address that is not the item's own (possible only with the address binding switched off, which the window flags as "Protection weakened"). The window works on a phone-sized screen too.
+
+<table>
+<tr>
+<td align="center" width="50%">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/ui/request-warning-dark-mobile.png">
+  <img alt="Approval card with a yellow warning: the agent introduced itself as Codex, but the process found is Claude Code; the request is a command" src="docs/images/ui/request-warning-light-mobile.png" width="300">
+</picture>
+</td>
+<td align="center" width="50%">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/ui/request-address-dark-mobile.png">
+  <img alt="Approval card with a yellow warning: the request address example.com does not match the item address staging.example.com" src="docs/images/ui/request-address-light-mobile.png" width="300">
+</picture>
+</td>
+</tr>
+</table>
+
+<details>
+<summary><b>More screens</b>: first run, second factor, the journal, permissions, settings</summary>
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+**First run.** One form: the address of your vault, e-mail, vault password, and how long not to ask again.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/ui/wizard-dark-desktop.png">
+  <img alt="First-run wizard: vault address, e-mail, vault password and retention period" src="docs/images/ui/wizard-light-desktop.png" width="100%">
+</picture>
+
+</td>
+<td width="50%" valign="top">
+
+**Second factor.** The authenticator and e-mail codes are supported.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/ui/two-factor-dark-desktop.png">
+  <img alt="Verification code form" src="docs/images/ui/two-factor-light-desktop.png" width="100%">
+</picture>
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+**The journal.** Who used which item, where, and what was decided. No values.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/ui/journal-dark-desktop.png">
+  <img alt="Audit journal with filters and a table of agent requests and decisions" src="docs/images/ui/journal-light-desktop.png" width="100%">
+</picture>
+
+</td>
+<td width="50%" valign="top">
+
+**Permissions.** Every "Always allow" in one list, revocable.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/ui/permissions-dark-desktop.png">
+  <img alt="List of Always allow decisions with a revoke button" src="docs/images/ui/permissions-light-desktop.png" width="100%">
+</picture>
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+**Settings.** Retention period, protections, signals, connected agents.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/ui/settings-dark-desktop.png">
+  <img alt="Settings page" src="docs/images/ui/settings-light-desktop.png" width="100%">
+</picture>
+
+</td>
+<td></td>
+</tr>
+</table>
+
+</details>
+
+## Features
+
+| | |
+|---|---|
+| 🌐 **HTTP, commands, files** | Placeholders work in `http_request` (URL, headers, body, Basic auth), in `exec` and in `write_file`. |
+| ✅ **Confirmations with context** | The card shows the method and path, the command or the file, the agent and a timer. Answers: once, deny, always (for a site only). |
+| 🎯 **Bound to the item's address** | A token goes only to the host in the item's URI. A request elsewhere is refused. Redirects drop the credentials. |
+| 🧼 **Output scrubbing** | The response, command output and stderr lose the value in about 40 encodings (percent, base64, hex, JSON, reversed and others). |
+| ⏱️ **Key lifetime you choose** | 1 to 30 days, or until restart. The key sits under OS protection and is wiped at the end or on "Lock now". |
+| 🧾 **Journal without values** | Every use is logged: who, which item, where, what was decided. Kept 90 days, filterable, CSV export. |
+| 🖥️ **Machines without a screen** | `unlock`, `watch`, `approve` and `log` in a terminal over SSH. A bell and a card in tmux. |
+| 🔑 **Send the key, not the password** | `send` moves the unlocked state to a remote machine over `ssh`, protected by a one-time 8-digit code. |
+| 🔌 **Wraps other MCP servers** | Playwright and others get placeholders substituted in their arguments and their output scrubbed. |
+| 🤝 **Several agents** | Claude Code, Codex and Qwen Code are connected by the installer; Agent Hub is added by hand in the hub. |
+| 🪟 **Windows today** | Built, tested and checked by hand on Windows. Linux and macOS are being ported ([status](#status-and-limitations)). |
+| 📦 **One binary** | Rust, no runtime. Installs per user, without administrator rights. |
+
+## Architecture
+
+```mermaid
+flowchart LR
+    agent["Agent<br/>Claude Code, Codex, Qwen Code,<br/>Agent Hub: writes placeholders"]
+
+    subgraph proc["Thin client, started by the agent"]
+        mcp["broker mcp<br/>http_request, exec, write_file<br/>substitutes and scrubs"]
+        wrap["broker wrap<br/>for another MCP server"]
+    end
+
+    target["Target<br/>HTTPS API, command, file"]
+    other["Other MCP server<br/>for example Playwright"]
+
+    subgraph daemon["Daemon: one per user, holds the unlocked vault"]
+        gate["Policy gate<br/>address binding, approvals"]
+        vault["Vault key<br/>OS-protected, time-limited"]
+        audit[("Audit log<br/>no values")]
+    end
+
+    vw["Vaultwarden server<br/>end-to-end encrypted"]
+    ui["Management window<br/>browser on 127.0.0.1<br/>or terminal: unlock, watch"]
+    remote["Daemon on a machine<br/>without a screen"]
+
+    agent -->|"stdio MCP"| mcp
+    agent -->|"stdio MCP"| wrap
+    mcp -->|"value of one field,<br/>after the check"| target
+    wrap --> other
+    mcp <-->|"IPC"| gate
+    wrap <-->|"IPC"| gate
+    gate --> vault
+    gate --> audit
+    vault <-->|"sync, no bw CLI"| vw
+    ui <-->|"you answer requests"| gate
+    vault -. "send / receive over ssh:<br/>the key, not the password" .-> remote
+```
+
+The MCP clients that agents start are thin. They never receive the vault password or the vault key; the daemon gives a client the value of one field of one item, and only after the client check and the policy gate. More: [docs/daemon.md](docs/daemon.md).
+
+### One call, step by step
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant A as Agent (model)
+    participant C as Broker client
+    participant D as Daemon
+    actor U as You
+    participant S as Target service
+
+    A->>C: http_request with {{vw:GitHub token}}
+    Note over A,C: only the placeholder exists here
+    C->>D: resolve: item, field, address, what exactly
+    Note over D,U: a request to the item's own address needs no click,<br/>to another address it is refused
+    D->>U: card in the window or in the terminal (no values)
+    U-->>D: Allow once
+    D-->>C: the value of that one field
+    rect rgba(43, 198, 209, 0.18)
+        Note over C,S: the value exists here, and only here
+        C->>S: GET /user with the real token
+        S-->>C: response, which may echo the token
+    end
+    C->>C: scrub about 40 encodings of the value
+    C-->>A: response with [REDACTED:GitHub token:password]
+    D->>D: audit entry: who, what, where, decision
+```
+
+## Why you can trust it
+
+Trust here means checkable claims, not a promise. The design, the threat model and the accepted risks are written down in [docs/daemon.md](docs/daemon.md); the code is small enough to read.
+
+| What is protected | How | The limit |
+|---|---|---|
+| The value in the model's context, transcripts, logs | Placeholders in, scrubbing out (~40 encodings, plus fuzzy matches for long values) | Scrubbing catches mistakes and accidental leaks. A command that is allowed to run can transform the value (ROT13, base32) and slip it past |
+| Sending a token to the wrong host | Binding to the item's URI: scheme, host and port; subdomains only with `*.`; no `https` to `http` downgrade; private ranges and cloud metadata blocked; redirects drop credentials | A request to the right host may use any method, including `DELETE`. Items without an address, or with binding off, ask instead |
+| Use without your knowledge | Commands, files and wrapped tools always ask; "Always allow" exists only for a site; a card shows what exactly will run | You have to read the card |
+| The vault password and key | Only the daemon holds them; the password is never saved; the key is stored under OS protection (DPAPI) for the period you choose | While unlocked, the key lives in the daemon's memory |
+| The window and approvals | The window opens only for a human: a caller with an agent among its parent processes is refused. The session lives in the tab's memory, not in a cookie | The process chain is a hint. A hostile process of the same user can get around it |
+| Updates and downloads | SHA-256 and attestation for each release; updates verified with an Ed25519 signed manifest ([docs/releasing.md](docs/releasing.md)) | The automatic update flow is not finished; binaries are not code-signed yet |
+| Secrets in code and tests | Zeroizing types that print `[REDACTED]`; `vwclient` forbids `unsafe`; no real secrets in the repository; tests run against a fake Vaultwarden | |
+
+### What it does not protect against
+
+- **An agent that is actively hostile and runs as the same operating-system user.** It can read your files, start its own tools and click in your session. What would change that is a second factor outside the OS (Windows Hello, a hardware key). It is not implemented.
+- **A command you allowed.** "Allow once" for `exec` or `write_file` reveals the value to that command.
+- **No independent security audit yet.** Findings are welcome: see [SECURITY.md](SECURITY.md).
+- **No code signing yet.** Windows SmartScreen asks for confirmation; verify the checksum.
+- **A copy of the saved key** taken before you lock stays valid until the retention period ends or the server revokes the session.
+
+## How it compares
+
+| | Paste the secret into the chat | Env var, or `bw` in the agent's shell | Password-manager MCP that returns values | **This project** |
+|---|---|---|---|---|
+| Value reaches the model's context | Yes | Yes, if the agent prints the variable or the command output | Yes: the value is the tool result | No: the agent holds a placeholder |
+| A person confirms the use | No | No | Only the agent client's own tool prompt | Yes, for commands, files and unbound items |
+| Bound to the service's address | No | No | Usually not | Yes, to the item's URI |
+| Output is scrubbed | No | No | No | Yes, ~40 encodings |
+| Local audit of each use | No | No | Depends on the server | Yes, without values |
+| Works with your own vault, no service account | Not applicable | Yes, but the session key sits in the agent's environment | Varies: some need a service account or an API key | Yes: you unlock with your own login |
+
+This describes how each approach generally works; individual tools differ. The broker is also not magic: see the limits above.
 
 ## Quick start (Windows)
 
-1. Download `vaultwarden-mcp-broker-windows-x64.exe` from the [releases page](https://github.com/jonasasx/vaultwarden-mcp-broker/releases). The file is not code-signed yet, so Windows SmartScreen asks for confirmation. Check the release's checksum and attestation as described in [docs/releasing.md](docs/releasing.md#verifying-a-download).
-2. Double-click it, or run it with the `setup` argument. It installs for the current user without administrator rights: copies itself to `%LOCALAPPDATA%\Programs\vaultwarden-mcp-broker`, starts the daemon, adds autostart and a Start menu shortcut, and connects the agents it finds. `setup --dry-run` prints the plan and changes nothing.
-3. A page opens in your browser. Enter the address of your vault (for example `https://vault.example.com`), your e-mail and your master password. A second factor code is requested if your account has one. The master password goes only to your server.
-4. Restart your agents so that they pick up the new MCP server.
-5. Ask an agent to use a password from the vault, for example: "call `https://api.example.com/v1/me` with the token from the item `Example API`". The agent sends `Authorization: Bearer {{vw:Example API:token}}`; the broker shows you a request card; after you click "Allow once" the request goes out and the agent receives the response with the token scrubbed.
+1. Download `vaultwarden-mcp-broker-windows-x64.exe` from the [releases page](https://github.com/jonasasx/vaultwarden-mcp-broker/releases) and check its checksum and attestation ([how](docs/releasing.md#verifying-a-download)). The file is not code-signed yet, so SmartScreen asks for confirmation.
+2. Double-click it, or run it with `setup`. It installs for the current user without administrator rights, starts the daemon, adds autostart and a Start menu shortcut, and connects the agents it finds. `setup --dry-run` prints the plan and changes nothing.
+3. A page opens in your browser. Enter the address of your vault, your e-mail and the vault password. The password goes only to your server.
+4. Restart your agents so that they pick up the MCP server `vaultwarden-mcp-broker`.
+5. Ask an agent to use a password from the vault, for example: "call `https://api.example.com/v1/me` with the token from the item `Example API`". Answer the card, if one appears.
 
-On a machine without a screen use the terminal commands (`unlock`, `watch`, `send`, `receive`, ...): see [docs/cli.md](docs/cli.md). How the daemon, the window and the policy work: [docs/daemon.md](docs/daemon.md). Releases, signing and updates: [docs/releasing.md](docs/releasing.md).
+An item that has an address (its "Website" field) is used without a click for requests to that address and refused for any other. An item without an address asks every time. Add the address to the item when you want hands-off use.
+
+<details>
+<summary><b>On a machine without a screen</b> (SSH, a server)</summary>
+
+Everything the window does is available in a terminal: unlock, answer requests, the journal, settings. `watch` rings a bell and shows each request as a card; keep it in a tmux window. The commands refuse to run from inside an agent's process, by design. Texts in the terminal are Russian for now; the keys are the Russian letters `о`, `в`, `з`, `п` (once, always, deny, skip).
+
+<p align="center"><img alt="Terminal: vaultwarden-mcp-broker watch shows a request card for the item GitHub token; the person answers once; a second request to run a command is denied" src="docs/images/terminal-watch.svg" width="720"></p>
+
+```text
+vaultwarden-mcp-broker setup        # on the server: installs, connects the agent, opens no window
+vaultwarden-mcp-broker unlock       # asks for the address, e-mail, vault password, 2FA code, retention
+vaultwarden-mcp-broker watch        # the queue of requests
+vaultwarden-mcp-broker send me@server --days 3   # or unlock on your laptop and send the key
+```
+
+`send` runs `receive` on the server over `ssh`. The server prints an 8-digit code; you type it on the laptop. The key travels encrypted with a key derived from that code (Argon2id, AES-256-GCM); the vault password is not transferred. Details and the residual risks: [docs/cli.md](docs/cli.md).
+
+<p align="center"><img alt="Terminal: vaultwarden-mcp-broker unlock asks for the vault address, e-mail, retention period and the vault password, then reports Unlocked until a date" src="docs/images/terminal-unlock.svg" width="720"></p>
+
+</details>
+
+<details>
+<summary><b>Wrap another MCP server</b> (for example the browser tools of an agent)</summary>
+
+`vaultwarden-mcp-broker agents wrap claude-code:playwright` puts the broker in front of that server. Placeholders in the arguments of its tools are substituted, and everything it returns is scrubbed; the agent can then fill a login form with `{{vw:Staging API:password}}` without seeing the password. `agents wrap` without an argument lists the candidates, `agents unwrap <agent:server|all>` restores them. It is off by default. A wrapped tool always asks, and "Always allow" is not offered for it. Details: [docs/install.md](docs/install.md).
+
+</details>
+
+<details>
+<summary><b>FAQ</b></summary>
+
+**Does the agent ever see my password?** Not through the broker's tools: the agent writes a placeholder and receives scrubbed output. The agent's own shell is a different matter: an agent that can run commands as you can also read your files. The broker removes the *need* to hand secrets to the model; it does not sandbox the agent.
+
+**What happens if the agent is prompt-injected?** It can ask for any item by name, but a request to a host that is not the item's address is refused, a command or file write shows you exactly what will run, and "Always allow" is not offered for them. You are the check, and the card is made for that. A confirmed command can still leak the value.
+
+**Which Vaultwarden versions work?** Tested against Vaultwarden 1.37.x, including live tests against 1.37.5. Other versions are not tested.
+
+**Does it work with Bitwarden cloud or the official Bitwarden server?** Not tested. The protocol is the same family, so it may work; do not rely on it. SSO login, WebAuthn, Duo and YubiKey second factors are not supported; TOTP and e-mail codes are.
+
+**Does it write to my vault?** No. It reads and decrypts items; there is no write path.
+
+**Where is the key kept, and for how long?** In the daemon's memory and, if you choose a period, in an encrypted file under OS protection (DPAPI on Windows). 1 to 30 days or until restart; "Lock now" wipes it at once. The vault password itself is never stored.
+
+**Can I use it on Linux or macOS?** It compiles, but those code paths are not finished; see the status below.
+
+</details>
 
 ## Status and limitations
 
@@ -39,19 +333,37 @@ On a machine without a screen use the terminal commands (`unlock`, `watch`, `sen
 - Binaries are not code-signed yet. Updates are meant to be verified with an Ed25519 signed manifest; the automatic update flow in the client is not finished.
 - Tested against Vaultwarden 1.37.x. Other Bitwarden-compatible servers may work. Not supported: WebAuthn, Duo and YubiKey second factors, SSO login, writing to the vault.
 - The Agent Hub integration is tested against a fake hub directory and registry cache, not against a running hub.
-- The documentation is currently in Russian; an English translation is planned.
+- The interface and the terminal messages are in Russian; an English translation is planned. The documentation is in English.
 - The project is young and has had no independent security audit.
 
-## Security model
+## Roadmap
 
-The broker keeps secrets away from an agent that behaves normally or is misled by a prompt: values never reach the model's context, tool results, logs or the audit trail, and requests are bound to the host of the vault item. It does not defend against an agent that is actively hostile and runs as the same operating-system user. Such a process can read the files of the same user, start its own tools and click in the same session, so anything that relies only on the OS account can be bypassed. What would change that is a second factor outside the OS (for example Windows Hello or a hardware key), which is not implemented yet.
+- [ ] Linux and macOS support (in progress)
+- [ ] English interface
+- [ ] Automatic updates verified with the signed manifest
+- [ ] Code signing of Windows binaries
+- [ ] A second factor outside the OS for confirmations (Windows Hello or a hardware key)
 
-Known limits, accepted decisions and the threat model are listed in [docs/daemon.md](docs/daemon.md). To report a vulnerability see [SECURITY.md](SECURITY.md).
+## Documentation
 
-## Building from source
+| | |
+|---|---|
+| [User guide](docs/user-guide.md) | Install, connect the vault and the agents, answer requests, troubleshooting |
+| [Terminal mode](docs/cli.md) | Commands for machines without a screen, the key transfer scheme |
+| [Daemon and threat model](docs/daemon.md) | Key lifetime, policy gate, approvals, known limits |
+| [Install and uninstall](docs/install.md) | What the installer writes and changes, agents, wrapping |
+| [Releasing](docs/releasing.md) | How a release is built, signed and verified |
+| [Agent Hub](docs/agent-hub.md) | Using the broker from Agent Hub |
+| [All documents](docs/README.md) | Engine, client, window API, glossary |
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). In short: `cd ui && npm ci && npm run build`, then `cargo build --release --locked -p broker`.
+## Contributing
+
+Bug reports, questions and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). Build from source: `cd ui && npm ci && npm run build`, then `cargo build --release --locked -p broker`. For a security problem, do not open a public issue: see [SECURITY.md](SECURITY.md). The map of the code for people and for coding agents is in [AGENTS.md](AGENTS.md).
 
 ## License
 
 Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
+
+## Acknowledgements
+
+[Vaultwarden](https://github.com/dani-garcia/vaultwarden) and [Bitwarden](https://bitwarden.com), whose open protocol makes this possible; the official Bitwarden SDK test vectors that keep the client honest; the [RustCrypto](https://github.com/RustCrypto) crates for AES, HMAC, PBKDF2, Argon2 and RSA; [Model Context Protocol](https://modelcontextprotocol.io); [Base UI](https://base-ui.com), [React](https://react.dev) and [Tailwind CSS](https://tailwindcss.com) for the window.

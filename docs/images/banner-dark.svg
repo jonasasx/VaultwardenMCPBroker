@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="320" viewBox="0 0 1280 320" role="img" aria-label="vaultwarden-mcp-broker: AI agents use the passwords and tokens from your vault without ever seeing them">
+<title>vaultwarden-mcp-broker: AI agents use the passwords and tokens from your vault without ever seeing them</title>
+
+  <defs><linearGradient id="bn-dark" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0B1D21"/><stop offset="1" stop-color="#0F3A41"/></linearGradient></defs>
+  <rect x="1" y="1" width="1278" height="318" rx="28" fill="url(#bn-dark)" stroke="#16424B" stroke-width="2"/>
+  <g transform="translate(56 56) scale(0.8125)">
+    <defs><linearGradient id="ic-dark" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2BC6D1"/><stop offset="1" stop-color="#0F7F8C"/></linearGradient></defs>
+    <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#ic-dark)"/>
+    <path d="M104 118V100a24 24 0 0 1 48 0v18" fill="none" stroke="#fff" stroke-width="20"/>
+    <rect x="68" y="118" width="120" height="88" rx="18" fill="#fff"/>
+    <circle cx="128" cy="152" r="12" fill="#0F7F8C"/>
+    <rect x="122" y="156" width="12" height="28" rx="5" fill="#0F7F8C"/>
+  </g>
+  <text x="300" y="136" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="46" font-weight="700" fill="#E6EDF3" text-anchor="start">vaultwarden-mcp-broker</text>
+  <text x="300" y="186" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="25" font-weight="400" fill="#9FB3BC" text-anchor="start">AI agents use the passwords and tokens</text>
+  <text x="300" y="220" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="25" font-weight="400" fill="#9FB3BC" text-anchor="start">from your vault without ever seeing them.</text>
+  <text x="300" y="266" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="17" font-weight="600" fill="#2BC6D1" text-anchor="start">Open source  ·  Rust  ·  MIT or Apache-2.0</text>
+  <rect x="880" y="70" width="340" height="56" rx="14" fill="#12262B" stroke="#27505A" stroke-width="1.5"/>
+  <text x="1050" y="105" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="20" font-weight="600" fill="#2BC6D1" text-anchor="middle">{{vw:GitHub token}}</text>
+  <line x1="1050" y1="134" x2="1050" y2="176" stroke="#2BC6D1" stroke-width="3" stroke-dasharray="2 7" stroke-linecap="round"/>
+  <polygon points="1050,186 1043,174 1057,174" fill="#2BC6D1"/>
+  <rect x="880" y="194" width="340" height="56" rx="14" fill="#12262B" stroke="#27505A" stroke-width="1.5"/>
+  <text x="1050" y="229" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="20" font-weight="600" fill="#E6EDF3" text-anchor="middle">Bearer ••••••••••••</text>
+  <text x="1050" y="280" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="15" font-weight="400" fill="#9FB3BC" text-anchor="middle">substituted outside the model</text>
+</svg>
