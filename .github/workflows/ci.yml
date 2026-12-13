@@ -138,7 +138,8 @@ jobs:
   # The window against the mock daemon (ui/mock/server.mjs) in a real browser: light and dark theme, 360 and 1280 px, axe.
   ui-e2e:
     name: ui e2e
-    runs-on: ubuntu-latest
+    # not ubuntu-latest: Playwright supports a fixed list of distributions, and `latest` moves to a newer one
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
