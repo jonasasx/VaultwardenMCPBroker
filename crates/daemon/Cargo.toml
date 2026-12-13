@@ -72,7 +72,16 @@ windows-sys = { version = "0.61", features = [
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
-keyring = { version = "3", default-features = false, features = ["apple-native", "async-secret-service", "tokio", "crypto-rust"] }
+
+# macOS: the login Keychain.
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", default-features = false, features = ["apple-native"] }
+
+# Linux: the Secret Service over D-Bus (zbus on async-io, not on tokio: a call from a Tokio worker thread does not panic)
+# and the kernel keyring of the user (headless sessions without D-Bus).
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3", default-features = false, features = ["async-secret-service", "crypto-rust"] }
+linux-keyutils = { version = "0.2", features = ["std"] }
 
 [dev-dependencies]
 daemon = { path = ".", features = ["dev-env"] }

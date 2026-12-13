@@ -74,8 +74,8 @@ fn bench_engine_tools() {
             .find_bash()
             .is_ok_and(|b| !cfg!(windows) || std::path::Path::new(&b).exists())
         {
-            let exec =
-                json!({"shell": "bash", "command": r#"true "{{vw:sample-item:token}}""#}).to_string();
+            let exec = json!({"shell": "bash", "command": r#"true "{{vw:sample-item:token}}""#})
+                .to_string();
             for _ in 0..3 {
                 x.engine.call_tool("exec", exec.as_bytes()).await;
             }

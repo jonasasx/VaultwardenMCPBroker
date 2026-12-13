@@ -92,9 +92,29 @@ pub const APPROVAL_HEADLESS_TEXT: &str = "Запрос ждёт ответа п�
 /// What `vaultwarden-mcp-broker open` says on a machine without a screen.
 pub const HEADLESS_TEXT: &str = "На этой машине нет экрана, окно открыть нельзя. Работайте из терминала: `vaultwarden-mcp-broker unlock` (пароль от хранилища), `vaultwarden-mcp-broker watch` (запросы агентов), `vaultwarden-mcp-broker status` (состояние)";
 
+/// Where the user finds the program by himself: the entry of the "Start" menu on Windows, of the menu of applications
+/// elsewhere (or the terminal command that every system has).
+#[cfg(windows)]
+pub const MENU_PATH: &str = "меню «Пуск» → «Vaultwarden MCP Broker»";
+/// Where the user finds the program by himself: the entry of the "Start" menu on Windows, of the menu of applications
+/// elsewhere (or the terminal command that every system has).
+#[cfg(not(windows))]
+pub const MENU_PATH: &str = "меню приложений → «Vaultwarden MCP Broker» или команда `vaultwarden-mcp-broker open` в терминале";
+
+/// "From the menu" in the sentence «Откройте «Vaultwarden MCP Broker» из меню …».
+#[cfg(windows)]
+pub const FROM_MENU: &str = "из меню «Пуск»";
+/// "From the menu" in the sentence «Откройте «Vaultwarden MCP Broker» из меню …».
+#[cfg(not(windows))]
+pub const FROM_MENU: &str = "из меню приложений";
+
 /// What an agent is told when it asks for the window (and what the user sees when an agent started the command).
+#[cfg(windows)]
 pub const WINDOW_FORBIDDEN_TEXT: &str =
     "Окно нужно открыть самому: меню «Пуск» → «Vaultwarden MCP Broker»";
+/// What an agent is told when it asks for the window (and what the user sees when an agent started the command).
+#[cfg(not(windows))]
+pub const WINDOW_FORBIDDEN_TEXT: &str = "Окно нужно открыть самому: меню приложений → «Vaultwarden MCP Broker» или команда `vaultwarden-mcp-broker open` в терминале";
 
 /// What the call does, as typed (placeholders unexpanded); the daemon shows it in the approval card and uses the
 /// scheme for the host binding. No value is ever in it.

@@ -27,10 +27,7 @@ async fn env_netrc_and_overwrite() {
     require_no_leak("answer", &text);
     let r: Value = serde_json::from_str(&text).unwrap();
     let got = std::fs::read(&p).unwrap();
-    assert_eq!(
-        got,
-        format!("TOKEN={T_TOKEN}\nUSER=test-user\n").as_bytes()
-    );
+    assert_eq!(got, format!("TOKEN={T_TOKEN}\nUSER=test-user\n").as_bytes());
     assert_eq!(r["bytes"], json!(got.len()));
     // the template holds placeholders: the hash of the content would be the hash of the secret (file hash)
     assert!(r.get("sha256").is_none(), "{text}");

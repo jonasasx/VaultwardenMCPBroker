@@ -39,6 +39,13 @@ fn lock_reason(r: &str) -> &'static str {
 
 // ---------------------------------------------------------------- status
 
+/// Where the user finds the shortcut of the program.
+#[cfg(windows)]
+const SHORTCUT_HINT: &str = "ярлыком «Vaultwarden MCP Broker» в меню «Пуск»";
+/// Where the user finds the shortcut of the program.
+#[cfg(not(windows))]
+const SHORTCUT_HINT: &str = "ярлыком «Vaultwarden MCP Broker» в меню приложений";
+
 /// `vaultwarden-mcp-broker status`.
 pub async fn status(client: &Arc<DaemonClient>, term: &mut dyn Term) -> i32 {
     let st = Style::new(term.color());
@@ -73,6 +80,16 @@ pub async fn status(client: &Arc<DaemonClient>, term: &mut dyn Term) -> i32 {
             o.push_str("Чтобы разблокировать: vaultwarden-mcp-broker unlock\n");
         }
     }
+    // the key of the saved session lives in the memory of the daemon: a restart of the daemon loses it
+    if s.get("key_store")
+        .and_then(|k| k.get("survives_restart"))
+        .and_then(Value::as_bool)
+        == Some(false)
+    {
+        o.push_str(
+            "Внимание: в системе нет хранилища ключей (Keychain, Secret Service, keyring ядра), ключ хранится только в памяти брокера. После перезапуска брокера пароль придётся ввести заново\n",
+        );
+    }
     if !s_of(&s, "server").is_empty() {
         o.push_str(&format!(
             "Сервер: {}, почта: {}\n",
@@ -98,9 +115,9 @@ pub async fn status(client: &Arc<DaemonClient>, term: &mut dyn Term) -> i32 {
     ));
     // the daemon runs in a session other than the one of the user at the console: it opens nothing by itself
     if !headless && mode.get("shows_ui").and_then(Value::as_bool) == Some(false) {
-        o.push_str(
-            "Брокер работает не в сессии пользователя за экраном: окно и уведомления сам не показывает. Откройте окно ярлыком «Vaultwarden MCP Broker» в меню «Пуск»\n",
-        );
+        o.push_str(&format!(
+            "Брокер работает не в сессии пользователя за экраном: окно и уведомления сам не показывает. Откройте окно {SHORTCUT_HINT}\n"
+        ));
     }
     let win = s.get("windows").cloned().unwrap_or(Value::Null);
     o.push_str(&format!(

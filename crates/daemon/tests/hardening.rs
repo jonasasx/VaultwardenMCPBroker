@@ -109,9 +109,17 @@ async fn window_access_open_window_is_refused_when_an_agent_is_a_parent() {
         matches!(&r, Err(CallError::Daemon(code)) if code == "window_forbidden"),
         "{r:?}"
     );
+    #[cfg(windows)]
     assert_eq!(
         message("window_forbidden"),
         "Окно нужно открыть самому: меню «Пуск» → «Vaultwarden MCP Broker»"
+    );
+    #[cfg(not(windows))]
+    assert!(
+        message("window_forbidden")
+            .starts_with("Окно нужно открыть самому: меню приложений → «Vaultwarden MCP Broker»"),
+        "{}",
+        message("window_forbidden")
     );
     assert_eq!(
         e.opener.count(),
@@ -984,18 +992,31 @@ fn daemon_environment_the_environment_of_a_daemon_started_by_a_client_is_a_short
 /// The real thing: the process the client starts as "the daemon" prints its environment.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn daemon_environment_a_started_daemon_really_gets_a_clean_environment() {
-    if !cfg!(windows) {
-        return;
-    }
     let dir = engine::testkit::tmp_dir();
     let out = dir.join("env.txt");
+    #[cfg(windows)]
+    let (endpoint, exe, args) = (
+        format!(r"\\.\pipe\sb-no-such-daemon-{}", std::process::id()),
+        r"C:\Windows\System32\cmd.exe",
+        vec![
+            "/D".to_string(),
+            "/C".into(),
+            format!("set > {}", out.display()),
+        ],
+    );
+    #[cfg(unix)]
+    let (endpoint, exe, args) = (
+        dir.join("no-such-daemon.sock").display().to_string(),
+        "/bin/sh",
+        vec!["-c".to_string(), format!("env > '{}'", out.display())],
+    );
     let c = DaemonClient::new(daemon::ClientConfig {
-        endpoint: format!(r"\\.\pipe\sb-no-such-daemon-{}", std::process::id()),
+        endpoint,
         client_hint: "t".into(),
         args: vec![],
         spawn: Some(daemon::SpawnSpec {
-            exe: r"C:\Windows\System32\cmd.exe".into(),
-            args: vec!["/D".into(), "/C".into(), format!("set > {}", out.display())],
+            exe: exe.into(),
+            args,
         }),
         start_wait: Duration::from_millis(1500),
     });
@@ -1025,6 +1046,7 @@ async fn daemon_environment_a_started_daemon_really_gets_a_clean_environment() {
             "{leaked} leaked: {names:?}"
         );
     }
+    #[cfg(windows)]
     assert!(names.contains(&"systemroot".to_string()), "{names:?}");
     assert!(names.contains(&"path".to_string()), "{names:?}");
 }

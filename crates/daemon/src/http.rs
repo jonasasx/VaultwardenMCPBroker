@@ -263,7 +263,10 @@ async fn handle(app: Arc<App>, port: u16, req: Request<Incoming>) -> Resp {
         return err(
             StatusCode::FORBIDDEN,
             "forbidden_host",
-            "Обращение по этому адресу не разрешено. Откройте «Vaultwarden MCP Broker» из меню «Пуск»",
+            &format!(
+                "Обращение по этому адресу не разрешено. Откройте «Vaultwarden MCP Broker» {}",
+                crate::proto::FROM_MENU
+            ),
         );
     }
     let method = req.method().clone();
@@ -336,7 +339,10 @@ async fn handle(app: Arc<App>, port: u16, req: Request<Incoming>) -> Resp {
             None => err(
                 StatusCode::UNAUTHORIZED,
                 "bad_token",
-                "Ссылка для входа недействительна или уже использована. Откройте «Vaultwarden MCP Broker» из меню «Пуск»",
+                &format!(
+                    "Ссылка для входа недействительна или уже использована. Откройте «Vaultwarden MCP Broker» {}",
+                    crate::proto::FROM_MENU
+                ),
             ),
         };
     }
@@ -349,7 +355,7 @@ async fn handle(app: Arc<App>, port: u16, req: Request<Incoming>) -> Resp {
         return err(
             StatusCode::UNAUTHORIZED,
             "unauthorized",
-            "Нужен вход. Откройте окно: меню «Пуск» → «Vaultwarden MCP Broker»",
+            &format!("Нужен вход. Откройте окно: {}", crate::proto::MENU_PATH),
         );
     };
 
@@ -547,6 +553,7 @@ fn status_json(app: &App, session: Option<&SessionInfo>) -> Value {
         "expires_at": v.expires_at,
         "retention_days": v.retention_days,
         "memory_only": v.memory_only,
+        "key_store": crate::protector::key_store_json(),
         "restore_pending": v.restore_pending,
         "server": v.server,
         "email": v.email,

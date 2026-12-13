@@ -126,7 +126,7 @@ pub(crate) async fn update(args: &[String], have_console: bool) -> i32 {
     let Some(from) = m.get("from").filter(|f| !f.is_empty()) else {
         return bad_flags(
             have_console,
-            "update: укажите файл: --from <vaultwarden-mcp-broker.exe>",
+            "update: укажите файл: --from <файл программы>",
         );
     };
     let cfg = match config(&m) {

@@ -1,9 +1,8 @@
 //! The installer end to end with the real binary: `setup`, the window API for agents, `update` over a running
 //! daemon, `uninstall` with and without `--purge`. Everything lives in a temporary directory: the program
 //! directory, the data directory, the profile with the fake CLIs of the agents, and a registry subtree under
-//! `HKCU\Software\vaultwarden-mcp-broker-test`. The real `Run`, `Uninstall` and the agents' configuration are not touched.
-
-#![cfg(windows)]
+//! `HKCU\Software\vaultwarden-mcp-broker-test` (on Linux and macOS: the directories of the sandbox, no `systemctl`,
+//! no `launchctl`). The real `Run`, `Uninstall`, autostart and the agents' configuration are not touched.
 
 mod common;
 
@@ -14,8 +13,22 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use common::broker;
+#[cfg(windows)]
 use installer::registry;
 use serde_json::{Value, json};
+
+/// Suffix of the program files.
+#[cfg(windows)]
+const EXE: &str = ".exe";
+#[cfg(not(windows))]
+const EXE: &str = "";
+
+/// What the setup and the removal report about the shortcut.
+#[cfg(windows)]
+const SHORTCUT_TITLE: &str = "Ярлык в меню «Пуск»";
+#[cfg(not(windows))]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+const SHORTCUT_TITLE: &str = "Ярлык в меню приложений";
 
 static N: AtomicU32 = AtomicU32::new(0);
 /// Windows hands every inheritable handle to every child: two tests that spawn at once would give one test's
@@ -38,7 +51,7 @@ fn fakecli() -> PathBuf {
         .and_then(Path::parent)
         .unwrap()
         .join("examples")
-        .join("fakecli.exe");
+        .join(format!("fakecli{EXE}"));
     assert!(
         p.exists(),
         "{} is missing: run `cargo test --workspace` (it builds the examples of every crate)",
@@ -59,7 +72,7 @@ impl Sb {
         std::fs::create_dir_all(&bin).unwrap();
         std::fs::create_dir_all(root.join("home")).unwrap();
         for a in agents {
-            std::fs::copy(fakecli(), bin.join(format!("{a}.exe"))).unwrap();
+            std::fs::copy(fakecli(), bin.join(format!("{a}{EXE}"))).unwrap();
         }
         Sb {
             install: root.join("install"),
@@ -79,8 +92,13 @@ impl Sb {
         self.root.join("start-menu")
     }
 
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     fn shortcut(&self) -> PathBuf {
-        self.start_menu().join("Vaultwarden MCP Broker.lnk")
+        self.start_menu().join(if cfg!(windows) {
+            "Vaultwarden MCP Broker.lnk"
+        } else {
+            "vaultwarden-mcp-broker.desktop"
+        })
     }
 
     fn cmd(&self, exe: &Path) -> Command {
@@ -94,6 +112,7 @@ impl Sb {
             .env("VW_MCP_BROKER_START_MENU_DIR", self.start_menu())
             .env("VW_MCP_BROKER_NO_BROWSER", "1")
             .env("VW_MCP_BROKER_SESSION", "screen")
+            .env("VW_MCP_BROKER_KEY_STORE", "file")
             // the tests run under an agent themselves; the refusal for an agent has a test of its own
             .env("VW_MCP_BROKER_SKIP_AGENT_CHECK", "1")
             .env("VW_MCP_BROKER_POLICY", self.root.join("no-policy.json"))
@@ -109,17 +128,26 @@ impl Sb {
     }
 
     fn installed(&self) -> PathBuf {
-        self.install.join("vaultwarden-mcp-broker.exe")
+        self.install.join(format!("vaultwarden-mcp-broker{EXE}"))
     }
 
+    #[cfg_attr(not(windows), allow(dead_code))]
     fn cfg(&self) -> installer::Config {
         installer::Config {
             install_dir: self.install.clone(),
             data: daemon::paths::Paths::new(&self.data),
             data_dir_overridden: true,
             home: self.home.clone(),
-            appdata: self.home.join("AppData").join("Roaming"),
-            local_appdata: self.home.join("AppData").join("Local"),
+            appdata: if cfg!(windows) {
+                self.home.join("AppData").join("Roaming")
+            } else {
+                self.home.join(".config")
+            },
+            local_appdata: if cfg!(windows) {
+                self.home.join("AppData").join("Local")
+            } else {
+                self.home.join(".local").join("share")
+            },
             start_menu: self.start_menu(),
             cli_dirs: Some(vec![self.bin.clone()]),
             registry_root: self.reg_root.clone(),
@@ -157,10 +185,9 @@ impl Sb {
 impl Drop for Sb {
     fn drop(&mut self) {
         if let Some(pid) = self.daemon_pid() {
-            let _ = Command::new("taskkill")
-                .args(["/PID", &pid.to_string(), "/F"])
-                .output();
+            kill_pid(pid);
         }
+        #[cfg(windows)]
         let _ = registry::remove_test_root(&self.reg_root);
         std::thread::sleep(Duration::from_millis(300));
         let _ = std::fs::remove_dir_all(&self.root);
@@ -195,8 +222,49 @@ fn sha(p: &Path) -> Vec<u8> {
     Sha256::digest(std::fs::read(p).unwrap()).to_vec()
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn registry_cfg(sb: &Sb) -> installer::Config {
     sb.cfg()
+}
+
+/// Ends a process hard: what `taskkill /F` and `kill -9` do.
+fn kill_pid(pid: u32) {
+    #[cfg(windows)]
+    let _ = Command::new("taskkill")
+        .args(["/PID", &pid.to_string(), "/F"])
+        .output();
+    #[cfg(unix)]
+    let _ = Command::new("kill").args(["-9", &pid.to_string()]).output();
+}
+
+/// The autostart of the sandbox as the installer wrote it: the value of `Run` on Windows, the unit file on Linux, the
+/// LaunchAgent on macOS. `None`: not set.
+fn autostart_value(sb: &Sb) -> Option<String> {
+    #[cfg(windows)]
+    {
+        registry::get_run(&registry_cfg(sb))
+    }
+    #[cfg(target_os = "linux")]
+    {
+        std::fs::read_to_string(
+            sb.home
+                .join(".config")
+                .join("systemd")
+                .join("user")
+                .join("vaultwarden-mcp-broker.service"),
+        )
+        .ok()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::fs::read_to_string(
+            sb.home
+                .join("Library")
+                .join("LaunchAgents")
+                .join("io.github.jonasasx.vaultwarden-mcp-broker.plist"),
+        )
+        .ok()
+    }
 }
 
 // ---------- the window API ----------
@@ -346,7 +414,8 @@ fn dry_run_shows_the_plan_and_changes_nothing() {
     assert!(out.contains("Это план: ничего не изменено"), "{out}");
     assert!(!sb.install.exists(), "no files");
     assert!(!sb.data.exists(), "no data directory, no daemon");
-    assert!(registry::get_run(&registry_cfg(&sb)).is_none());
+    assert!(autostart_value(&sb).is_none());
+    #[cfg(windows)]
     assert!(registry::get_uninstall(&registry_cfg(&sb)).is_none());
     assert!(sb.calls().is_empty(), "no CLI call");
     assert!(!sb.home.join(".claude.json").exists());
@@ -368,15 +437,23 @@ async fn setup_installs_connects_agents_and_is_idempotent() {
     assert!(exe.exists());
     assert_eq!(sha(&exe), sha(&broker()));
     assert!(sb.daemon_up(&exe), "the daemon runs");
-    let cfg = registry_cfg(&sb);
-    let run = registry::get_run(&cfg).unwrap();
+    let run = autostart_value(&sb).unwrap();
+    #[cfg(windows)]
     assert!(
         run.starts_with(&format!("\"{}\" daemon", exe.display())),
         "{run}"
     );
-    let u = registry::get_uninstall(&cfg).unwrap();
-    assert_eq!(u.location, sb.install.display().to_string());
-    assert_eq!(u.uninstall, format!("\"{}\" uninstall", exe.display()));
+    #[cfg(not(windows))]
+    assert!(
+        run.contains(&exe.display().to_string()) && run.contains("daemon"),
+        "{run}"
+    );
+    #[cfg(windows)]
+    {
+        let u = registry::get_uninstall(&registry_cfg(&sb)).unwrap();
+        assert_eq!(u.location, sb.install.display().to_string());
+        assert_eq!(u.uninstall, format!("\"{}\" uninstall", exe.display()));
+    }
     // agents, through their CLIs
     let j = sb.claude_json();
     assert_eq!(
@@ -395,11 +472,14 @@ async fn setup_installs_connects_agents_and_is_idempotent() {
     );
     assert!(out.contains("Qwen Code: не установлен"), "{out}");
     assert!(out.contains("Agent Hub"), "{out}");
-    assert!(out.contains("Ярлык в меню «Пуск»: создан"), "{out}");
-    assert!(
-        sb.shortcut().is_file(),
-        "the shortcut is in the sandbox menu"
-    );
+    #[cfg(not(target_os = "macos"))]
+    {
+        assert!(out.contains(&format!("{SHORTCUT_TITLE}: создан")), "{out}");
+        assert!(
+            sb.shortcut().is_file(),
+            "the shortcut is in the sandbox menu"
+        );
+    }
     let adds = sb.calls().len();
     assert_eq!(adds, 2);
     let pid = sb.daemon_pid().unwrap();
@@ -560,12 +640,12 @@ async fn the_agent_is_recognised_by_its_parent_process() {
     let o = sb.run(&broker(), &["setup", "--no-open", "--no-agents"]);
     assert!(o.status.success(), "{}", text(&o));
     let exe = sb.installed();
-    // `claude.exe` starts the broker the way Claude Code starts an MCP server, `<installed> mcp`
+    // `claude` starts the broker the way Claude Code starts an MCP server, `<installed> mcp`
     for (fake, want) in [("claude", "claude-code"), ("codex", "codex")] {
         let guard = SPAWN
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut c = sb.cmd(&sb.bin.join(format!("{fake}.exe")));
+        let mut c = sb.cmd(&sb.bin.join(format!("{fake}{EXE}")));
         let mut child = c
             .arg("hold")
             .arg(&exe)
@@ -588,8 +668,8 @@ async fn the_agent_is_recognised_by_its_parent_process() {
             .find(|c| c["agent"] == want)
             .unwrap_or_else(|| panic!("no {want} in {v}"))
             .clone();
-        assert_eq!(cl["image"], "vaultwarden-mcp-broker.exe");
-        assert_eq!(cl["parents"][0], format!("{fake}.exe"));
+        assert_eq!(cl["image"], format!("vaultwarden-mcp-broker{EXE}"));
+        assert_eq!(cl["parents"][0], format!("{fake}{EXE}"));
         assert_eq!(cl["args"], json!(["mcp"]));
         drop(child.stdin.take()); // the fake agent ends
         let _ = child.wait();
@@ -604,10 +684,10 @@ fn update_replaces_the_file_under_a_running_daemon() {
     assert!(o.status.success(), "{}", text(&o));
     let exe = sb.installed();
     let pid = sb.daemon_pid().unwrap();
-    let run_before = registry::get_run(&registry_cfg(&sb));
+    let run_before = autostart_value(&sb);
     let adds = sb.calls().len();
 
-    // a "new version": the same program with a tail (the PE loader ignores it)
+    // a "new version": the same program with a tail (the loaders of PE and ELF ignore it)
     let newer = sb.root.join("new-vaultwarden-mcp-broker.exe");
     let mut bytes = std::fs::read(&exe).unwrap();
     bytes.extend_from_slice(b"new build 0123456789");
@@ -640,11 +720,7 @@ fn update_replaces_the_file_under_a_running_daemon() {
     wait("the daemon restarts", 20, || {
         sb.daemon_pid().is_some_and(|p| p != pid) && sb.daemon_up(&exe)
     });
-    assert_eq!(
-        registry::get_run(&registry_cfg(&sb)),
-        run_before,
-        "autostart is kept"
-    );
+    assert_eq!(autostart_value(&sb), run_before, "autostart is kept");
     assert_eq!(sb.calls().len(), adds, "the agents are untouched");
     assert_eq!(
         sb.claude_json()["mcpServers"]["vaultwarden-mcp-broker"]["command"],
@@ -704,6 +780,7 @@ fn setup_with_wrap(sb: &Sb) -> PathBuf {
     exe
 }
 
+#[cfg(windows)]
 #[test]
 fn the_shortcut_opens_the_window_and_starts_the_daemon() {
     let sb = Sb::new(&[]);
@@ -777,11 +854,15 @@ fn uninstall_removes_everything_but_the_data() {
             .contains_key("vaultwarden-mcp-broker")
     );
     // registry
-    assert!(registry::get_run(&registry_cfg(&sb)).is_none());
+    assert!(autostart_value(&sb).is_none());
+    #[cfg(windows)]
     assert!(registry::get_uninstall(&registry_cfg(&sb)).is_none());
     // the shortcut
-    assert!(out.contains("Ярлык в меню «Пуск»: удалён"), "{out}");
-    assert!(!sb.shortcut().exists());
+    #[cfg(not(target_os = "macos"))]
+    {
+        assert!(out.contains(&format!("{SHORTCUT_TITLE}: удалён")), "{out}");
+        assert!(!sb.shortcut().exists());
+    }
     // the daemon is gone
     assert!(!sb.run(&broker(), &["status"]).status.success());
     // the files go after this program ends
@@ -820,7 +901,7 @@ fn uninstall_purge_removes_the_data_and_the_stored_key() {
 /// A "new version" that proves whether it was started: the fake CLI logs every call under the root of the folder
 /// it runs in (`<data>\update-<pid>\vaultwarden-mcp-broker.exe` for the staged copy: `<data>\calls.log`).
 fn marker_program(sb: &Sb) -> PathBuf {
-    let p = sb.root.join("marker-vaultwarden-mcp-broker.exe");
+    let p = sb.root.join(format!("marker-vaultwarden-mcp-broker{EXE}"));
     std::fs::copy(fakecli(), &p).unwrap();
     p
 }
@@ -925,7 +1006,8 @@ fn update_verification_a_signed_manifest_replaces_the_typed_hash() {
         .map(|b| format!("{b:02x}"))
         .collect();
     let manifest = format!(
-        r#"{{"version":"9.9.9","files":{{"vaultwarden-mcp-broker.exe":"{}"}}}}"#,
+        r#"{{"version":"9.9.9","files":{{"{}":"{}"}}}}"#,
+        installer::config::EXE_NAME,
         sha_hex(&newer)
     );
     let mpath = sb.root.join("manifest.json");
@@ -980,6 +1062,7 @@ fn update_verification_a_signed_manifest_replaces_the_typed_hash() {
 
 // ---------- window access: `open` for an agent ----------
 
+#[cfg(windows)]
 #[test]
 fn window_access_open_is_refused_for_a_caller_that_has_an_agent_among_its_parents() {
     use std::os::windows::process::CommandExt;
@@ -1005,6 +1088,7 @@ fn window_access_open_is_refused_for_a_caller_that_has_an_agent_among_its_parent
             .env("VW_MCP_BROKER_START_MENU_DIR", sb.start_menu())
             .env("VW_MCP_BROKER_NO_BROWSER", "1")
             .env("VW_MCP_BROKER_SESSION", "screen")
+            .env("VW_MCP_BROKER_KEY_STORE", "file")
             .env("VW_MCP_BROKER_POLICY", sb.root.join("no-policy.json"))
             .raw_arg(format!("/D /C \"\"{}\" open{extra}\"", exe.display()))
             .stdin(Stdio::null());
@@ -1020,6 +1104,47 @@ fn window_access_open_is_refused_for_a_caller_that_has_an_agent_among_its_parent
         assert!(!o.status.success(), "{out}");
         assert!(
             out.contains("Окно нужно открыть самому: меню «Пуск» → «Vaultwarden MCP Broker»"),
+            "{out}"
+        );
+        assert!(
+            !out.contains("#token="),
+            "no address with a token may be printed: {out}"
+        );
+        assert!(!out.contains("http://127.0.0.1"), "{out}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn window_access_open_is_refused_for_a_caller_that_has_an_agent_among_its_parents() {
+    let sb = Sb::new(&["claude"]);
+    let o = sb.run(&broker(), &["setup", "--no-open"]);
+    assert!(o.status.success(), "{}", text(&o));
+    let exe = sb.installed();
+    let _g = SPAWN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    for extra in [None, Some("--no-browser")] {
+        // a "Claude Code": the fake CLI under the name `claude` starts `vaultwarden-mcp-broker open` as its child
+        let mut cc = sb.cmd(&sb.bin.join("claude"));
+        // the rule is the daemon's: this run does not skip it (the daemon of the test lives without the switch)
+        cc.env_remove("VW_MCP_BROKER_SKIP_AGENT_CHECK")
+            .arg("run")
+            .arg(&exe)
+            .arg("open");
+        if let Some(e) = extra {
+            cc.arg(e);
+        }
+        // an already running daemon (started by `setup` with the switch) would skip the rule: stop it first
+        if let Some(pid) = sb.daemon_pid() {
+            kill_pid(pid);
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        let o = cc.output().unwrap();
+        let out = text(&o);
+        assert!(!o.status.success(), "{out}");
+        assert!(
+            out.contains("Окно нужно открыть самому: меню приложений"),
             "{out}"
         );
         assert!(

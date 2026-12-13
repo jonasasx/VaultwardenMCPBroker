@@ -143,7 +143,10 @@ fn substitution_and_scrub() {
         !is_err && text == sha_hex(T_TOKEN.as_bytes()),
         "hash: {is_err} {text}"
     );
-    let (text, _) = c.call_tool("len", &json!({"value": "Bearer {{vw:sample-item:token}} tail"}));
+    let (text, _) = c.call_tool(
+        "len",
+        &json!({"value": "Bearer {{vw:sample-item:token}} tail"}),
+    );
     assert_eq!(
         text,
         format!("Bearer {T_TOKEN} tail").len().to_string(),
@@ -438,7 +441,18 @@ fn pid_alive(pid: u32) -> bool {
     String::from_utf8_lossy(&out.stdout).contains(&pid.to_string())
 }
 
-#[cfg(windows)]
+/// A process that is gone or only a zombie (waiting for its parent to collect it) is not alive.
+#[cfg(unix)]
+fn pid_alive(pid: u32) -> bool {
+    let out = std::process::Command::new("ps")
+        .args(["-o", "stat=", "-p", &pid.to_string()])
+        .output()
+        .unwrap();
+    let stat = String::from_utf8_lossy(&out.stdout);
+    let stat = stat.trim();
+    !stat.is_empty() && !stat.starts_with('Z')
+}
+
 fn read_pid(f: &std::path::Path) -> u32 {
     for _ in 0..100 {
         if let Ok(b) = std::fs::read_to_string(f)
@@ -451,8 +465,7 @@ fn read_pid(f: &std::path::Path) -> u32 {
     panic!("pid file did not appear");
 }
 
-/// No orphans: EOF, a server that ignores EOF (killed after --grace), and a shell killed hard.
-#[cfg(windows)]
+/// No orphans: EOF, a server that ignores EOF (killed after --grace), and a shell killed hard (Windows: the job).
 #[test]
 fn lifecycle_without_orphans() {
     let srv = TestSrv::new();
@@ -489,25 +502,28 @@ fn lifecycle_without_orphans() {
     );
     assert_ne!(code, 0, "killed after grace: the code must not be 0");
     // 3) the shell is killed hard (no /T): the server goes with the job
-    let pf3 = dir.join("p3");
-    let mut w = wrap_client(
-        &srv,
-        &[("VW_MCP_BROKER_FAKE_PIDFILE", pf3.to_str().unwrap())],
-        &[],
-        &["--ignore-eof"],
-    );
-    w.client.initialize();
-    let pid = read_pid(&pf3);
-    w.client.kill();
-    let dl = Instant::now() + Duration::from_secs(5);
-    while pid_alive(pid) && Instant::now() < dl {
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    if pid_alive(pid) {
-        let _ = std::process::Command::new("taskkill")
-            .args(["/PID", &pid.to_string(), "/F"])
-            .output();
-        panic!("orphan: server {pid} outlived the shell");
+    #[cfg(windows)]
+    {
+        let pf3 = dir.join("p3");
+        let mut w = wrap_client(
+            &srv,
+            &[("VW_MCP_BROKER_FAKE_PIDFILE", pf3.to_str().unwrap())],
+            &[],
+            &["--ignore-eof"],
+        );
+        w.client.initialize();
+        let pid = read_pid(&pf3);
+        w.client.kill();
+        let dl = Instant::now() + Duration::from_secs(5);
+        while pid_alive(pid) && Instant::now() < dl {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        if pid_alive(pid) {
+            let _ = std::process::Command::new("taskkill")
+                .args(["/PID", &pid.to_string(), "/F"])
+                .output();
+            panic!("orphan: server {pid} outlived the shell");
+        }
     }
 }
 

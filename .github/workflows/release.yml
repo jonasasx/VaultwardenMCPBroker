@@ -65,20 +65,17 @@ jobs:
     name: build (${{ matrix.target }})
     if: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.refresh_manifest) }}
     runs-on: ${{ matrix.runner }}
-    # Windows is the only supported platform for now. The other legs build (they do on the test stand) but
-    # their tests fail, so they are not trusted: a failed leg does not fail the release, its file is just
-    # left out of the manifest (docs/releasing.md lists the port work).
-    continue-on-error: ${{ matrix.experimental }}
+    # Every leg is required: a platform that does not build fails the release, there is no half release.
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { target: windows-x64, runner: windows-latest, os: windows, arch: x64, ext: ".exe", experimental: false }
-          - { target: linux-x64, runner: ubuntu-22.04, os: linux, arch: x64, ext: "", experimental: true }
-          - { target: macos-arm64, runner: macos-15, os: macos, arch: arm64, ext: "", experimental: true }
+          - { target: windows-x64, runner: windows-latest, os: windows, arch: x64, ext: ".exe" }
+          - { target: linux-x64, runner: ubuntu-22.04, os: linux, arch: x64, ext: "" }
+          - { target: macos-arm64, runner: macos-15, os: macos, arch: arm64, ext: "" }
           # macos-13 and macos-14 are no longer offered; macos-15 is Apple silicon, macos-15-intel the Intel runner
-          - { target: macos-x64, runner: macos-15-intel, os: macos, arch: x64, ext: "", experimental: true }
+          - { target: macos-x64, runner: macos-15-intel, os: macos, arch: x64, ext: "" }
     defaults:
       run:
         shell: bash
@@ -110,8 +107,38 @@ jobs:
           npm run build
 
       # Only this command makes a release build: -p, --locked, no --workspace/--all-targets/--features.
+      # The paths of the runner (the checkout, the cargo and rustup homes) are replaced in the binary by fixed
+      # names, so that it carries no user name and no directory of the machine that built it, and two builds of one
+      # commit differ in no path. The next step checks it.
       - name: Build the binary
-        run: cargo build --release --locked -p "$CARGO_PACKAGE"
+        run: |
+          win() { if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else printf '%s' "$1"; fi; }
+          ws="$(win "$GITHUB_WORKSPACE")"
+          cargo_home="$(win "${CARGO_HOME:-$HOME/.cargo}")"
+          rustup_home="$(win "${RUSTUP_HOME:-$HOME/.rustup}")"
+          export RUSTFLAGS="--remap-path-prefix=${ws}=/build --remap-path-prefix=${cargo_home}=/cargo --remap-path-prefix=${rustup_home}=/rustup"
+          cargo build --release --locked -p "$CARGO_PACKAGE"
+
+      - name: No build paths in the binary
+        env:
+          EXT: ${{ matrix.ext }}
+        run: |
+          win() { if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else printf '%s' "$1"; fi; }
+          bin="target/release/${CARGO_BIN}${EXT}"
+          fail=0
+          for dir in "$GITHUB_WORKSPACE" "${CARGO_HOME:-$HOME/.cargo}" "${RUSTUP_HOME:-$HOME/.rustup}" "$RUNNER_TEMP" "$HOME"; do
+            [ -n "$dir" ] || continue
+            native="$(win "$dir")"
+            slashed="${native//\\//}"
+            for needle in "$native" "$slashed"; do
+              if grep -a -F -q -- "$needle" "$bin"; then
+                echo "::error::the binary contains the build path $needle"
+                fail=1
+              fi
+            done
+          done
+          [ "$fail" = 0 ] || exit 1
+          echo "no build paths in $bin"
 
       - name: Check the build flavour and the version
         env:
@@ -277,7 +304,7 @@ jobs:
   publish:
     name: publish
     needs: [build, sign-windows, sign-macos]
-    # Windows build ok (continue-on-error legs never fail `build`), and no signing job that was switched on failed.
+    # Every build leg ok, and no signing job that was switched on failed.
     if: ${{ !cancelled() && needs.build.result == 'success' && needs.sign-windows.result != 'failure' && needs.sign-macos.result != 'failure' }}
     runs-on: ubuntu-latest
     environment: release
@@ -340,21 +367,12 @@ jobs:
           echo "dry_run=$DRY_RUN tag=${tag:-<none>} version=$version"
 
       # Integrity of the hand-over between jobs: every artifact still matches the hash taken where it was built.
-      # Linux and macOS builds are published only after their port is declared ready (docs/releasing.md):
-      # their tests fail today, so a file that merely compiled is not shipped to people.
       - name: Check the build artifacts and assemble the release files
-        env:
-          PUBLISH_EXPERIMENTAL: ${{ vars.PUBLISH_EXPERIMENTAL }}
         run: |
           set -euo pipefail
           (cd unsigned && for s in *.sha256; do sha256sum -c "$s"; done)
           mkdir dist
           find unsigned -type f ! -name '*.sha256' -exec cp {} dist/ \;
-          if [ "$PUBLISH_EXPERIMENTAL" != "true" ]; then
-            for f in dist/*-linux-* dist/*-macos-*; do
-              if [ -e "$f" ]; then echo "not published (port not ready): $(basename "$f")"; rm -f "$f"; fi
-            done
-          fi
           if [ -d signed ]; then
             for f in signed/*; do
               name="$(basename "$f")"
@@ -363,7 +381,9 @@ jobs:
             done
           fi
           ls -l dist
-          test -f "dist/${BIN_NAME}-windows-x64.exe"
+          for f in "${BIN_NAME}-windows-x64.exe" "${BIN_NAME}-linux-x64" "${BIN_NAME}-macos-arm64" "${BIN_NAME}-macos-x64"; do
+            test -f "dist/$f" || { echo "::error::dist/$f is missing"; exit 1; }
+          done
 
       - name: SHA256SUMS
         run: |
@@ -415,7 +435,8 @@ jobs:
           python release/make_manifest.py \
             --artifacts-dir dist --bin-name "$BIN_NAME" --version "$VERSION" \
             --base-url "https://github.com/${REPO}/releases/download/${TAG}" \
-            --notes-file changes.md --require windows-x86_64 \
+            --notes-file changes.md \
+            --require windows-x86_64 --require linux-x86_64 --require macos-aarch64 --require macos-x86_64 \
             --output dist/latest.json
 
       # The key is available to this one step only.

@@ -23,7 +23,7 @@ use crate::integrity::Integrity;
 use crate::ipc::Listener;
 use crate::ipc_server;
 use crate::paths::{Paths, policy_path};
-use crate::protector::{Protector, platform_protector};
+use crate::protector::{Protector, Purpose, platform_protector};
 use crate::session_store::SessionStore;
 use crate::settings::{DecisionsFileStore, HeadlessMode, Policy, SettingsStore};
 use crate::sys;
@@ -181,9 +181,9 @@ impl Daemon {
         let audit = Arc::new(AuditLog::new(paths.audit_dir(), Arc::clone(&clock)));
         audit.prune();
         // the files of settings and decisions are checked against the checksums of the daemon's own writes
-        let integrity_protector = cfg
-            .integrity_protector
-            .unwrap_or_else(|| platform_protector(&paths.dir.join("integrity.entropy")));
+        let integrity_protector = cfg.integrity_protector.unwrap_or_else(|| {
+            platform_protector(&paths.dir.join("integrity.entropy"), Purpose::Integrity)
+        });
         let integrity = Arc::new(Integrity::open(&paths, Some(integrity_protector)));
         let (settings, settings_notice) =
             SettingsStore::load_checked(paths.settings(), &policy, Some(Arc::clone(&integrity)));
@@ -213,7 +213,7 @@ impl Daemon {
         }
         let protector = cfg
             .protector
-            .unwrap_or_else(|| platform_protector(&paths.entropy()));
+            .unwrap_or_else(|| platform_protector(&paths.entropy(), Purpose::Session));
         let store = SessionStore::new(paths.session(), protector);
         let vault = Vault::new(
             Arc::clone(&clock),
@@ -312,7 +312,11 @@ impl Daemon {
 
         app.audit.daemon_event(
             "daemon",
-            &[("note", json!("start")), ("version", json!(app.version))],
+            &[
+                ("note", json!("start")),
+                ("version", json!(app.version)),
+                ("key_store", crate::protector::key_store_json()),
+            ],
         );
         // The stored key is restored before anyone is served: a client that connects meanwhile waits in the
         // pipe backlog instead of being told "locked" for a vault that is about to open.
@@ -387,7 +391,18 @@ impl Daemon {
             .audit
             .daemon_event("daemon", &[("note", json!("stop"))]);
         let _ = std::fs::remove_file(self.app.paths.info());
-        drop(self.lock_file.take());
+        #[cfg(unix)]
+        let _ = std::fs::remove_file(&self.endpoint);
+        self.release_lock();
+    }
+
+    /// Gives the lock of the data directory back at once. Closing the file would do too, but Windows releases the
+    /// locks of a closed file "when resources allow": a daemon started right after this one could still find the
+    /// directory taken.
+    fn release_lock(&mut self) {
+        if let Some(f) = self.lock_file.take() {
+            let _ = f.unlock();
+        }
     }
 
     /// Stops the tasks at once, without any cleanup: what a crash looks like from the outside (tests).
@@ -396,20 +411,40 @@ impl Daemon {
             t.abort();
         }
         self.app.vault.shutdown();
-        drop(self.lock_file.take());
+        self.release_lock();
     }
 }
 
-/// The `vaultwarden-mcp-broker daemon` entry point: runs until Ctrl-C.
+/// Returns when the operating system asks the daemon to stop: Ctrl-C, and on Unix also SIGTERM (`systemctl stop`,
+/// `kill`, the installer). A process without a console never gets Ctrl-C and waits for the OS to end it.
+async fn wait_for_stop() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        if let Ok(mut term) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = term.recv() => {}
+                r = tokio::signal::ctrl_c() => {
+                    if r.is_err() {
+                        std::future::pending::<()>().await;
+                    }
+                }
+            }
+            return;
+        }
+    }
+    if tokio::signal::ctrl_c().await.is_err() {
+        std::future::pending::<()>().await;
+    }
+}
+
+/// The `vaultwarden-mcp-broker daemon` entry point: runs until Ctrl-C (on Unix also SIGTERM).
 ///
 /// # Errors
 /// When the daemon cannot start.
 pub async fn run(cfg: DaemonConfig) -> Result<(), StartError> {
     let d = Daemon::start(cfg).await?;
-    // a process without a console never gets Ctrl-C: wait for the OS to end it
-    if tokio::signal::ctrl_c().await.is_err() {
-        std::future::pending::<()>().await;
-    }
+    wait_for_stop().await;
     d.stop().await;
     Ok(())
 }

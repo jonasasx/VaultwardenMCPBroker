@@ -91,12 +91,9 @@ async fn verified_client_gets_the_value_and_a_foreign_process_does_not() {
         )
         .await;
     assert_eq!(st, 200);
-    let r = resolve(
-        &c,
-        params("a", "test-item", "password", 1, "exec", ""),
-    )
-    .await
-    .unwrap();
+    let r = resolve(&c, params("a", "test-item", "password", 1, "exec", ""))
+        .await
+        .unwrap();
     assert_eq!(value(&r), PW.as_bytes());
     assert_eq!(r.note, "ask_off");
     // the client list shows it with the image and the arguments it reported
@@ -126,11 +123,7 @@ async fn verified_client_gets_the_value_and_a_foreign_process_does_not() {
     )
     .await;
     let c2 = e2.client();
-    let r = resolve(
-        &c2,
-        params("a", "test-item", "password", 1, "exec", ""),
-    )
-    .await;
+    let r = resolve(&c2, params("a", "test-item", "password", 1, "exec", "")).await;
     assert!(
         matches!(&r, Err(CallError::Daemon(code)) if code == "forbidden"),
         "{:?}",
@@ -432,12 +425,9 @@ async fn not_found_and_ambiguous_names_are_reported_as_such() {
             r.err()
         );
     }
-    let r = resolve(
-        &c,
-        params("a", "test-item", "username", 2, "exec", ""),
-    )
-    .await
-    .unwrap();
+    let r = resolve(&c, params("a", "test-item", "username", 2, "exec", ""))
+        .await
+        .unwrap();
     assert_eq!(value(&r), USER.as_bytes());
     assert_eq!(
         r.uris,
@@ -452,11 +442,7 @@ async fn not_found_and_ambiguous_names_are_reported_as_such() {
 async fn locked_vault_opens_the_window_at_most_once_a_minute() {
     let e = Env::new(Opts::default()).await;
     let c = e.client();
-    let r = resolve(
-        &c,
-        params("a", "test-item", "password", 1, "exec", ""),
-    )
-    .await;
+    let r = resolve(&c, params("a", "test-item", "password", 1, "exec", "")).await;
     assert!(
         matches!(&r, Err(CallError::Daemon(code)) if code == "locked"),
         "{:?}",
@@ -465,18 +451,10 @@ async fn locked_vault_opens_the_window_at_most_once_a_minute() {
     assert_eq!(e.opener.count(), 1);
     assert!(e.opener.urls()[0].contains("/#token="));
     assert!(e.opener.urls()[0].ends_with("view=unlock"));
-    let _ = resolve(
-        &c,
-        params("a", "test-item", "password", 2, "exec", ""),
-    )
-    .await;
+    let _ = resolve(&c, params("a", "test-item", "password", 2, "exec", "")).await;
     assert_eq!(e.opener.count(), 1, "not again within a minute");
     e.clock.advance(Duration::from_secs(61));
-    let _ = resolve(
-        &c,
-        params("a", "test-item", "password", 3, "exec", ""),
-    )
-    .await;
+    let _ = resolve(&c, params("a", "test-item", "password", 3, "exec", "")).await;
     assert_eq!(e.opener.count(), 2);
     // the token in the opened URL logs the page in, once
     let url = e.opener.urls()[1].clone();
@@ -641,12 +619,9 @@ async fn crash_and_restart_lose_no_state_and_clients_reconnect() {
         Some(json!({"ask_on_first_use": false})),
     )
     .await;
-    let r = resolve(
-        &c,
-        params("a", "test-item", "password", 1, "exec", ""),
-    )
-    .await
-    .unwrap();
+    let r = resolve(&c, params("a", "test-item", "password", 1, "exec", ""))
+        .await
+        .unwrap();
     assert_eq!(value(&r), PW.as_bytes());
     // pending question when the daemon dies
     w.req(
@@ -708,12 +683,9 @@ async fn fifty_parallel_resolves() {
         let c = Arc::clone(&c);
         tasks.push(tokio::spawn(async move {
             let field = if i % 2 == 0 { "password" } else { "username" };
-            let r = resolve(
-                &c,
-                params("load", "test-item", field, i, "exec", ""),
-            )
-            .await
-            .unwrap();
+            let r = resolve(&c, params("load", "test-item", field, i, "exec", ""))
+                .await
+                .unwrap();
             (field, value(&r))
         }));
     }

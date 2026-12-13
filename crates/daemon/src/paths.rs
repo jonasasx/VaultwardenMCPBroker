@@ -96,6 +96,11 @@ impl Paths {
 
     /// Name of the IPC endpoint. Windows: `\\.\pipe\vaultwarden-mcp-broker-<sid>`; Unix: the socket `daemon.sock` in the
     /// data directory. A data directory other than the default gets its own suffix so that instances never mix.
+    ///
+    /// Unix: for the default data directory the socket is `vaultwarden-mcp-broker/daemon.sock` in the user's runtime
+    /// directory (`$XDG_RUNTIME_DIR`, else `/run/user/<uid>`), which the system empties at logout and which no other
+    /// user can enter; without such a directory, and for another data directory, it is `daemon.sock` in the data
+    /// directory itself (a path too long for a socket moves it to the temporary directory, named by a hash).
     #[must_use]
     pub fn endpoint(&self) -> String {
         if cfg!(windows) {
@@ -110,9 +115,49 @@ impl Paths {
                 format!(r"\\.\pipe\vaultwarden-mcp-broker-{sid}-{short}")
             }
         } else {
-            self.dir.join("daemon.sock").to_string_lossy().into_owned()
+            self.unix_socket().to_string_lossy().into_owned()
         }
     }
+
+    /// The socket of this data directory (see [`Paths::endpoint`]).
+    fn unix_socket(&self) -> PathBuf {
+        let default =
+            std::env::var_os(ENV_DATA_DIR).is_none() && self.dir == Paths::default_location().dir;
+        if default && let Some(rt) = runtime_dir() {
+            return rt.join("vaultwarden-mcp-broker").join("daemon.sock");
+        }
+        let inside = self.dir.join("daemon.sock");
+        // `sun_path` holds 104 bytes on macOS and 108 on Linux, with the terminating zero
+        if inside.as_os_str().len() <= MAX_SOCKET_PATH {
+            return inside;
+        }
+        let h = Sha256::digest(self.dir.to_string_lossy().as_bytes());
+        let short: String = h.iter().take(6).map(|b| format!("{b:02x}")).collect();
+        let uid = sys::current_user_sid().unwrap_or_else(|_| "0".into());
+        std::env::temp_dir()
+            .join(format!("vaultwarden-mcp-broker-{uid}"))
+            .join(format!("{short}.sock"))
+    }
+}
+
+/// The longest socket path that fits `sun_path` on both Linux and macOS.
+const MAX_SOCKET_PATH: usize = 100;
+
+/// The runtime directory of the user: `$XDG_RUNTIME_DIR`, or `/run/user/<uid>` where systemd makes one. It is
+/// not taken from the environment alone: a client that an agent started with a scrubbed environment must name
+/// the same socket as the daemon that was started from a desktop session.
+fn runtime_dir() -> Option<PathBuf> {
+    if let Some(d) = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from)
+        && d.is_absolute()
+        && d.is_dir()
+    {
+        return Some(d);
+    }
+    if cfg!(target_os = "linux") {
+        let d = PathBuf::from(format!("/run/user/{}", sys::current_user_sid().ok()?));
+        return d.is_dir().then_some(d);
+    }
+    None
 }
 
 fn home() -> Option<PathBuf> {

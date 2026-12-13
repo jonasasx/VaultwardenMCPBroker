@@ -24,6 +24,7 @@ fn status_of(exe: &Path, data: &Path) -> Output {
         .env("VW_MCP_BROKER_NO_BROWSER", "1")
         .env("VW_MCP_BROKER_SKIP_AGENT_CHECK", "1")
         .env("VW_MCP_BROKER_SESSION", "screen")
+        .env("VW_MCP_BROKER_KEY_STORE", "file")
         .stdin(Stdio::null())
         .output()
         .expect("the client starts")

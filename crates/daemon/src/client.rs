@@ -192,7 +192,7 @@ pub struct DaemonClient {
 /// The variables a daemon started by a client keeps. The client is the agent's `vaultwarden-mcp-broker mcp`, and its
 /// environment is whatever the agent's configuration says: a daemon that inherited it would take its library
 /// paths, proxy, debug switches and data directory from the agent. Everything else is dropped.
-const DAEMON_ENV: [&str; 28] = [
+const DAEMON_ENV: [&str; 30] = [
     "SystemRoot",
     "SystemDrive",
     "windir",
@@ -219,6 +219,8 @@ const DAEMON_ENV: [&str; 28] = [
     "USER",
     "XDG_DATA_HOME",
     "XDG_RUNTIME_DIR",
+    "DBUS_SESSION_BUS_ADDRESS",
+    "TMPDIR",
     "DISPLAY",
     "WAYLAND_DISPLAY",
 ];

@@ -1,5 +1,6 @@
-//! Operating-system glue: the only place with `unsafe` (Windows API). Everything above works with safe
-//! functions: DPAPI, the DACL of the pipe and of files, the identity of a pipe client, the process tree.
+//! Operating-system glue: the only place with `unsafe` (Windows API; on Unix `getuid`, `kill`, `proc_pidinfo`).
+//! Everything above works with safe functions: DPAPI, the DACL of the pipe and of files, the identity of a pipe
+//! client, the process tree.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -235,7 +236,13 @@ mod unix {
     pub fn process_image_path(pid: u32) -> Option<PathBuf> {
         #[cfg(target_os = "linux")]
         {
-            std::fs::read_link(format!("/proc/{pid}/exe")).ok()
+            let link = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?;
+            // a program that was replaced or removed while it runs reads as `<path> (deleted)`
+            let text = link.to_string_lossy();
+            match text.strip_suffix(" (deleted)") {
+                Some(path) => Some(PathBuf::from(path)),
+                None => Some(link),
+            }
         }
         #[cfg(target_os = "macos")]
         {
@@ -257,6 +264,23 @@ mod unix {
         {
             let _ = pid;
             None
+        }
+    }
+
+    /// Sends SIGTERM (`force`: SIGKILL) to a process of the same user.
+    ///
+    /// # Errors
+    /// When the process does not exist or belongs to another user.
+    pub fn signal_process(pid: u32, force: bool) -> io::Result<()> {
+        let pid = i32::try_from(pid).map_err(|_| io::Error::other("bad pid"))?;
+        let sig = if force { libc::SIGKILL } else { libc::SIGTERM };
+        // SAFETY: `kill` takes plain integers; a wrong pid only makes it fail.
+        #[allow(unsafe_code)]
+        let rc = unsafe { libc::kill(pid, sig) };
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(io::Error::last_os_error())
         }
     }
 
@@ -314,12 +338,38 @@ mod unix {
         }
         #[cfg(not(target_os = "linux"))]
         {
+            #[cfg(target_os = "macos")]
+            if let Some(ppid) = macos_ppid(pid) {
+                return Some(ppid);
+            }
             let out = std::process::Command::new("ps")
                 .args(["-o", "ppid=", "-p", &pid.to_string()])
                 .output()
                 .ok()?;
             String::from_utf8_lossy(&out.stdout).trim().parse().ok()
         }
+    }
+
+    /// The parent of a process from the kernel (`proc_pidinfo`, `PROC_PIDTBSDINFO`): no helper process that
+    /// could be replaced on the `PATH`.
+    #[cfg(target_os = "macos")]
+    fn macos_ppid(pid: u32) -> Option<u32> {
+        // SAFETY: an all-zero `proc_bsdinfo` is a valid value of this plain C structure.
+        #[allow(unsafe_code)]
+        let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+        let size = i32::try_from(std::mem::size_of::<libc::proc_bsdinfo>()).ok()?;
+        // SAFETY: `info` is valid for `size` bytes for the whole call.
+        #[allow(unsafe_code)]
+        let n = unsafe {
+            libc::proc_pidinfo(
+                i32::try_from(pid).ok()?,
+                libc::PROC_PIDTBSDINFO,
+                0,
+                (&raw mut info).cast(),
+                size,
+            )
+        };
+        (n == size).then_some(info.pbi_ppid)
     }
 }
 
@@ -1420,9 +1470,20 @@ mod tests {
             c.wait().unwrap();
             // the id is free only when the last handle is closed
             drop(c);
-            // the id of an ended process is free until another process takes it
-            let got = nt_image_path(pid);
-            assert!(got.is_none() || !same_path(&got.unwrap(), &exe));
+            // The id of an ended process is free until another process takes it. Windows hands every inheritable
+            // handle to every child, so a process that another test starts at this moment can keep the ended one
+            // in the table for a while: wait until the last such handle is gone.
+            let gone = |got: Option<PathBuf>| got.is_none_or(|p| !same_path(&p, &exe));
+            for _ in 0..200 {
+                if gone(nt_image_path(pid)) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            assert!(
+                gone(nt_image_path(pid)),
+                "an ended process is still named after 10 s"
+            );
         }
 
         /// A process of the system that this user's token cannot open: the table still names its image.

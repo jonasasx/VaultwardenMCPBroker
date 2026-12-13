@@ -355,7 +355,17 @@ async fn damaged_or_foreign_stored_data_is_refused_and_wiped() {
     let w = e.web_login().await;
     e.unlock(&w, 7).await;
     e.stop().await;
+    #[cfg(windows)]
     std::fs::write(e.data_dir().join("session.entropy"), [9u8; 32]).unwrap();
+    // elsewhere the key is in the key store, not in a file: another key is put there
+    #[cfg(unix)]
+    {
+        use daemon::keystore::OsKeyStore;
+        use daemon::protector::{KeyStore, Purpose};
+        OsKeyStore::new(Purpose::Session, e.data_dir().join("session.devkey"))
+            .set(&[9u8; 32])
+            .unwrap();
+    }
     e.start().await;
     let w = e.web_login().await;
     assert_eq!(w.status().await["lock_reason"], "tampered");
@@ -542,4 +552,28 @@ async fn stored_files_are_for_the_owner_only() {
             assert!(!out.contains(&format!("{bad}:")), "{f}: {out}");
         }
     }
+}
+
+/// The key is gone from the store (a restart of a daemon whose keys live in memory, a logout that emptied the
+/// kernel keyring): the saved session cannot be opened, which is not a forgery. The vault stays locked, quietly,
+/// and the file is removed.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_lost_key_leaves_the_vault_locked_without_a_tamper_warning() {
+    use daemon::keystore::OsKeyStore;
+    use daemon::protector::{KeyStore, Purpose};
+    let mut e = Env::new(Opts::default()).await;
+    let w = e.web_login().await;
+    e.unlock(&w, 7).await;
+    e.stop().await;
+    assert!(session_file(&e).exists());
+    OsKeyStore::new(Purpose::Session, e.data_dir().join("session.devkey")).delete();
+    e.start().await;
+    let w = e.web_login().await;
+    let st = w.status().await;
+    assert_eq!(st["state"], "locked", "{st}");
+    assert_ne!(st["lock_reason"], "tampered", "{st}");
+    assert!(st["tamper_notice"].is_null(), "{st}");
+    assert!(!session_file(&e).exists());
+    e.stop().await;
 }

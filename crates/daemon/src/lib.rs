@@ -28,6 +28,8 @@ pub mod integrations;
 pub mod integrity;
 pub mod ipc;
 pub mod ipc_server;
+#[cfg(unix)]
+pub mod keystore;
 pub mod paths;
 pub mod protector;
 pub mod proto;

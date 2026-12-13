@@ -71,6 +71,8 @@ impl World {
         vec![
             ("VW_MCP_BROKER_NO_BROWSER".into(), "1".into()),
             ("VW_MCP_BROKER_SESSION".into(), "screen".into()),
+            // a daemon started by a client is a new process: its key must survive in a file of the test
+            ("VW_MCP_BROKER_KEY_STORE".into(), "file".into()),
             // the tests run under an agent themselves; the refusal for an agent has a test of its own
             ("VW_MCP_BROKER_SKIP_AGENT_CHECK".into(), "1".into()),
             (
@@ -232,7 +234,8 @@ async fn mcp_over_the_daemon_end_to_end() {
     let e0 = ev
         .iter()
         .find(|e| {
-            e["tool"] == "http_request" && e["placeholders"].to_string().contains("sample-item:token")
+            e["tool"] == "http_request"
+                && e["placeholders"].to_string().contains("sample-item:token")
         })
         .unwrap();
     assert_eq!(e0["client"], "test-agent");

@@ -434,6 +434,8 @@ pub struct FakeState {
     pub refresh: String,
     pub issued: u32,
     pub calls: HashMap<String, u32>,
+    /// requests that have arrived, counted before any delay (`calls` counts after it)
+    pub arrived: HashMap<String, u32>,
     pub email_sent: u32,
     pub sync_status: u16,
     pub sync_delay_ms: u64,
@@ -509,7 +511,8 @@ impl Fake {
 
 fn handle(acct: &Account, state: &Mutex<FakeState>, r: &Req) -> Resp {
     let delay = {
-        let st = state.lock().expect("state");
+        let mut st = state.lock().expect("state");
+        *st.arrived.entry(r.path.clone()).or_insert(0) += 1;
         match r.path.as_str() {
             "/api/sync" => st.sync_delay_ms,
             "/identity/connect/token" => st.token_delay_ms,
@@ -628,10 +631,7 @@ fn handle(acct: &Account, state: &Mutex<FakeState>, r: &Req) -> Resp {
                 return Resp::empty(401);
             }
             if f.sync_status != 0 {
-                return Resp::raw(
-                    f.sync_status,
-                    "secret-ish internal detail test-item",
-                );
+                return Resp::raw(f.sync_status, "secret-ish internal detail test-item");
             }
             let public = acct.public();
             let orgs: Vec<Value> = f

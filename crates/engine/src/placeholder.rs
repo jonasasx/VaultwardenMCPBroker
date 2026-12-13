@@ -96,8 +96,18 @@ mod tests {
     fn parse_forms() {
         let cases = [
             ("{{vw:sample-item}}", "sample-item", "password", 1),
-            ("Bearer {{vw:sample-item:token}} x", "sample-item", "token", 1),
-            ("{{vw:sample-item:field:Мой ключ}}", "sample-item", "field:Мой ключ", 1),
+            (
+                "Bearer {{vw:sample-item:token}} x",
+                "sample-item",
+                "token",
+                1,
+            ),
+            (
+                "{{vw:sample-item:field:Мой ключ}}",
+                "sample-item",
+                "field:Мой ключ",
+                1,
+            ),
             (
                 "{{vw:Google Workspace — Example (a@b.c):username}}",
                 "Google Workspace — Example (a@b.c)",

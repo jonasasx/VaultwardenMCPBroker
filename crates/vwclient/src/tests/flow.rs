@@ -34,11 +34,7 @@ async fn flow_and_fields() {
         ("test-item", "login", "alice"),
         ("test-item", "Password ", "pw-VALUE-1"),
         ("test-item", "notes", "note-VALUE"),
-        (
-            "test-item",
-            "uri",
-            "https://app.example.test:8443/login",
-        ),
+        ("test-item", "uri", "https://app.example.test:8443/login"),
         ("test-item", "token", "tok-VALUE"),
         ("test-item", "field:token", "tok-VALUE"),
         ("test-item", "field:password", "custom-pw-VALUE"),
@@ -137,9 +133,7 @@ async fn lock_wipes_everything() {
             t.refresh.clone().expect("refresh"),
         )
     };
-    let (sec, _) = c
-        .resolve_name("test-item", "password")
-        .expect("resolve");
+    let (sec, _) = c.resolve_name("test-item", "password").expect("resolve");
     c.lock();
     for (name, k) in [
         ("user key", &uk),
@@ -932,11 +926,29 @@ async fn session_lock_during_restore_discards_it() {
     let (f, a) = fake_with_data().await;
     let (c, blob) = export_from(&f, &a).await;
     c.lock();
-    f.st().token_delay_ms = 300;
+    f.st().token_delay_ms = 600;
+    // the export above has logged in already: count only what arrives from now on
+    let arrived = |f: &Fake| {
+        f.st()
+            .arrived
+            .get("/identity/connect/token")
+            .copied()
+            .unwrap_or(0)
+    };
+    let before = arrived(&f);
     let cl = Arc::new(f.client());
     let cl2 = Arc::clone(&cl);
     let h = tokio::spawn(async move { cl2.unlock_from_session(blob.expose()).await });
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    // not a pause that a slow machine can overrun: the lock comes when the token request of the restore has reached
+    // the server and sits in its delay
+    let waited = std::time::Instant::now();
+    while arrived(&f) == before {
+        assert!(
+            waited.elapsed() < Duration::from_secs(20),
+            "the restore never reached the token endpoint"
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
     cl.lock(); // the restore is waiting for the token endpoint
     let r = h.await.expect("join");
     assert!(matches!(r, Err(Error::Locked)), "{r:?}");

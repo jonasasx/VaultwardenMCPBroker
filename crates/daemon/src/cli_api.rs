@@ -231,6 +231,7 @@ pub fn status_json(app: &App) -> Value {
         "expires_at": v.expires_at,
         "retention_days": v.retention_days,
         "memory_only": v.memory_only,
+        "key_store": crate::protector::key_store_json(),
         "restore_pending": v.restore_pending,
         "server": v.server,
         "email": v.email,

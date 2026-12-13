@@ -105,11 +105,17 @@ async fn curl_in_three_shells() {
     let url = format!("{}/bearer", x.srv.a_url);
     for sh in shells(&x) {
         let cmd = match sh {
-            "bash" => format!(r#"curl -s -H "Authorization: Bearer {{{{vw:sample-item:token}}}}" {url}"#),
-            "powershell" => {
-                format!(r#"curl.exe -s -H "Authorization: Bearer {{{{vw:sample-item:token}}}}" {url}"#)
+            "bash" => {
+                format!(r#"curl -s -H "Authorization: Bearer {{{{vw:sample-item:token}}}}" {url}"#)
             }
-            _ => format!(r#"curl -s -H "Authorization: Bearer {{{{vw:sample-item:token}}}}" {url}"#),
+            "powershell" => {
+                format!(
+                    r#"curl.exe -s -H "Authorization: Bearer {{{{vw:sample-item:token}}}}" {url}"#
+                )
+            }
+            _ => {
+                format!(r#"curl -s -H "Authorization: Bearer {{{{vw:sample-item:token}}}}" {url}"#)
+            }
         };
         let (text, is_err) = x.call("exec", json!({"shell": sh, "command": cmd})).await;
         assert!(
@@ -157,7 +163,10 @@ async fn exit_code_cwd_stdin_limits() {
         )
         .await;
     require_no_leak("stdin", &text);
-    assert!(text.contains("tok=[REDACTED:sample-item:token]"), "stdin: {text}");
+    assert!(
+        text.contains("tok=[REDACTED:sample-item:token]"),
+        "stdin: {text}"
+    );
     // stdin really got the value: count its bytes
     let (text, _) = x
         .call(
@@ -252,7 +261,9 @@ async fn approvals() {
     );
     // the card shows the command as typed: the placeholder, not the value
     assert!(
-        rq.details.command_preview.contains("{{vw:sample-item:token}}")
+        rq.details
+            .command_preview
+            .contains("{{vw:sample-item:token}}")
             && !rq
                 .details
                 .command_preview

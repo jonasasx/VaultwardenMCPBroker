@@ -91,11 +91,7 @@ pub const EXPECTED: &[(&str, &str, &str)] = &[
     ("test-item", "password", "pw-VALUE-1 \"quoted\" ü"),
     ("test-item", "username", "alice@example.test"),
     ("test-item", "notes", "note-VALUE ✓"),
-    (
-        "test-item",
-        "uri",
-        "https://app.example.test:8443/login",
-    ),
+    ("test-item", "uri", "https://app.example.test:8443/login"),
     ("test-item", "token", "tok-VALUE"),
     ("test-item", "field:password", "custom-pw-VALUE"),
     ("test-item", "flag", "true"),
