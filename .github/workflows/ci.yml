@@ -11,6 +11,7 @@
 name: ci
 
 on:
+  workflow_dispatch:
   push:
     # tags are built by release.yml, not tested twice
     branches: ["**"]
