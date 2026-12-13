@@ -24,7 +24,7 @@ daemon = { path = "../daemon" }
 async-trait = "0.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-toml = "0.9"
+toml = "1.2"
 sha2 = "0.11"
 aws-lc-rs = "1"
 dunce = "1"
