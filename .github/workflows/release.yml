@@ -9,7 +9,10 @@
 #   sign-windows   only when vars.WINDOWS_SIGNING == 'true'. Secrets of the Authenticode service.
 #   sign-macos     only when vars.MACOS_SIGNING == 'true'. Secrets of the Developer ID certificate and notarization.
 #   publish        UPDATE_SIGNING_KEY (the manifest signing key). Environment `release` (manual approval).
-#   refresh        UPDATE_SIGNING_KEY. Environment `release`, or vars.REFRESH_ENVIRONMENT for unattended runs.
+#   refresh-gate   no secrets. Refuses unless vars.REFRESH_ENVIRONMENT names an environment that has required
+#                  reviewers and a deployment branch or tag policy (release/check_environment.py).
+#   refresh        UPDATE_SIGNING_KEY. Environment vars.REFRESH_ENVIRONMENT, no fallback; every run is approved by a
+#                  reviewer of that environment, and checks the same rules again before the key is read.
 # The signing jobs and publish use the environment `release`; its protection rules (required reviewers,
 # deployment only from tags v*) are what stops an unreviewed branch from reaching the secrets.
 # This workflow never runs on pull requests and never checks out code from a fork.
@@ -522,13 +525,43 @@ jobs:
           python release/verify_manifest.py published/latest.json \
             --keys "${UPDATE_PUBLIC_KEYS_FILE:-release/update-public-keys.json}" --assets-dir published
 
-  refresh:
-    name: refresh manifest
+  # The refresh job re-signs the manifest with the signing key, which decides what every installation runs. It must
+  # not be reachable without a person: the environment it runs in needs required reviewers and a branch or tag
+  # policy (docs/releasing.md, "Environments"). A repository that did not set vars.REFRESH_ENVIRONMENT, or set it to
+  # an environment without those rules, gets a refused run instead of a signed manifest.
+  refresh-gate:
+    name: refresh manifest gate
     if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.refresh_manifest) }}
     runs-on: ubuntu-latest
-    # A weekly run needs no human: point REFRESH_ENVIRONMENT at an environment without reviewers that holds
-    # its own copy of UPDATE_SIGNING_KEY, or approve this job each time.
-    environment: ${{ vars.REFRESH_ENVIRONMENT || 'release' }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REFRESH_ENVIRONMENT: ${{ vars.REFRESH_ENVIRONMENT }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: The environment of the refresh job must be protected
+        run: |
+          set -euo pipefail
+          if [ -z "${REFRESH_ENVIRONMENT// /}" ]; then
+            echo "::error::the repository variable REFRESH_ENVIRONMENT is not set: the manifest is not re-signed without a protected environment (docs/releasing.md)"
+            exit 1
+          fi
+          gh api "repos/$REPO/environments/$REFRESH_ENVIRONMENT" > environment.json
+          python3 release/check_environment.py "$REFRESH_ENVIRONMENT" --json environment.json
+
+  refresh:
+    name: refresh manifest
+    needs: refresh-gate
+    if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.refresh_manifest) }}
+    runs-on: ubuntu-latest
+    # No fallback: an unset variable is refused by the gate above, and an expression that comes out empty would run
+    # the job without an environment, where a repository secret of the same name would be readable.
+    environment: ${{ vars.REFRESH_ENVIRONMENT }}
     timeout-minutes: 15
     permissions:
       contents: write
@@ -539,6 +572,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # the same rules again, in the job that holds the key: nothing between the gate and here may have changed them
+      - name: The environment of this job must be protected
+        env:
+          REFRESH_ENVIRONMENT: ${{ vars.REFRESH_ENVIRONMENT }}
+        run: |
+          set -euo pipefail
+          if [ -z "${REFRESH_ENVIRONMENT// /}" ]; then
+            echo "::error::the repository variable REFRESH_ENVIRONMENT is not set"
+            exit 1
+          fi
+          gh api "repos/$REPO/environments/$REFRESH_ENVIRONMENT" > environment.json
+          python3 release/check_environment.py "$REFRESH_ENVIRONMENT" --json environment.json
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
