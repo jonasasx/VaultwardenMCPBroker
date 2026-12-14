@@ -57,7 +57,7 @@ Placeholders: `{{vw:item}}` is the item's password; `{{vw:item:field}}` is `user
 
 ## What it looks like
 
-The window is a page served by the local daemon on `127.0.0.1`. The screenshots come from a demo stand with a fake vault and made-up items (`scripts/screenshots.mjs`). **The interface language is Russian for now; an English interface is planned.** Labels are explained in [docs/ui-glossary.md](docs/ui-glossary.md).
+The window is a page served by the local daemon on `127.0.0.1`. The screenshots come from a demo stand with a fake vault and made-up items (`scripts/screenshots.mjs`). The window and the terminal come in ten languages (see [Languages](#languages)); the screenshots show the English interface. Labels are explained in [docs/ui-glossary.md](docs/ui-glossary.md).
 
 **An agent asks to use a token.** The card shows who, which item, where and what exactly, with a five-minute timer. "Always allow" is offered for this site only.
 
@@ -88,7 +88,7 @@ The window is a page served by the local daemon on `127.0.0.1`. The screenshots 
 </table>
 
 <details>
-<summary><b>More screens</b>: first run, second factor, the journal, permissions, settings</summary>
+<summary><b>More screens</b>: first run, second factor, the activity log, permissions, settings</summary>
 
 <table>
 <tr>
@@ -116,11 +116,11 @@ The window is a page served by the local daemon on `127.0.0.1`. The screenshots 
 <tr>
 <td width="50%" valign="top">
 
-**The journal.** Who used which item, where, and what was decided. No values.
+**The activity log.** Who used which item, where, and what was decided. No values.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/ui/journal-dark-desktop.png">
-  <img alt="Audit journal with filters and a table of agent requests and decisions" src="docs/images/ui/journal-light-desktop.png" width="100%">
+  <img alt="Activity log with filters and a table of agent requests and decisions" src="docs/images/ui/journal-light-desktop.png" width="100%">
 </picture>
 
 </td>
@@ -152,6 +152,15 @@ The window is a page served by the local daemon on `127.0.0.1`. The screenshots 
 
 </details>
 
+## Languages
+
+The window, the terminal commands, the installer and the messages that agents receive come in ten languages: English, Russian, Chinese (Simplified), Spanish, Portuguese (Brazil), German, French, Japanese, Korean and Thai.
+
+- **Window:** Settings, then Language. The default is "System default", the first supported language of the browser.
+- **Terminal:** `vaultwarden-mcp-broker settings set language de`, `--lang de` for one command, or the environment variable `VW_MCP_BROKER_LANG=de`. Without them the operating system language is used, then English.
+
+English is the source. The other translations were written without a review by native speakers, and corrections are welcome as pull requests that change one dictionary file. How it works and the glossary: [docs/i18n.md](docs/i18n.md).
+
 ## Features
 
 | | |
@@ -161,7 +170,7 @@ The window is a page served by the local daemon on `127.0.0.1`. The screenshots 
 | 🎯 **Bound to the item's address** | A token goes only to the host in the item's URI. A request elsewhere is refused. Redirects drop the credentials. |
 | 🧼 **Output scrubbing** | The response, command output and stderr lose the value in about 40 encodings (percent, base64, hex, JSON, reversed and others). |
 | ⏱️ **Key lifetime you choose** | 1 to 30 days, or until restart. The key sits under OS protection and is wiped at the end or on "Lock now". |
-| 🧾 **Journal without values** | Every use is logged: who, which item, where, what was decided. Kept 90 days, filterable, CSV export. |
+| 🧾 **Activity log without values** | Every use is logged: who, which item, where, what was decided. Kept 90 days, filterable, CSV export. |
 | 🖥️ **Machines without a screen** | `unlock`, `watch`, `approve` and `log` in a terminal over SSH. A bell and a card in tmux. |
 | 🔑 **Send the key, not the password** | `send` moves the unlocked state to a remote machine over `ssh`, protected by a one-time 8-digit code. |
 | 🔌 **Wraps other MCP servers** | Playwright and others get placeholders substituted in their arguments and their output scrubbed. |
@@ -284,7 +293,7 @@ An item that has an address (its "Website" field) is used without a click for re
 <details>
 <summary><b>On a machine without a screen</b> (SSH, a server)</summary>
 
-Everything the window does is available in a terminal: unlock, answer requests, the journal, settings. `watch` rings a bell and shows each request as a card; keep it in a tmux window. The commands refuse to run from inside an agent's process, by design. Texts in the terminal are Russian for now; the keys are the Russian letters `о`, `в`, `з`, `п` (once, always, deny, skip).
+Everything the window does is available in a terminal: unlock, answer requests, the activity log, settings. `watch` rings a bell and shows each request as a card; keep it in a tmux window. The commands refuse to run from inside an agent's process, by design. The keys for the answers are `o`, `a`, `d`, `s` (once, always, deny, skip) in English; other languages have their own letters and the English ones keep working.
 
 <p align="center"><img alt="Terminal: vaultwarden-mcp-broker watch shows a request card for the item GitHub token; the person answers once; a second request to run a command is denied" src="docs/images/terminal-watch.svg" width="720"></p>
 
@@ -333,13 +342,13 @@ vaultwarden-mcp-broker send me@server --days 3   # or unlock on your laptop and 
 - Binaries are not code-signed yet. Updates are automatic by default (`auto`; `notify` and `off` are settings) and verified with the Ed25519 signed manifest; the flow is tested end to end against a local release server with a test key, but no real release has been installed through it yet: the first real update will be the first run against GitHub. An install never starts while a request waits for an answer, and when the key is kept in memory only (retention 0) it waits for your consent, because the restart locks the vault.
 - Tested against Vaultwarden 1.37.x. Other Bitwarden-compatible servers may work. Not supported: WebAuthn, Duo and YubiKey second factors, SSO login, writing to the vault.
 - The Agent Hub integration is tested against a fake hub directory and registry cache, not against a running hub.
-- The interface and the terminal messages are in Russian; an English translation is planned. The documentation is in English.
+- The interface and the terminal messages come in ten languages. English is the source; the other nine translations were not reviewed by native speakers. The documentation is in English.
 - The project is young and has had no independent security audit.
 
 ## Roadmap
 
 - [ ] Linux and macOS support (in progress)
-- [ ] English interface
+- [x] Interface in ten languages (English, Russian, Chinese, Spanish, Portuguese, German, French, Japanese, Korean, Thai)
 - [x] Automatic updates verified with the signed manifest (`update`, `update --check`, `rollback`, the Updates section of the window)
 - [ ] Code signing of Windows binaries
 - [ ] A second factor outside the OS for confirmations (Windows Hello or a hardware key)
@@ -354,6 +363,7 @@ vaultwarden-mcp-broker send me@server --days 3   # or unlock on your laptop and 
 | [Install and uninstall](docs/install.md) | What the installer writes and changes, agents, wrapping |
 | [Releasing](docs/releasing.md) | How a release is built, signed and verified |
 | [Agent Hub](docs/agent-hub.md) | Using the broker from Agent Hub |
+| [Languages](docs/i18n.md) | The ten languages, the dictionaries, the glossary, how to add a language |
 | [All documents](docs/README.md) | Engine, client, window API, glossary |
 
 ## Contributing

@@ -106,7 +106,7 @@ function main() {
     if (!fs.existsSync(src)) continue;
     const out = path.join(ROOT, 'docs', 'images', `terminal-${p.name}.svg`);
     // the message printed when the scripted terminal is closed is not part of a normal session: cut it
-    const text = fs.readFileSync(src, 'utf8').split(/\nТерминал закрыт/)[0];
+    const text = fs.readFileSync(src, 'utf8').split(/\nTerminal closed/)[0];
     fs.writeFileSync(out, terminalSvg(text, p));
     console.log(path.relative(ROOT, out));
   }

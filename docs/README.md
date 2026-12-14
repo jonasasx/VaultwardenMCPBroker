@@ -6,7 +6,8 @@
 | [install.md](install.md) | Per-user installation, agent connection, updates and uninstall in detail. |
 | [cli.md](cli.md) | Terminal commands for machines without a screen: `unlock`, `watch`, `approve`, `send`, `receive` and others. |
 | [ui.md](ui.md) | Design and behaviour of the management window (React app embedded in the daemon). |
-| [ui-glossary.md](ui-glossary.md) | Bilingual glossary of interface terms (Russian term, English equivalent, usage rules). |
+| [ui-glossary.md](ui-glossary.md) | Glossary of interface terms (English term first, the Russian term, usage rules). |
+| [i18n.md](i18n.md) | The ten languages, where the dictionaries live, how to choose the language, the glossary, how to add a language. |
 | [daemon.md](daemon.md) | The daemon: unlocked vault and key lifetime, policy gate, approvals, IPC, saved sign-in, settings. |
 | [daemon-api.md](daemon-api.md) | HTTP API of the management window on 127.0.0.1: endpoints, errors, authentication. |
 | [engine.md](engine.md) | Engine behaviour: placeholders, output scrubbing, policy, `http_request`, `exec`, `write_file`, MCP server, `wrap` (written from the first, Go, implementation). |

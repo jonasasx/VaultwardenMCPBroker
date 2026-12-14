@@ -2,14 +2,14 @@
 
 The contract between the daemon (`crates/daemon`, `src/http.rs`) and the window UI. This is the entry point for the UI developer: everything needed for the screens "connect and unlock", "status", "approvals", "audit trail", "settings", "Always decisions" and "connected agents". Architecture and threat model are in [daemon.md](daemon.md).
 
-Error texts (`error.message`) are in Russian and are shown to the user as they are; an English translation is given next to each quoted text in this document, and the UI will be localized later. Codes (`error.code`) are stable: the UI picks its behavior from them.
+Error texts (`error.message`) are for a person and depend on the language of the daemon (default English; see "Language" below and [i18n.md](i18n.md)); the texts quoted in this document are the English ones. Codes (`error.code`) and `field` never depend on the language: the UI picks its behavior from them.
 
 ## How the window reaches the daemon
 
 1. The daemon listens on `127.0.0.1` only. Port 47821; if it is taken, any free port. The actual port is stored in `daemon.json` next to the data (`http_port`) and in the `GET /api/status` response (`window.port`).
-2. The window is opened by the daemon. The user starts it from the Start menu → "Vaultwarden MCP Broker" (or with `vaultwarden-mcp-broker open` in their own terminal); the command asks the daemon over IPC (`open_window`), the daemon launches the browser itself (`ShellExecute`), and the sign-in token goes only into the argument of that launch: neither the command nor anyone else receives the token or the address that carries it (the release build has no `open --no-browser` and no method that returns the address). The daemon also opens the window on its own initiative when it is waiting for an approval or the vault is locked. If the window is not open and an agent is waiting for an answer, the daemon also shows a system notification «Агент ждёт вашего ответа: <агент> просит доступ к записи «<запись>»» ("The agent is waiting for your answer: <agent> asks for access to the item «<item>»") (Windows; clicking it opens the window on the requests; the text contains no values and no commands). Address in the browser: `http://127.0.0.1:<port>/#token=<64 hex>&view=<view>`. `view`: `status` (default), `unlock`, `approvals`.
-   A window request is **refused** (`window_forbidden`, text «Окно нужно открыть самому: меню «Пуск» → «Vaultwarden MCP Broker»» (English: "Open the window yourself: Start menu → "Vaultwarden MCP Broker"")) if a recognized agent (Claude Code, Codex, Qwen Code; the same chain as in `GET /api/connections`) is found among the caller's parent processes. The refusal is written to the audit trail together with the agent. The choice and the remaining risk are described in [daemon.md](daemon.md), section "Window and agent".
-3. The page `/` (static, no token) reads the fragment, **removes it from the address at once** (`history.replaceState`) and exchanges the token for a session: `POST /api/session {"token": "..."}`. The token is single-use and lives **30 s**. The response carries the session identifier **in the body** (`{"result": "ok", "session": "<64 hex>"}`); there are no cookies (a cookie is sent to any `127.0.0.1` port, so the window session is bound to a header instead). The page keeps the identifier only in the tab's memory and sends it in the `X-Broker-Session` header on every request. A session lives 12 hours and does not survive a page reload; after that (or after a reload) any call returns 401, and the page shows «Окно устарело: закройте окно и откройте «Vaultwarden MCP Broker» из меню «Пуск»» (English: "The window is out of date: close it and open "Vaultwarden MCP Broker" from the Start menu"). Every token issue and every session creation is written to the audit trail (`tool: window`) together with the initiating agent, if there is one.
+2. The window is opened by the daemon. The user starts it from the Start menu → "Vaultwarden MCP Broker" (or with `vaultwarden-mcp-broker open` in their own terminal); the command asks the daemon over IPC (`open_window`), the daemon launches the browser itself (`ShellExecute`), and the sign-in token goes only into the argument of that launch: neither the command nor anyone else receives the token or the address that carries it (the release build has no `open --no-browser` and no method that returns the address). The daemon also opens the window on its own initiative when it is waiting for an approval or the vault is locked. If the window is not open and an agent is waiting for an answer, the daemon also shows a system notification "An agent is waiting for your answer: <agent> asks for access to the item "<item>"" (the text is in the language of the daemon) (Windows; clicking it opens the window on the requests; the text contains no values and no commands). Address in the browser: `http://127.0.0.1:<port>/#token=<64 hex>&view=<view>`. `view`: `status` (default), `unlock`, `approvals`.
+   A window request is **refused** (`window_forbidden`, text "The window has to be opened by the user: Start menu → "Vaultwarden MCP Broker"" (the text depends on the language of the daemon)) if a recognized agent (Claude Code, Codex, Qwen Code; the same chain as in `GET /api/connections`) is found among the caller's parent processes. The refusal is written to the audit trail together with the agent. The choice and the remaining risk are described in [daemon.md](daemon.md), section "Window and agent".
+3. The page `/` (static, no token) reads the fragment, **removes it from the address at once** (`history.replaceState`) and exchanges the token for a session: `POST /api/session {"token": "..."}`. The token is single-use and lives **30 s**. The response carries the session identifier **in the body** (`{"result": "ok", "session": "<64 hex>"}`); there are no cookies (a cookie is sent to any `127.0.0.1` port, so the window session is bound to a header instead). The page keeps the identifier only in the tab's memory and sends it in the `X-Broker-Session` header on every request. A session lives 12 hours and does not survive a page reload; after that (or after a reload) any call returns 401, and the page shows "The window is out of date" with the text "Close the window and open "Vaultwarden MCP Broker" from the Start menu.". Every token issue and every session creation is written to the audit trail (`tool: window`) together with the initiating agent, if there is one.
 4. Without the `X-Broker-Session` header (or with a wrong value; cookies are not accepted) every `/api/*` except `POST /api/session` returns 401.
 5. Changes that weaken protection (`ask_on_first_use=false`, `bind_host=false`) and a change of the server address require a window opened by the user, not by an agent (`window_opened_by_agent` is empty), and a fresh session no older than 10 minutes; details are under `PUT /api/settings`.
 
@@ -31,16 +31,16 @@ All responses (static files and API) carry `Content-Security-Policy: default-src
 ## Error format
 
 ```json
-{"error": {"code": "invalid_field", "message": "Почта записана неверно", "field": "email"}}
+{"error": {"code": "invalid_field", "message": "The e-mail address is not valid", "field": "email"}}
 ```
 
-(English message: "The e-mail address is invalid".) `field` is present only for field errors.
+`code` and `field` never depend on the language. `message` is a text for a person, in the language of the daemon (setting `language`, see "Language" below); the examples in this document show the English texts (the default language); in another language the same `code` comes with a translated `message`. `field` is present only for field errors.
 
 ## Endpoints
 
 ### `POST /api/session` - sign in with a token
 
-Request: `{"token": "<from the address fragment>"}`. Response 200: `{"result": "ok", "session": "<64 hex>"}`, no `Set-Cookie`. Error: 401 `bad_token`, «Ссылка для входа недействительна или уже использована. Откройте «Vaultwarden MCP Broker» из меню «Пуск»» (English: "The sign-in link is invalid or has already been used. Open "Vaultwarden MCP Broker" from the Start menu").
+Request: `{"token": "<from the address fragment>"}`. Response 200: `{"result": "ok", "session": "<64 hex>"}`, no `Set-Cookie`. Error: 401 `bad_token`, "The sign-in link is not valid or has already been used. Open "Vaultwarden MCP Broker" from the Start menu".
 
 ### `DELETE /api/session` - sign out
 
@@ -74,7 +74,9 @@ Response 200: `{"result": "ok"}`. The session stops being valid.
   "window": {"port": 47821},
   "protection": {"ask_on_first_use": true, "bind_host": true},
   "window_opened_by_agent": null,
-  "tamper_notice": null
+  "tamper_notice": null,
+  "language": "auto",
+  "language_effective": "en"
 }
 ```
 
@@ -92,12 +94,14 @@ Response 200: `{"result": "ok"}`. The session stops being valid.
 | `agents` | agents found on the machine by their settings directories (`~/.claude`, `~/.codex`, `~/.qwen`, `~/.agent-hub`); `found` means the directory exists. For connecting and for state, use `GET /api/clients` |
 | `capabilities` | what this daemon build can do: `clients` - connecting agents, `wrap` - wrapping other MCP servers. `false` means hide the corresponding screens (the routes answer 503 `unavailable`) |
 | `clients` | the number of currently connected `vaultwarden-mcp-broker mcp`/`wrap` processes |
-| `window_opened_by_agent` | `null` or the id of the agent (`claude-code`, ...) if this session's window was opened by an agent. If not `null`, show the warning «Это окно открыл агент, а не вы» ("This window was opened by an agent, not by you") and do not offer to weaken protection. In a release build the daemon does not open a window for an agent; the field is a safety net in case the process-chain check is bypassed |
-| `tamper_notice` | `null` or a Russian text: at startup the daemon found `settings.json` and/or `decisions.json` changed not through the daemon (the checksum did not match). The settings were reset to safe values and the "Always" decisions were deleted. Show it prominently; the text stays until the daemon is restarted |
-| `protection` | the protection state from the settings: `ask_on_first_use`, `bind_host`. If at least one is `false`, show the label «Защита ослаблена» ("Protection weakened") on the main screen |
+| `window_opened_by_agent` | `null` or the id of the agent (`claude-code`, ...) if this session's window was opened by an agent. If not `null`, show a warning that an agent opened this window, not the user and do not offer to weaken protection. In a release build the daemon does not open a window for an agent; the field is a safety net in case the process-chain check is bypassed |
+| `language` | the setting `language`: `auto` (follow the system) or a language id (`en`, `ru`, `zh-CN`, `es`, `pt-BR`, `de`, `fr`, `ja`, `ko`, `th`). The window applies it on every poll of the status |
+| `language_effective` | the id of the language the daemon uses now for its texts (the setting, or what `--lang`, `VW_MCP_BROKER_LANG` or the operating system gave when the setting is `auto`) |
+| `tamper_notice` | `null` or a text in the language of the daemon: at startup the daemon found `settings.json` and/or `decisions.json` changed not through the daemon (the checksum did not match). The settings were reset to safe values and the "Always" decisions were deleted. Show it prominently; the text stays until the daemon is restarted |
+| `protection` | the protection state from the settings: `ask_on_first_use`, `bind_host`. If at least one is `false`, show the label "Protection weakened" on the main screen |
 | `policy` | the retention ceiling from the administrator's `policy.json`; `choices` are the values allowed for the form's list; `invalid` means the policy file is damaged and only `0` is in effect; `default_server` is the server address that the connection form offers while nothing is saved (an empty string means not set or the value is not valid) |
 
-The display "Unlocked until <date>" (Russian UI: «Разблокировано до <дата>») is built from `expires_at`, in the browser's local time.
+The display "Unlocked until <date>" is built from `expires_at`, in the browser's local time.
 
 ### `POST /api/unlock` - unlock (two steps with 2FA)
 
@@ -116,13 +120,13 @@ Response 200, 2FA not needed:
 {"result": "unlocked", "warning": null, "status": { …the same object as in GET /api/status… }}
 ```
 
-`warning` is a string if the sign-in could not be saved to disk and the vault is unlocked only until the broker stops («Не удалось сохранить вход на диск: хранилище разблокировано до остановки брокера», English: "Could not save the sign-in to disk: the vault is unlocked until the broker stops"). Show it to the user.
+`warning` is a string if the sign-in could not be saved to disk and the vault is unlocked only until the broker stops ("Could not save the sign-in to disk: the vault stays unlocked until the broker stops"). Show it to the user.
 
 Response 200, 2FA required:
 
 ```json
 {"result": "twofactor_required", "providers": ["authenticator", "email"],
- "attempt": 1, "retry": false, "message": "Введите код подтверждения"}
+ "attempt": 1, "retry": false, "message": "Enter the verification code"}
 ```
 
 (English message: "Enter the verification code".) The daemon keeps the started sign-in for 120 s and **does not ask for the password a second time**. Second call, the code:
@@ -131,7 +135,7 @@ Response 200, 2FA required:
 {"twofactor": {"provider": "authenticator", "code": "123456"}}
 ```
 
-Responses: `unlocked` (as above), or `twofactor_required` again with `"retry": true`, `"attempt": 2`, `"message": "Код не подошёл. Введите код ещё раз"` (English: "The code was not accepted. Enter the code again"); up to three attempts, then 422 `invalid_credentials`. The user chooses the method (`authenticator` - an authenticator app, `email` - a code by e-mail); for `email` the page first calls `POST /api/unlock/email`. The password and the code can also be sent in one call (`password` and `twofactor` together).
+Responses: `unlocked` (as above), or `twofactor_required` again with `"retry": true`, `"attempt": 2`, `"message": "The code was not accepted. Enter the code again"`; up to three attempts, then 422 `invalid_credentials`. The user chooses the method (`authenticator` - an authenticator app, `email` - a code by e-mail); for `email` the page first calls `POST /api/unlock/email`. The password and the code can also be sent in one call (`password` and `twofactor` together).
 
 The password and the code are erased from the daemon's memory right after use and never reach the audit trail. The page clears the password field after the response in any case.
 
@@ -139,21 +143,21 @@ Errors:
 
 | HTTP | `code` | Text |
 |---|---|---|
-| 400 | `invalid_field` (`server`) | «Адрес сервера должен начинаться с https://» ("The server address must start with https://") / «Адрес сервера записан неверно» ("The server address is invalid") / «Сервер задал слабые параметры шифрования пароля от хранилища …» ("The server set weak vault password encryption parameters ...") (PBKDF2 below 100,000 iterations, Argon2id below 2 iterations or 16 MiB; an administrator can allow `allow_weak_kdf` in `policy.json`) |
-| 409 | `confirmation_required` (`server`) | «Пароль от хранилища будет отправлен на «…», а сохранённый адрес сервера — «…». Подтвердите смену адреса» (English: "The vault password will be sent to "...", while the saved server address is "...". Confirm the address change"): `server` in the request differs from the saved one. Repeat with `"confirm_server_change": true` after the user's explicit confirmation |
+| 400 | `invalid_field` (`server`) | "The server address must start with https://" / "The server address is not valid" / "The server asks for weak encryption parameters for the vault password ..." (PBKDF2 below 100,000 iterations, Argon2id below 2 iterations or 16 MiB; an administrator can allow `allow_weak_kdf` in `policy.json`) |
+| 409 | `confirmation_required` (`server`) | "The vault password will be sent to "...", but the saved server address is "...". Confirm the change of address": `server` in the request differs from the saved one. Repeat with `"confirm_server_change": true` after the user's explicit confirmation |
 | 403 | `session_opened_by_agent` | the window was opened by an agent, changing the server address in it is disabled |
-| 400 | `invalid_field` (`email`) | «Почта записана неверно» ("The e-mail address is invalid") |
-| 400 | `invalid_field` (`retention_days`) | «Срок хранения не больше N дн. (ограничение администратора)» ("The retention period is at most N days (administrator limit)") |
-| 400 | `invalid_field` (`password`) | «Введите пароль от хранилища» ("Enter the vault password") |
-| 400 | `invalid_field` (`twofactor.provider`) | «Способ подтверждения: authenticator или email» ("Verification method: authenticator or email") |
-| 400 | `invalid_field` (`twofactor`) | «Этот способ подтверждения для учётной записи не включён» ("This verification method is not enabled for the account") |
-| 409 | `no_pending_unlock` | «Вход не начат или истёк. Введите пароль от хранилища заново» ("Sign-in was not started or has expired. Enter the vault password again") (a code was sent without a password and there is no started sign-in) |
-| 422 | `invalid_credentials` | «Неверный пароль от хранилища или код подтверждения» ("Wrong vault password or verification code") |
-| 422 | `twofactor_unsupported` | «На учётной записи включён способ подтверждения, который брокер не поддерживает. Включите код из приложения-аутентификатора или код по почте» ("The account has a verification method the broker does not support. Enable an authenticator app code or an e-mail code") (WebAuthn, Duo and YubiKey are not supported) |
-| 422 | `new_device` | «Сервер просит подтвердить новое устройство. Подтвердите вход по почте и повторите» ("The server asks to confirm a new device. Confirm the sign-in by e-mail and try again") |
-| 429 | `rate_limited` | «Слишком много попыток ввода пароля. Подождите N с и повторите» ("Too many password attempts. Wait N s and try again") + the `Retry-After` header |
-| 502 | `server_unreachable` | «Сервер хранилища недоступен. Проверьте адрес сервера и сеть» ("The vault server is unreachable. Check the server address and the network") |
-| 500 | `internal` | «Внутренняя ошибка брокера. Повторите действие» ("Internal broker error. Try again") |
+| 400 | `invalid_field` (`email`) | "The e-mail address is not valid" |
+| 400 | `invalid_field` (`retention_days`) | "The retention period is at most N days (limit set by the administrator)" |
+| 400 | `invalid_field` (`password`) | "Enter the vault password" |
+| 400 | `invalid_field` (`twofactor.provider`) | "Verification method: authenticator or email" |
+| 400 | `invalid_field` (`twofactor`) | "This verification method is not turned on for the account" |
+| 409 | `no_pending_unlock` | "The sign-in has not started or has expired. Enter the vault password again" (a code was sent without a password and there is no started sign-in) |
+| 422 | `invalid_credentials` | "Wrong vault password or verification code" |
+| 422 | `twofactor_unsupported` | "The account uses a verification method that the broker does not support. Turn on the code from an authenticator app or the code by e-mail" (WebAuthn, Duo and YubiKey are not supported) |
+| 422 | `new_device` | "The server asks you to confirm a new device. Confirm the sign-in by e-mail and try again" |
+| 429 | `rate_limited` | "Too many password attempts. Wait N s and try again" + the `Retry-After` header |
+| 502 | `server_unreachable` | "The vault server is unreachable. Check the server address and the network" |
+| 500 | `internal` | "Internal broker error. Try again" |
 
 Limit: 5 password attempts per minute for the whole daemon. Every call with a password counts (right or wrong); the second step with a code does not. After a successful sign-in the server address and the e-mail are saved in the settings.
 
@@ -167,12 +171,12 @@ Request `{"server": "https://vault.example.com"}`. The daemon asks the server wh
 
 ```json
 {"result": "ok", "reachable": true, "kind": "vaultwarden", "version": "2025.12.0",
- "message": "Сервер найден: это хранилище паролей Vaultwarden"}
+ "message": "Server found: it is a Vaultwarden vault"}
 ```
 
 (English message: "Server found: this is a Vaultwarden password vault".)
 
-`kind`: `vaultwarden`, `bitwarden` (another compatible server, «Сервер найден и похож на хранилище паролей Bitwarden», English: "Server found and it looks like a Bitwarden password vault") or `unknown` (it answers but does not look like one: «Сервер отвечает, но не похож на хранилище паролей. Проверьте адрес», English: "The server answers but does not look like a password vault. Check the address"). If the server does not answer (address, network, certificate): also 200, `reachable: false`, `kind: null`, «Сервер не отвечает. Проверьте адрес и подключение к сети (для сервера в закрытой сети нужен VPN)» (English: "The server does not answer. Check the address and the network connection (a server in a closed network needs a VPN)"). An address that fails validation (`https://` or `http` on loopback): 400 `invalid_field` (`server`). At most 12 checks per minute (429 `rate_limited`). The page calls the check when the connection form is submitted and does not continue if the server is not found, until the person confirms.
+`kind`: `vaultwarden`, `bitwarden` (another compatible server, "Server found: it looks like a Bitwarden vault") or `unknown` (it answers but does not look like one: "The server answers, but it does not look like a password vault. Check the address"). If the server does not answer (address, network, certificate): also 200, `reachable: false`, `kind: null`, "The server does not answer. Check the address and the network connection (a server in a closed network needs a VPN)". An address that fails validation (`https://` or `http` on loopback): 400 `invalid_field` (`server`). At most 12 checks per minute (429 `rate_limited`). The page calls the check when the connection form is submitted and does not continue if the server is not found, until the person confirms.
 
 ### `POST /api/lock` - lock now
 
@@ -184,8 +188,8 @@ Request `{"days": 1}`. The period is counted from the last entry of the vault pa
 
 | HTTP | `code` | Text |
 |---|---|---|
-| 400 | `invalid_field` (`days`) | «Такого срока хранения нет» ("There is no such retention period") / «Срок можно только сократить; чтобы продлить, разблокируйте хранилище заново» ("The period can only be shortened; to extend it, unlock the vault again") / «Ключ хранится только в памяти: срок нельзя продлить без ввода пароля» ("The key is kept in memory only: the period cannot be extended without entering the password") |
-| 409 | `locked` | «Хранилище заблокировано» ("The vault is locked") |
+| 400 | `invalid_field` (`days`) | "There is no such retention period" / "The period can only be shortened. To extend it, unlock the vault again" / "The key is kept in memory only: the period cannot be extended without entering the password" |
+| 409 | `locked` | "The vault is locked" |
 
 ### `GET /api/approvals` - pending approvals
 
@@ -231,15 +235,15 @@ Request `{"days": 1}`. The period is counted from the last entry of the vault pa
 | `record_hosts` | hosts from the item's addresses (up to three, without duplicates; `*.host` for a pattern), so the UI can write "the item specifies: ..." |
 | `seconds_left`, `total_seconds` | how much is left before the timeout refusal and how long the request waits in total (300 s); the window shows the last 30 s in red |
 
-Show everything that is present: the user decides by the method and path, by the command text, by the file and template, not by the item's name. The card contains no secret values and cannot: the fields are taken from the agent's arguments before substitution. The list is ordered from old to new. After 5 minutes (300 s) the request disappears and the agent gets a refusal with the reason «пользователь не ответил на запрос в окне брокера» (English: "the user did not answer the request in the broker window"); the audit trail has `decision: timeout`.
+Show everything that is present: the user decides by the method and path, by the command text, by the file and template, not by the item's name. The card contains no secret values and cannot: the fields are taken from the agent's arguments before substitution. The list is ordered from old to new. After 5 minutes (300 s) the request disappears and the agent gets a refusal with the reason "the user did not answer the request in the broker window"; the audit trail has `decision: timeout`.
 
 ### `POST /api/approvals/{id}` - answer
 
-Request `{"decision": "allow_once" | "allow_always" | "deny"}`. "Allow once" applies to one agent call (all fields of one item in that call). "Always allow" is saved for the pair (agent, item, scope) in `decisions.json` and is revoked through `DELETE /api/decisions/{id}`. Response 200: `{"result": "ok"}`. Errors: 404 `not_found`, «Запрос уже обработан или истёк» (English: "The request has already been handled or has expired"); 400 `invalid_field` (`decision`), «Решение: allow_once, allow_always или deny» (English: "Decision: allow_once, allow_always or deny"). A decision `allow_always` for a request with `always_allowed: false` (`exec`, `write_file`, scope `mcp:*`) is rejected: 400 `invalid_field` (`decision`), «Для команды, записи файла и вызова инструмента «Всегда» недоступно: разрешите «Один раз» или запретите» (English: ""Always" is not available for a command, a file write or a tool call: allow once or deny"); the request stays in the queue. At startup the daemon deletes earlier "Always" decisions for such scopes from `decisions.json`.
+Request `{"decision": "allow_once" | "allow_always" | "deny"}`. "Allow once" applies to one agent call (all fields of one item in that call). "Always allow" is saved for the pair (agent, item, scope) in `decisions.json` and is revoked through `DELETE /api/decisions/{id}`. Response 200: `{"result": "ok"}`. Errors: 404 `not_found`, "The request has already been handled or has expired"; 400 `invalid_field` (`decision`), "Decision: allow_once, allow_always or deny". A decision `allow_always` for a request with `always_allowed: false` (`exec`, `write_file`, scope `mcp:*`) is rejected: 400 `invalid_field` (`decision`), ""Always allow" is not available for a command, a file write or a tool call: allow it once or deny it"; the request stays in the queue. At startup the daemon deletes earlier "Always" decisions for such scopes from `decisions.json`.
 
 ### `GET /api/audit?since=<RFC 3339>&limit=<1..1000>` - audit trail
 
-Newest first, strictly newer than `since`, at most `limit` (default 200, ceiling 1000). Encode `since` in the address (`:` as `%3A`). Errors: 400 `invalid_field` (`since`: «Время в формате 2026-12-12T10:00:00Z», English: "Time in the format 2026-12-12T10:00:00Z"; `limit`: «Число от 1 до 1000», English: "A number from 1 to 1000").
+Newest first, strictly newer than `since`, at most `limit` (default 200, ceiling 1000). Encode `since` in the address (`:` as `%3A`). Errors: 400 `invalid_field` (`since`: "Time in the format 2026-12-12T10:00:00Z"; `limit`: "A number from 1 to 1000").
 
 ```json
 {"events": [
@@ -273,7 +277,8 @@ Audit files are kept for 90 days; a query covers everything that exists.
 
 ```json
 {"settings": {"server": "https://vault.example.com", "email": "user@example.com",
-  "retention_days": 7, "ask_on_first_use": true, "bind_host": true, "idle_lock_minutes": 0},
+  "retention_days": 7, "ask_on_first_use": true, "bind_host": true, "idle_lock_minutes": 0,
+  "headless": "auto", "update_policy": "auto", "language": "auto"},
  "policy": {"max_retention_days": 30, "choices": [0, 1, 3, 7, 14, 30], "invalid": false},
  "retention_choices": [0, 1, 3, 7, 14, 30]}
 ```
@@ -288,18 +293,28 @@ Audit files are kept for 90 days; a query covers everything that exists.
 | `ask_on_first_use` | ask when an agent uses an item for the first time | on |
 | `bind_host` | the value goes over HTTP only to the host from the item's URI (host binding) | on |
 | `idle_lock_minutes` | lock after N minutes without use (`0` means off, 1-1440) | 0 |
+| `language` | language of the texts: `auto` or one of the ids listed under `GET /api/status`; any other value is refused with 400 `invalid_field` (`field: language`). A change takes effect at once for the texts of the daemon (unless the daemon was started with `--lang`, which stays) | `auto` |
 
 The administrator's `policy.json` file (`%PROGRAMDATA%\vaultwarden-mcp-broker\policy.json`): `max_retention_days`, `allow_weak_kdf` (`false` by default) and `default_server` (the Vaultwarden address that the connection form offers until a server is saved; it goes through the same validation as the server address, otherwise it is ignored). While `allow_weak_kdf` is off, the daemon refuses to sign in to a server that announced PBKDF2 below 100,000 iterations or Argon2id below 2 iterations and 16 MiB (see the `invalid_field` error of `/api/unlock`).
 
-Errors: 400 `invalid_field` for `server`, `email`, `retention_days` («Срок хранения пароля: 0, 1, 3, 7, 14, 30. Администратор разрешил не больше N дн.», English: "Password retention period: 0, 1, 3, 7, 14, 30. The administrator allowed at most N days"), `idle_lock_minutes` («Автоблокировка: от 1 до 1440 минут или 0, чтобы выключить», English: "Auto-lock: from 1 to 1440 minutes, or 0 to turn off"); 409 `locked_required`, «Чтобы сменить сервер или почту, сначала заблокируйте хранилище» (English: "To change the server or the e-mail, lock the vault first") (when the vault is unlocked); 500 `internal`, «Не удалось сохранить настройки» (English: "Could not save the settings"). The daemon accepts a **weakening of protection** (`ask_on_first_use` from `true` to `false`, `bind_host` from `true` to `false`) only in this way:
+Errors: 400 `invalid_field` for `server`, `email`, `retention_days` ("Password retention period: 0, 1, 3, 7, 14, 30. The administrator allows at most N days."), `idle_lock_minutes` (the auto-lock range message: 1 to 1440 minutes, or 0 to turn off); 409 `locked_required`, "To change the server or the e-mail, lock the vault first" (when the vault is unlocked); 500 `internal`, "Could not save the settings". The daemon accepts a **weakening of protection** (`ask_on_first_use` from `true` to `false`, `bind_host` from `true` to `false`) only in this way:
 
-1. The window was opened by the user, not by an agent (`window_opened_by_agent: null`), otherwise 403 `session_opened_by_agent`: «Это окно открыл агент, а не вы: здесь такие изменения отключены. Закройте окно и откройте его сами: меню «Пуск» → «Vaultwarden MCP Broker»» (English: "This window was opened by an agent, not by you: such changes are disabled here. Close the window and open it yourself: Start menu → "Vaultwarden MCP Broker"").
-2. The session is not older than 10 minutes, otherwise 403 `fresh_session_required` («… Закройте окно и откройте его заново: меню «Пуск» → «Vaultwarden MCP Broker»», English: "... Close the window and open it again: Start menu → "Vaultwarden MCP Broker"").
+1. The window was opened by the user, not by an agent (`window_opened_by_agent: null`), otherwise 403 `session_opened_by_agent`: "An agent opened this window, not you: these changes are turned off here. Close the window and open it yourself: Start menu → "Vaultwarden MCP Broker"".
+2. The session is not older than 10 minutes, otherwise 403 `fresh_session_required` ("This change weakens the protection and needs a fresh window session (not older than 10 minutes). Close the window and open it again: Start menu → "Vaultwarden MCP Broker"").
 3. A one-time code: the page calls `POST /api/settings/confirm` (body `{}`), gets `{"code": "123456", "expires_in": 120}`, **shows the code to the user in a confirmation dialog**, the user types it in, and the page sends `PUT` with `"confirm_code": "123456"`. Without a code: 409 `confirmation_required`; a wrong, expired or used code: 403 `invalid_confirm_code`. The code is bound to the session, lives 120 s and is invalidated after three wrong attempts. `POST /api/settings/confirm` itself answers 403 for points 1 and 2.
 
 Strengthening protection (`true`) and the other fields need no code. The choice of "a code in the window instead of re-entering the master password": the daemon does not store the password and cannot verify it without signing in to the server (with 2FA on, signing in also needs a code), so protection relies on a window that a person opened and on the freshness of the session; the code protects against one careless click and against a script that does not read the response. An agent that holds a window session gets the code the same way the page does: do not rely on the code as a barrier; the barrier is the refusal to open the window for an agent (section "Window and agent" in [daemon.md](daemon.md)).
 
-**Changing the server address** (`server` when a non-empty one is already saved): only while the vault is locked (otherwise 409 `locked_required`), in a window not opened by an agent (403 `session_opened_by_agent`), and with confirmation: without `"confirm_server_change": true` the answer is 409 `confirmation_required` (`field: server`), and the text names the old and the new address. The page shows the dialog «Пароль от хранилища будет отправляться на <новый адрес>» (English: "The vault password will be sent to <new address>") and repeats the request with the flag.
+**Changing the server address** (`server` when a non-empty one is already saved): only while the vault is locked (otherwise 409 `locked_required`), in a window not opened by an agent (403 `session_opened_by_agent`), and with confirmation: without `"confirm_server_change": true` the answer is 409 `confirmation_required` (`field: server`), and the text names the old and the new address. The page shows the dialog "Your password will be sent to a different address" (the text names the old and the new address) and repeats the request with the flag.
+
+### Language
+
+The texts of the daemon that a person or an agent reads (the `message` of an error, the `blocked_text` and `message` of the update and wrapping answers, the texts of the terminal IPC, the notification of a waiting request) are produced in one process-wide language. The dictionaries are `crates/i18n/locales/<id>/daemon.json`; see [i18n.md](i18n.md).
+
+- The setting `language` (`auto` or an id) is in `GET/PUT /api/settings`, the status carries `language` and `language_effective`, and the terminal IPC has the same fields in `cli_status` and `cli_settings_get`; `cli_settings_set` takes the key `language` (the id is matched ignoring case, `auto` or an id).
+- Precedence in a process: `--lang <id>` of the command line, then the setting `language` (when it is not `auto`), then `VW_MCP_BROKER_LANG`, then the language of the operating system, then English. An old `settings.json` without the field is read as `auto`.
+- Everything machine-readable does not depend on the language: error `code` and `field`, enumerations, audit fields, `--json` output.
+- A text that has the data to be built from (a count, a date, a name) is built by the window from its own dictionary; the daemon sends the values.
 
 ### `GET /api/decisions`, `DELETE /api/decisions/{id}` - "Always" decisions
 
@@ -308,7 +323,7 @@ Strengthening protection (`true`) and the other fields need no code. The choice 
   "scope": "http:tracker.example.test", "decision": "allow_always", "created": "2026-12-12T18:10:07Z"}]}
 ```
 
-`DELETE` revokes: the agent's next call will ask again. Response 200 `{"result": "ok"}`; an unknown `id` gives 404 `not_found` («Такого решения нет», English: "There is no such decision").
+`DELETE` revokes: the agent's next call will ask again. Response 200 `{"result": "ok"}`; an unknown `id` gives 404 `not_found` ("No such decision").
 
 ### `GET /api/connections` - connected processes
 
@@ -353,10 +368,10 @@ Agents the broker can be connected to: Claude Code, Codex, Qwen Code, and Agent 
   {"id": "claude-code", "name": "Claude Code", "installed": true, "connected": true,
    "version": "2.1.78", "reason": null, "state": "connected", "manual": null},
   {"id": "qwen-code", "name": "Qwen Code", "installed": false, "connected": false,
-   "version": null, "reason": "Программа не найдена на этом компьютере", "state": "not_installed", "manual": null},
+   "version": null, "reason": "The program is not installed on this computer", "state": "not_installed", "manual": null},
   {"id": "agent-hub", "name": "Agent Hub", "installed": true, "connected": false,
-   "version": null, "reason": "Agent Hub добавляет подключения только после подтверждения человеком: …", "state": "manual",
-   "manual": {"title": "Запись для подключения в Agent Hub", "text": "{ …JSON… }"}}
+   "version": null, "reason": "Agent Hub adds connections only after a person confirms them: …", "state": "manual",
+   "manual": {"title": "Entry to connect in Agent Hub", "text": "{ …JSON… }"}}
 ]}
 ```
 
@@ -364,12 +379,12 @@ Agents the broker can be connected to: Claude Code, Codex, Qwen Code, and Agent 
 
 | `state` | What to show |
 |---|---|
-| `connected` | "Connected" (Russian UI: «Подключён»), a "Disconnect" button («Отключить») |
-| `not_connected` | "Not connected" («Не подключён»), a "Connect" button («Подключить») |
+| `connected` | "Connected", a "Disconnect" button |
+| `not_connected` | "Found, not connected", a "Connect" button |
 | `repair` | the broker's entry is outdated (a different path to the program): the "Connect" button will update it; `reason` explains |
-| `not_installed` | "Not found on this computer" («Не найден на этом компьютере»), no buttons; `reason` is the text |
+| `not_installed` | "Not found", no buttons; `reason` is the text |
 | `unavailable` | the agent's settings could not be read or the name `vaultwarden-mcp-broker` is taken by a foreign entry (the broker does not touch it); `reason` is the text |
-| `manual` | only Agent Hub: it takes a connection only after a person confirms it in the hub. Show `reason` and, when `manual` is not `null`, a field with `manual.text` with a "Copy" button («Скопировать»). The state is read from the hub's registry cache; `manual` is `null` when the name `vaultwarden-mcp-broker` is taken by another server of the hub. When the broker is listed in the registry, the state is `connected` (no disconnect button: it is removed in the hub). See [agent-hub.md](agent-hub.md) |
+| `manual` | only Agent Hub: it takes a connection only after a person confirms it in the hub. Show `reason` and, when `manual` is not `null`, a field with `manual.text` with a "Copy configuration" button. The state is read from the hub's registry cache; `manual` is `null` when the name `vaultwarden-mcp-broker` is taken by another server of the hub. When the broker is listed in the registry, the state is `connected` (no disconnect button: it is removed in the hub). See [agent-hub.md](agent-hub.md) |
 
 Order: `claude-code`, `codex`, `qwen-code`, `agent-hub`.
 
@@ -380,7 +395,7 @@ Body `{}`. `id` is from the list. The daemon itself runs the agent's official co
 Response 200:
 
 ```json
-{"result": "connected", "message": "Claude Code подключён к брокеру. Перезапустите Claude Code, чтобы он увидел брокера",
+{"result": "connected", "message": "Claude Code is connected to the broker. Restart Claude Code so that it sees the broker.",
  "client": { …object from GET /api/clients… }}
 ```
 
@@ -405,19 +420,17 @@ Only this route can run agents' commands (a request from the window, with a sess
 
 ### `GET /api/wrap` - servers that can be protected
 
-The mode "Protect password entry in Playwright MCP and others" (Russian UI: «Защитить ввод паролей в Playwright MCP и других»): the agent already has a local MCP server, and the broker wraps it with the command `vaultwarden-mcp-broker wrap -- <original command>`. The list is built from the agents' settings (user level); remote servers (by URL) and the broker's own entry are not included.
+The mode "Protect password entry in the agent's browser": the agent already has a local MCP server, and the broker wraps it with the command `vaultwarden-mcp-broker wrap -- <original command>`. The list is built from the agents' settings (user level); remote servers (by URL) and the broker's own entry are not included.
 
 ```json
 {"servers": [
   {"id": "claude-code:playwright", "agent": "claude-code", "agent_name": "Claude Code",
-   "name": "playwright", "label": "Playwright MCP (браузер)", "command": "npx @playwright/mcp@latest",
+   "name": "playwright", "label": "Playwright MCP", "command": "npx @playwright/mcp@latest",
    "wrapped": false, "supported": true, "reason": null}
 ]}
 ```
 
-(English `label`: "Playwright MCP (browser)".)
-
-`command` is the command without values: arguments that look like secrets (`--token …`, `KEY=…`) are replaced with "…", and environment variables are not shown. `supported: false` means it cannot be wrapped, and `reason` says why (currently: Qwen Code). For an empty list show «Подходящих серверов нет» ("No suitable servers").
+`command` is the command without values: arguments that look like secrets (`--token …`, `KEY=…`) are replaced with "…", and environment variables are not shown. `supported: false` means it cannot be wrapped, and `reason` says why (currently: Qwen Code). For an empty list show "No suitable tools found".
 
 ### `POST /api/wrap` - turn wrapping on or off
 
@@ -431,19 +444,19 @@ Response 200: `{"result": "wrapped" | "already_wrapped" | "unwrapped" | "already
 
 ## What the UI must do
 
-- **Locking and unlocking.** `locked` → the unlock form (server, e-mail, password, period from `policy.choices`, by default 7 or `settings.retention_days`); on `twofactor_required`, a method choice and a code field; `unlocked` → "Unlocked until <date>" (or "until the broker restarts" when `memory_only`), with the buttons "Lock" («Заблокировать») and "Shorten period" («Сократить срок»).
-- **Lock reason.** Show by `lock_reason`: `expired` - «Срок хранения пароля истёк, введите пароль от хранилища» ("The password retention period has ended, enter the vault password"); `auth_failed` - «Сервер не принял сохранённый вход (сменён пароль или выполнен выход). Введите пароль от хранилища» ("The server did not accept the saved sign-in (the password was changed or the account was logged out). Enter the vault password"); `tampered` - «Сохранённый вход повреждён и удалён. Введите пароль от хранилища» ("The saved sign-in was damaged and has been deleted. Enter the vault password"); `server_unreachable` - «Сервер недоступен, брокер повторяет попытку» ("The server is unreachable, the broker keeps retrying"); `idle` - «Заблокировано после простоя» ("Locked after inactivity").
-- **Approvals.** A request card: who (`client`), what (`item`, `fields`), where to (`host` or the action), three buttons: «Один раз» ("Allow once"), «Всегда» ("Always allow", for the pair agent-item-scope), «Запретить» ("Deny"); a countdown from `seconds_left`. The username (`username`) is not considered a secret; the password, token, notes and TOTP are hidden - these values are never passed to the UI at all.
-- **Agents.** The "Connection" screen: the list from `GET /api/clients`, with the state, the version and a button per the `state` table; after a click show `message`, on an error show `error.message`. For an agent in the `manual` state show the text `manual.text` and a "Copy" button. The section «Защитить ввод паролей в Playwright MCP и других» ("Protect password entry in Playwright MCP and others") uses `GET /api/wrap`, with checkboxes by `wrapped`, everything off by default; show it only if `capabilities.wrap`.
+- **Locking and unlocking.** `locked` → the unlock form (server, e-mail, password, period from `policy.choices`, by default 7 or `settings.retention_days`); on `twofactor_required`, a method choice and a code field; `unlocked` → "Unlocked until <date>" (or "until the broker restarts" when `memory_only`), with the buttons "Lock now" and "Shorten period".
+- **Lock reason.** Show by `lock_reason`: `expired` - "The password retention period has ended. Enter the vault password again."; `auth_failed` - "The server did not accept the saved sign-in: you may have changed the vault password or signed out of the account. Enter the password again."; `tampered` - "The saved sign-in is damaged"; `server_unreachable` - "the server is unreachable, the broker keeps trying"; `idle` - "The vault was locked after a long period of inactivity. Enter the vault password.".
+- **Approvals.** A request card: who (`client`), what (`item`, `fields`), where to (`host` or the action), three buttons: "Allow once", "Always allow" (for the pair agent-item-scope), "Deny"; a countdown from `seconds_left`. The username (`username`) is not considered a secret; the password, token, notes and TOTP are hidden - these values are never passed to the UI at all.
+- **Agents.** The "Connection" screen: the list from `GET /api/clients`, with the state, the version and a button per the `state` table; after a click show `message`, on an error show `error.message`. For an agent in the `manual` state show the text `manual.text` and a "Copy" button. The section "Protect password entry in the agent's browser" uses `GET /api/wrap`, with checkboxes by `wrapped`, everything off by default; show it only if `capabilities.wrap`.
 - **Audit trail.** A table from `/api/audit`: time, agent, tool, item and field (`placeholders`), host, decision, status; there are no values.
 - **Password.** A `type=password` field, `autocomplete=off`, cleared after every response; do not write the value to `localStorage`, the address or the console.
-- **Errors.** Show `error.message`; highlight the field with the error by `error.field`; on 401 show «Окно устарело» ("The window is out of date") with the text «Закройте окно и откройте «Vaultwarden MCP Broker» из меню «Пуск»» ("Close the window and open "Vaultwarden MCP Broker" from the Start menu") (the command `vaultwarden-mcp-broker open` only in the «Для опытных» ("For advanced users") block).
+- **Errors.** Show `error.message`; highlight the field with the error by `error.field`; on 401 show "The window is out of date" with the text "Close the window and open "Vaultwarden MCP Broker" from the Start menu." (the command `vaultwarden-mcp-broker open` only in the "For advanced users" block).
 
 ## Terminal IPC (`cli_*`)
 
 The commands `vaultwarden-mcp-broker unlock`, `watch`, `approve`, `log`, `decisions`, `settings`, `status`, `send`, `receive` ([cli.md](cli.md)) talk to the daemon over the same IPC channel as `mcp` and `open`, with `cli_*` methods, without an HTTP window session. The window contract (`/api/*`) does not change; the window and the terminal see the same state (one vault, one approval queue, one set of settings, one audit trail). Framing and client verification are the same as for the other methods ([daemon.md](daemon.md), "IPC").
 
-The client adds `tty: {"stdin": bool, "stdout": bool}` to the parameters of every method. An error response carries `error: {code, message, data}`; `message` is in Russian, for a human, and `data` is an object (the `field`, the phrase `phrase`, the risk `risk`, the confirmation kind `kind`).
+The client adds `tty: {"stdin": bool, "stdout": bool}` to the parameters of every method. An error response carries `error: {code, message, data}`; `message` is for a human, in the language of the daemon (see "Language" below), and `data` is an object (the `field`, the phrase `phrase`, the risk `risk`, the confirmation kind `kind`).
 
 | Method | Parameters | Response | Condition |
 |---|---|---|---|
@@ -463,7 +476,7 @@ The client adds `tty: {"stdin": bool, "stdout": bool}` to the parameters of ever
 | `cli_receive_begin` | none | `state`, `max_retention_days` | human, no terminal needed (ssh channel) |
 | `cli_import` | `blob`, `days?` | `result: unlocked`, `expires_at`, `warning?`, `status` | human, no terminal needed |
 
-The "human" condition: `tty` points to a terminal (except where marked) and there is no recognized agent among the client's ancestors (the daemon determines this itself, not the client). The refusal is `human_required` with the text «Это действие выполняет человек: откройте терминал сами…» (English: "This action is performed by a human: open a terminal yourself..."), and an audit entry `tool: cli` (`note` is the method, `status: denied`, `initiator`, `pid`). A successful call of this kind is also recorded (`status: ok`), except for `watch` polling, the address check and the e-mail with a code. Limit on human commands: 60 per minute (`rate_limited`); password entry and the address check use the window's limits. Other codes: `locked_required` (a server change while the vault is unlocked), `invalid_credentials`, `no_pending_unlock`, `twofactor_unsupported`, `new_device`, `bad_transfer` (format, version, expiry, or a foreign server in the transferred session), `invalid_field`.
+The "human" condition: `tty` points to a terminal (except where marked) and there is no recognized agent among the client's ancestors (the daemon determines this itself, not the client). The refusal is `human_required` with the text "This action is for a person. Open a terminal yourself ...", and an audit entry `tool: cli` (`note` is the method, `status: denied`, `initiator`, `pid`). A successful call of this kind is also recorded (`status: ok`), except for `watch` polling, the address check and the e-mail with a code. Limit on human commands: 60 per minute (`rate_limited`); password entry and the address check use the window's limits. Other codes: `locked_required` (a server change while the vault is unlocked), `invalid_credentials`, `no_pending_unlock`, `twofactor_unsupported`, `new_device`, `bad_transfer` (format, version, expiry, or a foreign server in the transferred session), `invalid_field`.
 
 New codes for the agent (the `resolve` method): `locked_headless` (the vault is locked, there is no screen) and `approval_headless` (a request is waiting, `watch` is not running and there is no window). The `open_window` method on a machine without a screen answers `headless`.
 

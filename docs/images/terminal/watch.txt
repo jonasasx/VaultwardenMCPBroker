@@ -1,30 +1,29 @@
-[1mСлежу за запросами агентов[0m
-Остановить: Ctrl-C. Запросы появятся здесь; на каждый ответьте одной буквой и
-Enter.
+[1mWatching for agent requests[0m
+Stop with Ctrl-C. Requests appear here; answer each with one letter and Enter.
 
 [2m────────────────────────────────────────────────────────────[0m
-[1mАгент просит доступ к паролю[0m
-Агент: claude-code
-Запись: GitHub token
-Что берётся: password
-Действие: запрос по сети (HTTP)
-Адрес: api.github.com
-Запрос: GET /user
-Осталось 5:00 из 5:00
-Номер запроса: c707a9c53d490eef
-Разрешить: [[1mо[0m]дин раз, [[1mв[0m]сегда, [[1mз[0m]апретить, [[1mп[0m]ропустить: о
-[32mГотово: разрешено один раз.[0m
+[1mAn agent asks to use an item[0m
+Agent: claude-code
+Item: GitHub token
+Fields used: password
+Action: network request (HTTP)
+Host: api.github.com
+Request: GET /user
+5:00 left of 5:00
+Request number: d7e602fae7a232fe
+Reply: [[1mo[0m] Allow once  [[1ma[0m] Always allow  [[1md[0m] Deny  [[1ms[0m] Skip > o
+[32mAllowed once.[0m
 
 [2m────────────────────────────────────────────────────────────[0m
-[1mАгент просит доступ к паролю[0m
-Агент: claude-code
-Запись: CI deploy key
-Что берётся: password
-Действие: запуск команды
-Команда: curl -u deploy:{{vw:CI deploy key}} https://example.com/deploy
-Осталось 5:00 из 5:00
-Номер запроса: 4a88235c8f5de944
-Разрешить: [[1mо[0m]дин раз, [[1mз[0m]апретить, [[1mп[0m]ропустить: з
-[32mГотово: запрещено.[0m
+[1mAn agent asks to use an item[0m
+Agent: claude-code
+Item: CI deploy key
+Fields used: password
+Action: run a command
+Command: curl -u deploy:{{vw:CI deploy key}} https://example.com/deploy
+5:00 left of 5:00
+Request number: c32725c0bebe885f
+Reply: [[1mo[0m] Allow once  [[1md[0m] Deny  [[1ms[0m] Skip > d
+[32mDenied.[0m
 
-Терминал закрыт: слежение остановлено. Запросы остаются в очереди для окна или ждут таймаута.
+Terminal closed: stopped watching. The requests stay in the queue for the window or wait for their timeout.

@@ -8,8 +8,8 @@
 //
 // One command, from the repository root (after `cd ui && npm ci` and `cd scripts && npm ci`):
 //
-//   node scripts/screenshots.mjs                      # the interface language of the build, locale ru-RU
-//   node scripts/screenshots.mjs --locale en-US       # after the interface is localized
+//   node scripts/screenshots.mjs                      # English (locale en-US), the language of the README
+//   node scripts/screenshots.mjs --locale de-DE       # another language, to try it
 //   node scripts/screenshots.mjs --only desktop --themes light
 //
 // Options: --locale <tag>, --themes light,dark, --only desktop|mobile, --out <dir>, --no-optimize, --skip-build.
@@ -35,7 +35,7 @@ const opt = (name, fallback) => {
 };
 const flag = (name) => args.includes(`--${name}`);
 
-const LOCALE = opt('locale', 'ru-RU');
+const LOCALE = opt('locale', 'en-US');
 const THEMES = opt('themes', 'light,dark').split(',');
 const SIZES = { desktop: { width: 1280, height: 800, scale: 1 }, mobile: { width: 390, height: 844, scale: 2 } };
 const ONLY = opt('only', '');
@@ -320,7 +320,7 @@ async function optimize(files) {
 
 build();
 fs.mkdirSync(OUT, { recursive: true });
-const browser = await chromium.launch();
+const browser = await chromium.launch({ args: [`--lang=${LOCALE}`] }); // the native date inputs follow the browser language
 const saved = [];
 try {
   for (const theme of THEMES) {

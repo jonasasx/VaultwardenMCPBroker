@@ -4,7 +4,7 @@ A single file: `vaultwarden-mcp-broker.exe` on Windows, `vaultwarden-mcp-broker-
 
 The numbered list below describes Windows. Linux and macOS do the same steps with their own mechanisms.
 
-Some messages quoted below are in Russian today (the UI will be localized later); each is followed by an English translation.
+The installer and the update commands print their texts in the language of the program: `--lang <id>` for one run, the environment variable `VW_MCP_BROKER_LANG`, the setting `language`, or the language of the operating system ([languages](i18n.md)). The messages quoted below are the English ones.
 
 ## What the installer does
 
@@ -12,11 +12,11 @@ Some messages quoted below are in Russian today (the UI will be localized later)
 2. Starts the daemon from the installed file (a process without a window).
 3. Autostart: the value `VaultwardenMcpBroker` in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, with the command `"<path>\vaultwarden-mcp-broker.exe" daemon`.
 4. An entry in "Installed apps": `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\vaultwarden-mcp-broker` (name, version, `UninstallString` = `"<path>" uninstall`).
-5. A Start menu shortcut for the current user: `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Vaultwarden MCP Broker.lnk`. Its target is the installed `vaultwarden-mcp-broker.exe`, the arguments are `open` (and `--data-dir` if it is set), the working directory is the program directory, the icon comes from the exe, and the tooltip is «Окно управления Vaultwarden MCP Broker» ("Vaultwarden MCP Broker management window"). It is created through COM (`IShellLink`, `IPersistFile`, the module `crates/installer/src/shortcut.rs`), with no external utilities. A repeated run compares the target, arguments, directory, icon and tooltip, and repairs the shortcut if they differ (for example, when the program moved); it does not create duplicates. The shortcut opens the management window and, if the broker is not running, starts it. A launch from the Start menu comes from `explorer.exe`, so the "agent among the ancestors" check lets it through. If the window cannot be opened, a message box shows the reason.
+5. A Start menu shortcut for the current user: `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Vaultwarden MCP Broker.lnk`. Its target is the installed `vaultwarden-mcp-broker.exe`, the arguments are `open` (and `--data-dir` if it is set), the working directory is the program directory, the icon comes from the exe, and the tooltip is "Vaultwarden MCP Broker management window". It is created through COM (`IShellLink`, `IPersistFile`, the module `crates/installer/src/shortcut.rs`), with no external utilities. A repeated run compares the target, arguments, directory, icon and tooltip, and repairs the shortcut if they differ (for example, when the program moved); it does not create duplicates. The shortcut opens the management window and, if the broker is not running, starts it. A launch from the Start menu comes from `explorer.exe`, so the "agent among the ancestors" check lets it through. If the window cannot be opened, a message box shows the reason.
 6. Connects the agents it finds, using their official commands: `claude mcp add --scope user vaultwarden-mcp-broker -- <path> mcp`, `codex mcp add vaultwarden-mcp-broker -- <path> mcp`, `qwen mcp add --scope user vaultwarden-mcp-broker <path> mcp`. The installer does not edit the agents' settings files and does not call `claude mcp list`. If there is no agent, the step is skipped with a status. Agent Hub has no such command and takes a server only after a person confirms it in the hub, so for it the step only reports the state (from the hub's registry cache, read only) and points to the entry that the window and `agents connect agent-hub` show; see [agent-hub.md](agent-hub.md).
 7. Opens the management window in the browser. On a machine without a screen (session 0, setting `headless=true`; [cli.md](cli.md)) the window is not opened: the installer prints the next step, which is to run `vaultwarden-mcp-broker unlock` in a terminal; watch requests with `vaultwarden-mcp-broker watch`. `--no-open` still disables opening.
 
-On a restart, the "Starting the broker" step reports the state of the vault: «сохранённый ключ восстановлен без пароля» ("the saved key was restored without a password") or «хранилище заблокировано: пароль нужно ввести в окне управления» ("the vault is locked: the password must be entered in the management window"). The state is requested from the installed broker with the `status` command.
+On a restart, the "Starting the broker" step reports the state of the vault: "restarted, the saved key was restored without a password" or "restarted, the vault is locked: enter the password in the management window". The state is requested from the installed broker with the `status` command, always in English (`--lang en`), so the answer does not depend on the language of the user.
 
 A repeated run checks every step and changes only what differs: it serves as both update and repair. Settings, the key and decisions are not touched.
 
@@ -80,7 +80,7 @@ When started without a console (double-click, "Installed apps"), the result is s
 
 ## Disconnect an agent without uninstalling the broker
 
-`vaultwarden-mcp-broker agents disconnect claude-code`, or the «Отключить» ("Disconnect") button in the window. To restore a wrapped server, use `agents unwrap <agent:server>`.
+`vaultwarden-mcp-broker agents disconnect claude-code`, or the "Disconnect" button in the window. To restore a wrapped server, use `agents unwrap <agent:server>`.
 
 ## Variables for tests and portable installs
 
