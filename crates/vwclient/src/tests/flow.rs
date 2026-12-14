@@ -926,30 +926,19 @@ async fn session_lock_during_restore_discards_it() {
     let (f, a) = fake_with_data().await;
     let (c, blob) = export_from(&f, &a).await;
     c.lock();
-    f.st().token_delay_ms = 600;
-    // the export above has logged in already: count only what arrives from now on
-    let arrived = |f: &Fake| {
-        f.st()
-            .arrived
-            .get("/identity/connect/token")
-            .copied()
-            .unwrap_or(0)
-    };
-    let before = arrived(&f);
+    // the restore's token request is held in the fake until the lock has run: no timing involved, and nothing but
+    // the restore's own refresh grant can trigger the hold (the exporting client has locked and is idle)
+    let (hold, held, release) = RefreshHold::new();
+    f.st().refresh_hold = Some(hold);
     let cl = Arc::new(f.client());
     let cl2 = Arc::clone(&cl);
     let h = tokio::spawn(async move { cl2.unlock_from_session(blob.expose()).await });
-    // not a pause that a slow machine can overrun: the lock comes when the token request of the restore has reached
-    // the server and sits in its delay
-    let waited = std::time::Instant::now();
-    while arrived(&f) == before {
-        assert!(
-            waited.elapsed() < Duration::from_secs(20),
-            "the restore never reached the token endpoint"
-        );
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
+    tokio::time::timeout(Duration::from_secs(30), held)
+        .await
+        .expect("the restore never reached the token endpoint")
+        .expect("hold dropped");
     cl.lock(); // the restore is waiting for the token endpoint
+    release.send(()).expect("release");
     let r = h.await.expect("join");
     assert!(matches!(r, Err(Error::Locked)), "{r:?}");
     assert!(!cl.is_unlocked());
