@@ -38,7 +38,7 @@ The answers to requests are asked in a lighter way: "Allow once" in a window ses
 
 Where the machine cannot ask at all (no screen, or the daemon is in another session), the answers to requests are **refused as well**. If they fell back to the hints, an agent could make the machine unable to ask (start the daemon in another session or without a screen) and then answer its own requests. A server answers its requests only with the administrator's `policy.json` (below).
 
-A challenge belongs to whoever started it: the pid of the terminal process for IPC, the window session for HTTP. Another caller is told that a question is open (`verification_busy`) and can neither answer it nor burn its tries. Across processes (the daemon, the installer) one prompt at a time is held by a lock file (`verify.lock` in the data folder).
+A challenge belongs to whoever started it: the pid of the terminal process for IPC, the window session for HTTP. Another caller is told that a question is open (`verification_busy`) and can neither answer it nor burn its tries. Across processes (the daemon, the installer) one prompt at a time is held by a lock file (`verify.lock` in the data folder). A lock that another holder lets go within half a second is waited for (a child process keeps its copy of a descriptor until it has run `exec`); a lock held for the time of a dialog gives `verification_busy`. The audit entry `tool: verify` names the rule that said busy (`busy`: `prompt`, `lock`, `limit`, `owner`, `dialog`).
 
 ## The three modes
 

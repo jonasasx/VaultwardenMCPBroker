@@ -184,10 +184,21 @@ impl Daemon {
             .truncate(false)
             .write(true)
             .open(paths.lock())?;
-        match lock_file.try_lock() {
-            Ok(()) => {}
-            Err(std::fs::TryLockError::WouldBlock) => return Err(StartError::AlreadyRunning),
-            Err(std::fs::TryLockError::Error(e)) => return Err(StartError::Io(e)),
+        // A holder that lets go a moment later is waited for: a child process that a program started while the lock
+        // was held keeps its copy of the descriptor until it has run `exec` (seen on macOS); a running daemon does not
+        // let go
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(500);
+        loop {
+            match lock_file.try_lock() {
+                Ok(()) => break,
+                Err(std::fs::TryLockError::WouldBlock) => {
+                    if tokio::time::Instant::now() >= deadline {
+                        return Err(StartError::AlreadyRunning);
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                Err(std::fs::TryLockError::Error(e)) => return Err(StartError::Io(e)),
+            }
         }
         let clock = cfg.clock;
         let policy = Policy::load(&cfg.policy_path);
@@ -350,13 +361,32 @@ impl Daemon {
         if let Some(u) = cfg.updater {
             app.set_updater(u);
         }
-        let listener = Listener::bind(&endpoint).map_err(|e| {
-            if e.kind() == io::ErrorKind::AddrInUse || e.kind() == io::ErrorKind::PermissionDenied {
-                StartError::AlreadyRunning
-            } else {
-                StartError::Io(e)
+        // The lock is ours, so a taken endpoint belongs to a daemon that is going away (an update starts the next one
+        // as the old one exits; the connections of the old one close a moment after it): it is waited for briefly
+        let bind_deadline = tokio::time::Instant::now() + Duration::from_millis(500);
+        let listener = loop {
+            match Listener::bind(&endpoint) {
+                Ok(l) => break l,
+                Err(e)
+                    if (e.kind() == io::ErrorKind::AddrInUse
+                        || e.kind() == io::ErrorKind::PermissionDenied)
+                        && tokio::time::Instant::now() < bind_deadline =>
+                {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                Err(e) => {
+                    return Err(
+                        if e.kind() == io::ErrorKind::AddrInUse
+                            || e.kind() == io::ErrorKind::PermissionDenied
+                        {
+                            StartError::AlreadyRunning
+                        } else {
+                            StartError::Io(e)
+                        },
+                    );
+                }
             }
-        })?;
+        };
         let http_listener = http::bind(cfg.http_port).await?;
         let http_port = http_listener.local_addr()?.port();
         window.set_port(http_port);

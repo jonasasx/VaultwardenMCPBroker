@@ -251,7 +251,13 @@ async fn the_address_of_the_vault_and_the_window_paths_are_covered_too() {
         assert_eq!(
             (st, v["error"]["code"].as_str()),
             (403, Some("verification_denied")),
-            "{minutes}: {v}"
+            "{minutes}: {v} {:?}",
+            e.app()
+                .audit
+                .read(None, 1000)
+                .into_iter()
+                .filter(|a| a["tool"] == "verify")
+                .collect::<Vec<_>>()
         );
     }
     assert_eq!(e.app().settings.get().idle_lock_minutes, 15);

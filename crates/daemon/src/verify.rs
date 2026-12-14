@@ -46,6 +46,9 @@ pub const PROMPT_WINDOW: Duration = Duration::from_secs(5 * 60);
 /// The file in the data directory that serializes the prompts of the daemon and of the installer.
 pub const LOCK_FILE: &str = "verify.lock";
 
+/// How long a lock that somebody holds for a moment is waited for ([`Verifier::take_lock`]).
+const LOCK_WAIT: Duration = Duration::from_millis(500);
+
 /// What a verification is for. A grant is tied to it: a code that was shown for one purpose does not do for another.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Purpose {
@@ -188,6 +191,8 @@ pub struct Verifier {
     /// Whether the daemon may put something on the screen of the user (set by the daemon).
     screen: OnceLock<Arc<dyn Fn() -> bool + Send + Sync>>,
     limiter: RateLimiter,
+    /// Which rule ended the last call with [`Denied::Busy`], for the audit trail.
+    busy_why: Mutex<&'static str>,
     pending: Mutex<HashMap<String, Pending>>,
     /// A system prompt is open.
     prompt_open: AtomicBool,
@@ -227,6 +232,7 @@ impl Verifier {
             off,
             screen: OnceLock::new(),
             limiter: RateLimiter::new(PROMPTS_PER_WINDOW, PROMPT_WINDOW),
+            busy_why: Mutex::new(""),
             pending: Mutex::new(HashMap::new()),
             prompt_open: AtomicBool::new(false),
             dialog_open: Arc::new(AtomicBool::new(false)),
@@ -242,7 +248,11 @@ impl Verifier {
     }
 
     /// Takes the cross-process lock for the time of a prompt; `Ok(None)` when no lock file is configured.
-    fn take_lock(&self) -> Result<Option<std::fs::File>, Denied> {
+    ///
+    /// A lock that another holder lets go within [`LOCK_WAIT`] is waited for: a child process that a program of this
+    /// machine started while the lock was held keeps its copy of the descriptor until it has run `exec` (macOS
+    /// shows this), and that is no second dialog. A lock held for the time of a dialog ends in [`Denied::Busy`].
+    async fn take_lock(&self) -> Result<Option<std::fs::File>, Denied> {
         let Some(path) = &self.lock_file else {
             return Ok(None);
         };
@@ -256,11 +266,30 @@ impl Verifier {
             .write(true)
             .open(path)
             .map_err(|_| Denied::Failed)?;
-        match f.try_lock() {
-            Ok(()) => Ok(Some(f)),
-            Err(std::fs::TryLockError::WouldBlock) => Err(Denied::Busy),
-            Err(std::fs::TryLockError::Error(_)) => Err(Denied::Failed),
+        let deadline = tokio::time::Instant::now() + LOCK_WAIT;
+        loop {
+            match f.try_lock() {
+                Ok(()) => return Ok(Some(f)),
+                Err(std::fs::TryLockError::WouldBlock) => {
+                    if tokio::time::Instant::now() >= deadline {
+                        return Err(self.busy("lock"));
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                Err(std::fs::TryLockError::Error(_)) => return Err(Denied::Failed),
+            }
         }
+    }
+
+    fn busy(&self, why: &'static str) -> Denied {
+        *lock(&self.busy_why) = why;
+        Denied::Busy
+    }
+
+    /// Which rule ended the last call with [`Denied::Busy`]: `prompt`, `lock`, `limit`, `owner`, `dialog`.
+    #[must_use]
+    pub fn busy_reason(&self) -> &'static str {
+        *lock(&self.busy_why)
     }
 
     /// Where "the daemon may show something on the screen of the user" comes from (set once by the daemon: it
@@ -325,7 +354,7 @@ impl Verifier {
         }
         match mode {
             Mode::System => self.system(reason).await,
-            Mode::Challenge => self.challenge(purpose, owner, reason),
+            Mode::Challenge => self.challenge(purpose, owner, reason).await,
         }
     }
 
@@ -335,9 +364,9 @@ impl Verifier {
             .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
             .is_err()
         {
-            return Err(Denied::Busy);
+            return Err(self.busy("prompt"));
         }
-        let guard = match self.take_lock() {
+        let guard = match self.take_lock().await {
             Ok(g) => g,
             Err(d) => {
                 self.prompt_open.store(false, Ordering::SeqCst);
@@ -346,7 +375,7 @@ impl Verifier {
         };
         if self.limiter.hit(self.clock.now()).is_err() {
             self.prompt_open.store(false, Ordering::SeqCst);
-            return Err(Denied::Busy);
+            return Err(self.busy("limit"));
         }
         let backend = Arc::clone(&self.backend);
         let reason = reason.to_string();
@@ -367,7 +396,7 @@ impl Verifier {
         }
     }
 
-    fn challenge(&self, purpose: Purpose, owner: &str, reason: &str) -> Result<(), Denied> {
+    async fn challenge(&self, purpose: Purpose, owner: &str, reason: &str) -> Result<(), Denied> {
         let now = self.clock.now();
         // a challenge of this purpose that is still alive keeps its code: its dialog is on the screen, or was
         // closed by the person and is shown again, but a second dialog is never stacked on a first. It belongs to
@@ -380,7 +409,7 @@ impl Verifier {
                 .map(|(id, c)| (id.clone(), c.code.clone(), c.owner.clone()))
         };
         if live.as_ref().is_some_and(|(_, _, o)| o != owner) {
-            return Err(Denied::Busy);
+            return Err(self.busy("owner"));
         }
         if self
             .dialog_open
@@ -389,10 +418,10 @@ impl Verifier {
         {
             return match live {
                 Some((id, _, _)) => Err(Denied::Required { id }),
-                None => Err(Denied::Busy),
+                None => Err(self.busy("dialog")),
             };
         }
-        let guard = match self.take_lock() {
+        let guard = match self.take_lock().await {
             Ok(g) => g,
             Err(d) => {
                 self.dialog_open.store(false, Ordering::SeqCst);
@@ -401,7 +430,7 @@ impl Verifier {
         };
         if self.limiter.hit(now).is_err() {
             self.dialog_open.store(false, Ordering::SeqCst);
-            return Err(Denied::Busy);
+            return Err(self.busy("limit"));
         }
         let (id, code) = match live {
             Some((id, code, _)) => (id, code),
@@ -541,6 +570,14 @@ pub async fn require_user(
             ("via", json!(via)),
             ("status", json!(status)),
             ("error", json!(why)),
+            (
+                "busy",
+                json!(if matches!(r, Err(Denied::Busy)) {
+                    app.verifier.busy_reason()
+                } else {
+                    ""
+                }),
+            ),
             ("mode", json!(app.verifier.state())),
         ],
     );
@@ -1280,6 +1317,33 @@ mod tests {
             b.require(Purpose::Export, "r", None, "pid:2").await,
             Err(Denied::Required { .. })
         ));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_lock_that_is_let_go_a_moment_later_is_waited_for() {
+        let dir = std::env::temp_dir().join(format!("vwmb-verify-wait-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let lock_path = dir.join(LOCK_FILE);
+        let (v, b, _) = verifier(Some(Mode::System), Outcome::Granted);
+        let v = v.with_lock_file(lock_path.clone());
+        // somebody holds the lock for a moment (a child process between fork and exec, say) and lets it go
+        let holder = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&lock_path)
+            .unwrap();
+        holder.lock().unwrap();
+        let release = tokio::spawn(async move {
+            for _ in 0..5 {
+                tokio::task::yield_now().await;
+            }
+            drop(holder);
+        });
+        assert_eq!(v.require(Purpose::Export, "r", None, "o").await, Ok(()));
+        release.await.unwrap();
+        assert_eq!(b.prompts().len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
