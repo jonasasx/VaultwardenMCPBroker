@@ -267,6 +267,13 @@ mod unix {
         }
     }
 
+    /// Whether the process still runs. A process that has ended has no image name here (`/proc/<pid>/exe` of a
+    /// zombie cannot be read; `proc_pidpath` fails for it too).
+    #[must_use]
+    pub fn process_alive(pid: u32) -> bool {
+        process_image_path(pid).is_some()
+    }
+
     /// Sends SIGTERM (`force`: SIGKILL) to a process of the same user.
     ///
     /// # Errors
@@ -410,8 +417,8 @@ mod win {
         GetNamedPipeClientProcessId, GetNamedPipeClientSessionId,
     };
     use windows_sys::Win32::System::Threading::{
-        GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
-        QueryFullProcessImageNameW,
+        GetCurrentProcess, GetExitCodeProcess, OpenProcess, OpenProcessToken,
+        PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
     };
     use zeroize::{Zeroize, Zeroizing};
 
@@ -845,6 +852,30 @@ mod win {
     #[must_use]
     pub fn process_image_path(pid: u32) -> Option<PathBuf> {
         win32_image_path(pid).or_else(|| nt_image_path(pid))
+    }
+
+    /// Whether the process still runs.
+    ///
+    /// The image name does not tell: a process that has ended stays in the system as an object for as long as
+    /// any other process holds a handle to it (the one that started it, a monitor), and until the last handle is
+    /// closed it keeps its id and its image name. Only the exit code says whether it ended. A process that cannot
+    /// be opened at all (a higher integrity level) counts as running while the process table lists it.
+    #[must_use]
+    pub fn process_alive(pid: u32) -> bool {
+        // exit code of a process that has not ended (STILL_ACTIVE)
+        const STILL_ACTIVE: u32 = 259;
+        // SAFETY: plain API call.
+        let h = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if h.is_null() {
+            return process_image_path(pid).is_some();
+        }
+        let h = Handle(h);
+        let mut code = 0u32;
+        // SAFETY: valid handle and out-pointer.
+        if unsafe { GetExitCodeProcess(h.0, &raw mut code) } == 0 {
+            return true;
+        }
+        code == STILL_ACTIVE
     }
 
     /// `QueryFullProcessImageNameW` on a handle opened with limited rights.
@@ -1355,6 +1386,35 @@ mod tests {
         }
 
         fn stop(mut c: Child) {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+
+        #[test]
+        fn a_process_that_ended_but_is_held_by_its_parent_is_not_alive() {
+            let mut c = Command::new(ping())
+                .args(["-n", "30", "127.0.0.1"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("ping starts");
+            let pid = c.id();
+            assert!(process_alive(pid));
+            // `taskkill /F` as the installer does; `c` is not dropped: its handle keeps the ended process around
+            let _ = Command::new("taskkill")
+                .args(["/PID", &pid.to_string(), "/F"])
+                .output();
+            let t = std::time::Instant::now();
+            while process_alive(pid) && t.elapsed() < std::time::Duration::from_secs(10) {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            assert!(!process_alive(pid), "the exit code says it ended");
+            // what made the installer wait in vain: the ended process still has its image name
+            assert!(
+                process_image_path(pid).is_some(),
+                "an ended process held by a handle still has an image name"
+            );
             let _ = c.kill();
             let _ = c.wait();
         }
