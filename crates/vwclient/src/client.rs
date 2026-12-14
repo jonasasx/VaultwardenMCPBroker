@@ -620,7 +620,13 @@ impl Client {
     /// Wipes keys, tokens and the item cache. Safe to call at any time and more than once. Values already
     /// handed out as [`Secret`] belong to the caller.
     pub fn lock(&self) {
-        self.epoch.fetch_add(1, Ordering::SeqCst);
+        self.lock_epoch();
+    }
+
+    /// `lock`, returning the epoch it started. An operation that takes this value, not a later load, loses to every
+    /// `lock` that runs after this one, including one that lands between the wipe and the first request.
+    fn lock_epoch(&self) -> u64 {
+        let epoch = self.epoch.fetch_add(1, Ordering::SeqCst) + 1;
         let old = self
             .state
             .write()
@@ -629,6 +635,7 @@ impl Client {
         if let Some(s) = old {
             s.wipe();
         }
+        epoch
     }
 
     /// Whether a session is active.
@@ -654,8 +661,7 @@ impl Client {
 
     pub(crate) async fn begin(&self) -> (tokio::sync::MutexGuard<'_, ()>, u64) {
         let g = self.op_gate.lock().await;
-        self.lock();
-        let e = self.epoch.load(Ordering::SeqCst);
+        let e = self.lock_epoch();
         (g, e)
     }
 

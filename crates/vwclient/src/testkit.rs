@@ -439,11 +439,32 @@ pub struct FakeState {
     pub email_sent: u32,
     pub sync_status: u16,
     pub sync_delay_ms: u64,
-    pub token_delay_ms: u64,
+    /// holds the next `refresh_token` grant at the token endpoint until the test lets it go
+    pub refresh_hold: Option<RefreshHold>,
     /// every Authorization header seen on /api/sync
     pub last_sync_auth: String,
     /// a refresh keeps the refresh token (the server hands out a new access token only), as Vaultwarden does
     pub keep_refresh: bool,
+}
+
+/// A `refresh_token` request held inside the fake until released. Lets a test act while exactly that request is in
+/// flight, with no timing guess: `arrived` fires when the request has reached the handler.
+pub struct RefreshHold {
+    pub arrived: tokio::sync::oneshot::Sender<()>,
+    pub release: std::sync::mpsc::Receiver<()>,
+}
+
+impl RefreshHold {
+    /// Returns the hold, a receiver that fires when the request is held, and the sender that releases it.
+    pub fn new() -> (
+        RefreshHold,
+        tokio::sync::oneshot::Receiver<()>,
+        std::sync::mpsc::Sender<()>,
+    ) {
+        let (arrived, held) = tokio::sync::oneshot::channel();
+        let (go, release) = std::sync::mpsc::channel();
+        (RefreshHold { arrived, release }, held, go)
+    }
 }
 
 pub struct Fake {
@@ -510,15 +531,24 @@ impl Fake {
 }
 
 fn handle(acct: &Account, state: &Mutex<FakeState>, r: &Req) -> Resp {
-    let delay = {
+    let (delay, hold) = {
         let mut st = state.lock().expect("state");
         *st.arrived.entry(r.path.clone()).or_insert(0) += 1;
-        match r.path.as_str() {
+        let hold = (r.path == "/identity/connect/token"
+            && r.form().get("grant_type").map(String::as_str) == Some("refresh_token"))
+        .then(|| st.refresh_hold.take())
+        .flatten();
+        let delay = match r.path.as_str() {
             "/api/sync" => st.sync_delay_ms,
-            "/identity/connect/token" => st.token_delay_ms,
             _ => 0,
-        }
+        };
+        (delay, hold)
     };
+    if let Some(h) = hold {
+        // the state lock is not held here; a worker thread waits, the test decides when it goes on
+        let _ = h.arrived.send(());
+        let _ = h.release.recv_timeout(Duration::from_secs(30));
+    }
     if delay > 0 {
         std::thread::sleep(Duration::from_millis(delay));
     }
