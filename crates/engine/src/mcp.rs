@@ -10,51 +10,54 @@ use tokio_util::sync::CancellationToken;
 use crate::engine::Engine;
 use crate::json::Json;
 
-/// The `instructions` field of the `initialize` answer (at most 800 characters).
-pub const INSTRUCTIONS: &str = "Секреты применять только этими инструментами: значение агенту не видно. Пароль, токен, ключ не проси и не печатай, а пиши плейсхолдер {{vw:запись}} (пароль) или {{vw:запись:поле}} в строке аргумента; поле: username, totp, notes, uri; любое другое имя — пользовательское поле ({{vw:запись:имя}}), префикс field: нужен, только если оно названо как встроенное (field:notes). http_request вместо curl: запрос с токеном, Basic через basic_auth. exec вместо Bash/PowerShell, когда команде нужен секрет: плейсхолдер станет переменной окружения (в bash пиши в двойных кавычках). write_file вместо записи файла (.env, netrc, JSON) с секретом. Вывод очищается от значения. Обычный Bash с плейсхолдером выполнится буквально. Отказ или заблокированное хранилище: не повторяй вызов, сообщи пользователю.";
+/// The `instructions` field of the `initialize` answer (at most 800 characters in English; the other languages stay within 1100, see the dictionary tests), in the language of the broker.
+#[must_use]
+pub fn instructions() -> String {
+    i18n::t!("engine.mcp.instructions")
+}
 
 /// Protocol versions the server speaks, newest first. An unknown version gets the newest.
 pub const SUPPORTED_VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
-/// The `tools/list` answer: the three tools with their input schemas.
+/// The `tools/list` answer: the three tools with their input schemas, described in the language of the broker.
 #[must_use]
 pub fn tools() -> serde_json::Value {
     let s = json!({"type": "string"});
     json!([
         {
             "name": "http_request",
-            "description": "HTTP-запрос с секретом вместо curl. Плейсхолдеры {{vw:запись[:поле]}} допустимы в url (кроме хоста), headers, query, body, json, basic_auth. Basic: basic_auth {username, password}, base64 считает брокер. Ответ: статус, заголовки (значения Set-Cookie скрыты), тело, очищенные от значения. Редирект на другой хост идёт без авторизационных заголовков и подставленных значений. Поле: username, totp, notes, uri или имя пользовательского поля (field:имя, если оно названо как встроенное).",
+            "description": i18n::t!("engine.mcp.httpRequest.description"),
             "inputSchema": {"type": "object", "required": ["method", "url"], "properties": {
                 "method": {"type": "string", "enum": ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]},
-                "url": {"type": "string", "description": "http(s) URL; значение в плейсхолдере кодируется как компонент URL"},
+                "url": {"type": "string", "description": i18n::t!("engine.mcp.httpRequest.url")},
                 "headers": {"type": "object", "additionalProperties": {"type": "string"}},
-                "query": {"type": "object", "additionalProperties": {"type": "string"}, "description": "значения строками; кодируются брокером"},
-                "body": {"type": "string", "description": "тело как есть"},
-                "json": {"type": "object", "description": "тело JSON; плейсхолдеры в строковых значениях; Content-Type ставится сам"},
+                "query": {"type": "object", "additionalProperties": {"type": "string"}, "description": i18n::t!("engine.mcp.httpRequest.query")},
+                "body": {"type": "string", "description": i18n::t!("engine.mcp.httpRequest.body")},
+                "json": {"type": "object", "description": i18n::t!("engine.mcp.httpRequest.json")},
                 "basic_auth": {"type": "object", "required": ["username", "password"], "properties": {"username": s, "password": s}},
-                "timeout_ms": {"type": "integer", "description": "по умолчанию 30000, максимум 120000"},
-                "max_bytes": {"type": "integer", "description": "предел тела в ответе, по умолчанию 100000, максимум 1000000"}
+                "timeout_ms": {"type": "integer", "description": i18n::t!("engine.mcp.httpRequest.timeoutMs")},
+                "max_bytes": {"type": "integer", "description": i18n::t!("engine.mcp.httpRequest.maxBytes")}
             }}
         },
         {
             "name": "exec",
-            "description": "Команда оболочки с секретом вместо Bash/PowerShell. Плейсхолдер {{vw:запись[:поле]}} в command превращается в ссылку на переменную окружения процесса (${BW_n}, ${env:BW_n}, %BW_n%), значение в текст команды не попадает. В bash и powershell ставь плейсхолдер вне кавычек или в двойных. stdout и stderr очищаются от значения. Плейсхолдеры допустимы и в stdin. Поле: username, totp, notes, uri или имя пользовательского поля (field:имя, если оно названо как встроенное).",
+            "description": i18n::t!("engine.mcp.exec.description"),
             "inputSchema": {"type": "object", "required": ["command", "shell"], "properties": {
                 "command": s,
                 "shell": {"type": "string", "enum": ["bash", "powershell", "cmd"]},
                 "cwd": s,
                 "stdin": s,
-                "timeout_ms": {"type": "integer", "description": "по умолчанию 60000, максимум 600000; по истечении дерево процессов убивается"},
-                "max_bytes": {"type": "integer", "description": "предел stdout и stderr в ответе, по умолчанию 100000"}
+                "timeout_ms": {"type": "integer", "description": i18n::t!("engine.mcp.exec.timeoutMs")},
+                "max_bytes": {"type": "integer", "description": i18n::t!("engine.mcp.exec.maxBytes")}
             }}
         },
         {
             "name": "write_file",
-            "description": "Запись файла из шаблона с секретом вместо ручной записи (.env, netrc, JSON). Плейсхолдеры {{vw:запись[:поле]}} подставляются как есть. Возвращает путь, размер и sha256, содержимое не возвращает. Путь абсолютный; файл в git-репозитории без .gitignore, в папке синхронизации, в конфигурации агента или рядом с брокером отклоняется. Поле: username, totp, notes, uri или имя пользовательского поля (field:имя, если оно названо как встроенное).",
+            "description": i18n::t!("engine.mcp.writeFile.description"),
             "inputSchema": {"type": "object", "required": ["path", "template"], "properties": {
                 "path": s,
                 "template": s,
-                "overwrite": {"type": "boolean", "description": "по умолчанию false: существующий файл не перезаписывается"}
+                "overwrite": {"type": "boolean", "description": i18n::t!("engine.mcp.writeFile.overwrite")}
             }}
         }
     ])
@@ -178,7 +181,7 @@ impl Server {
                         "protocolVersion": ver,
                         "capabilities": {"tools": {}},
                         "serverInfo": {"name": self.name, "version": self.version},
-                        "instructions": INSTRUCTIONS,
+                        "instructions": instructions(),
                     });
                     send(writer, reply(id, &res)).await;
                 }
@@ -260,10 +263,11 @@ mod tests {
 
     #[test]
     fn instructions_fit() {
-        let n = INSTRUCTIONS.chars().count();
+        let ins = instructions();
+        let n = ins.chars().count();
         assert!(n > 0 && n <= 800, "{n}");
         for w in [
-            "{{vw:запись}}",
+            "{{vw:item}}",
             "http_request",
             "exec",
             "write_file",
@@ -271,10 +275,10 @@ mod tests {
             "totp",
             "notes",
             "uri",
-            "{{vw:запись:имя}}",
+            "{{vw:item:name}}",
             "field:",
         ] {
-            assert!(INSTRUCTIONS.contains(w), "{w}");
+            assert!(ins.contains(w), "{w}");
         }
     }
 

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -8,35 +8,35 @@
 </head>
 <body>
 <main>
-<h1>Vaultwarden MCP Broker работает</h1>
+<h1 data-t="title">Vaultwarden MCP Broker is running</h1>
 <p id="msg" role="status"></p>
 
 <section id="unlock-box" hidden>
-<h2>Разблокировать хранилище</h2>
+<h2 data-t="unlockTitle">Unlock the vault</h2>
 <form id="unlock-form" autocomplete="off">
-<label>Сервер Vaultwarden <input id="server" type="url" placeholder="https://vault.example.com" required></label>
-<label>Почта <input id="email" type="email" required></label>
-<label>Мастер-пароль <input id="password" type="password" autocomplete="current-password" required></label>
-<label>Срок хранения ключа
+<label><span data-t="server">Vaultwarden server</span> <input id="server" type="url" placeholder="https://vault.example.com" required></label>
+<label><span data-t="email">E-mail</span> <input id="email" type="email" required></label>
+<label><span data-t="password">Vault password</span> <input id="password" type="password" autocomplete="current-password" required></label>
+<label><span data-t="retention">Password retention period</span>
 <select id="retention"></select></label>
-<button type="submit">Разблокировать</button>
+<button type="submit" data-t="unlock">Unlock</button>
 </form>
 <form id="tf-form" autocomplete="off" hidden>
-<label>Способ подтверждения <select id="tf-provider"></select></label>
-<label>Код <input id="tf-code" inputmode="numeric" autocomplete="one-time-code"></label>
-<button type="button" id="tf-send" hidden>Отправить код на почту</button>
-<button type="submit">Подтвердить</button>
+<label><span data-t="method">Verification method</span> <select id="tf-provider"></select></label>
+<label><span data-t="code">Code</span> <input id="tf-code" inputmode="numeric" autocomplete="one-time-code"></label>
+<button type="button" id="tf-send" data-t="sendCode" hidden>Send the code by e-mail</button>
+<button type="submit" data-t="confirm">Confirm</button>
 </form>
 </section>
 
 <section id="unlocked-box" hidden>
-<h2>Хранилище разблокировано</h2>
+<h2 data-t="unlockedTitle">The vault is unlocked</h2>
 <p id="until"></p>
-<button id="lock-btn" type="button">Заблокировать</button>
+<button id="lock-btn" type="button" data-t="lock">Lock now</button>
 </section>
 
 <section id="approvals-box" hidden>
-<h2>Запросы на подтверждение</h2>
+<h2 data-t="approvalsTitle">Requests</h2>
 <ul id="approvals"></ul>
 </section>
 </main>

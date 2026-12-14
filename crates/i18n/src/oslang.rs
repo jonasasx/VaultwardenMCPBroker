@@ -41,13 +41,21 @@ fn platform() -> Lang {
     unsafe {
         let mut count = 0u32;
         let mut len = 0u32;
-        if GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, std::ptr::null_mut(), &mut len)
-            != 0
+        if GetUserPreferredUILanguages(
+            MUI_LANGUAGE_NAME,
+            &mut count,
+            std::ptr::null_mut(),
+            &mut len,
+        ) != 0
             && len > 0
         {
             let mut buf = vec![0u16; len as usize];
-            if GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, buf.as_mut_ptr(), &mut len)
-                != 0
+            if GetUserPreferredUILanguages(
+                MUI_LANGUAGE_NAME,
+                &mut count,
+                buf.as_mut_ptr(),
+                &mut len,
+            ) != 0
             {
                 // a double-NUL-terminated list of names in the order of preference
                 for name in buf.split(|c| *c == 0).filter(|s| !s.is_empty()) {

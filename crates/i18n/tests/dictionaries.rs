@@ -46,7 +46,11 @@ fn placeholders_and_plural_forms_match_english() {
                 lang.id()
             );
             if let Msg::Plural(forms) = msg {
-                assert!(forms.contains_key("other"), "{}: {key} has no `other`", lang.id());
+                assert!(
+                    forms.contains_key("other"),
+                    "{}: {key} has no `other`",
+                    lang.id()
+                );
                 for cat in plural_categories(lang) {
                     assert!(
                         forms.contains_key(*cat),
@@ -88,7 +92,9 @@ fn no_translation_is_empty_or_left_in_russian_in_english() {
 }
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
     for e in rd.flatten() {
         let p = e.path();
         if p.is_dir() {
@@ -139,12 +145,45 @@ fn every_literal_key_used_in_the_sources_exists() {
         if rel.starts_with("i18n") || rel.components().any(|c| c.as_os_str() == "target") {
             continue;
         }
-        let Ok(text) = std::fs::read_to_string(&f) else { continue };
+        let Ok(text) = std::fs::read_to_string(&f) else {
+            continue;
+        };
         for key in used_keys(&text) {
             if !en.contains_key(&key) {
                 missing.push(format!("{}: {key}", f.display()));
             }
         }
     }
-    assert!(missing.is_empty(), "keys missing in the English dictionary:\n{}", missing.join("\n"));
+    assert!(
+        missing.is_empty(),
+        "keys missing in the English dictionary:\n{}",
+        missing.join("\n")
+    );
+}
+
+/// The tests assert English texts. `.cargo/config.toml` pins `VW_MCP_BROKER_LANG=en` for every cargo run, so
+/// the language of the machine (the Russian Windows of the author, a CI runner) never changes a result. A value
+/// already in the environment wins over the file; this test tells whoever runs the tests that way.
+#[test]
+fn a_cargo_run_detects_english_whatever_the_machine_speaks() {
+    assert_eq!(
+        std::env::var("VW_MCP_BROKER_LANG").as_deref(),
+        Ok("en"),
+        "run the tests through cargo (it reads .cargo/config.toml) and without VW_MCP_BROKER_LANG set to another language"
+    );
+    assert_eq!(i18n::detect(), Lang::En);
+}
+
+/// The instructions of the MCP server go into the context of every agent session: English stays within 800
+/// characters, a translation within 1100 (German and French are about a quarter longer than English).
+#[test]
+fn the_mcp_instructions_stay_short_in_every_language() {
+    for lang in Lang::ALL {
+        let Some(Msg::Text(text)) = dictionary(lang).get("engine.mcp.instructions") else {
+            panic!("{}: engine.mcp.instructions is missing", lang.id());
+        };
+        let limit = if lang == Lang::En { 800 } else { 1100 };
+        let n = text.chars().count();
+        assert!(n > 0 && n <= limit, "{}: {n} characters", lang.id());
+    }
 }

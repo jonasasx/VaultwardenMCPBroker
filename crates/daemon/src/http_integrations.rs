@@ -33,7 +33,7 @@ pub async fn handle(
         return err(
             StatusCode::SERVICE_UNAVAILABLE,
             "unavailable",
-            "Подключение агентов в этой сборке брокера недоступно",
+            &i18n::t!("daemon.http.integrationsUnavailable"),
         );
     };
     run(&*i, method, segs, req).await
@@ -84,6 +84,10 @@ async fn run(i: &dyn Integrations, method: &Method, segs: &[&str], req: Request<
                 Err(f) => fail(&f),
             }
         }
-        _ => err(StatusCode::NOT_FOUND, "not_found", "Не найдено"),
+        _ => err(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            &i18n::t!("daemon.http.notFound"),
+        ),
     }
 }

@@ -244,6 +244,8 @@ pub struct Settings {
     pub headless: HeadlessMode,
     /// What to do about a new release (`auto`, `notify`, `off`).
     pub update_policy: UpdatePolicy,
+    /// Language of the texts: `auto` (follow the system) or a language id (`en`, `ru`, `pt-BR`, ...).
+    pub language: String,
 }
 
 impl Default for Settings {
@@ -259,11 +261,22 @@ impl Default for Settings {
             device_id: String::new(),
             headless: HeadlessMode::Auto,
             update_policy: UpdatePolicy::Auto,
+            language: i18n::AUTO.to_string(),
         }
     }
 }
 
-/// A rejected settings value, with the field and a Russian message.
+/// The `language` written in a settings file (`auto`, or a language id): read without a running daemon, for the
+/// entry points that choose the language before they do anything else. `None` when there is no file, no field or
+/// an invalid value.
+#[must_use]
+pub fn read_language_setting(path: &Path) -> Option<String> {
+    let v = serde_json::from_slice::<serde_json::Value>(&std::fs::read(path).ok()?).ok()?;
+    let lang = v.get("language")?.as_str()?;
+    i18n::is_valid_setting(lang).then(|| lang.to_string())
+}
+
+/// A rejected settings value, with the field and a message in the language of the daemon.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Invalid {
     /// Field name.
@@ -277,7 +290,7 @@ pub struct Invalid {
 /// # Errors
 /// A message for the user.
 pub fn check_server(url: &str) -> Result<(), String> {
-    let bad = || "Адрес сервера должен начинаться с https://".to_string();
+    let bad = || i18n::t!("daemon.settings.serverHttps");
     let url = url.trim();
     let (scheme, rest) = url.split_once("://").ok_or_else(bad)?;
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
@@ -287,7 +300,7 @@ pub fn check_server(url: &str) -> Result<(), String> {
             .chars()
             .any(|c| c.is_whitespace() || c.is_control())
     {
-        return Err("Адрес сервера записан неверно".into());
+        return Err(i18n::t!("daemon.settings.serverInvalid"));
     }
     match scheme.to_ascii_lowercase().as_str() {
         "https" => Ok(()),
@@ -300,7 +313,7 @@ pub fn check_server(url: &str) -> Result<(), String> {
             if host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "::1" {
                 Ok(())
             } else {
-                Err("Адрес сервера должен начинаться с https://".into())
+                Err(bad())
             }
         }
         _ => Err(bad()),
@@ -320,7 +333,7 @@ pub fn check_email(email: &str) -> Result<(), String> {
     if ok {
         Ok(())
     } else {
-        Err("Почта записана неверно".into())
+        Err(i18n::t!("daemon.settings.emailInvalid"))
     }
 }
 
@@ -345,17 +358,23 @@ impl Settings {
         if !policy.allows(self.retention_days) {
             return Err(Invalid {
                 field: "retention_days",
-                message: format!(
-                    "Срок хранения пароля: {}. Администратор разрешил не больше {} дн.",
-                    RETENTION_CHOICES.map(|d| d.to_string()).join(", "),
-                    policy.max_retention_days
+                message: i18n::t!(
+                    "daemon.settings.retentionChoices",
+                    choices = RETENTION_CHOICES.map(|d| d.to_string()).join(", "),
+                    count = policy.max_retention_days
                 ),
             });
         }
         if self.idle_lock_minutes > 1440 {
             return Err(Invalid {
                 field: "idle_lock_minutes",
-                message: "Автоблокировка: от 1 до 1440 минут или 0, чтобы выключить".into(),
+                message: i18n::t!("daemon.settings.idleLockRange"),
+            });
+        }
+        if !i18n::is_valid_setting(&self.language) {
+            return Err(Invalid {
+                field: "language",
+                message: language_invalid_text(),
             });
         }
         Ok(())
@@ -373,11 +392,27 @@ pub struct SettingsStore {
 const SETTINGS_FILE: &str = "settings.json";
 const DECISIONS_FILE: &str = "decisions.json";
 
+/// The text of a rejected `language`: the values that are accepted.
+#[must_use]
+pub fn language_invalid_text() -> String {
+    let ids: Vec<&str> = i18n::Lang::ALL.iter().map(|l| l.id()).collect();
+    i18n::t!(
+        "daemon.settings.languageInvalid",
+        values = format!("{}, {}", i18n::AUTO, ids.join(", "))
+    )
+}
+
 /// What the daemon says when it finds `settings.json` changed outside of itself.
-pub const SETTINGS_TAMPERED: &str = "Файл настроек был изменён не через брокер, настройки сброшены к безопасным значениям (спрашивать при первом использовании, привязка к хосту). Проверьте адрес сервера и почту и введите их заново.";
+#[must_use]
+pub fn settings_tampered_text() -> String {
+    i18n::t!("daemon.settings.tampered")
+}
+
 /// What the daemon says when it finds `decisions.json` changed outside of itself.
-pub const DECISIONS_TAMPERED: &str =
-    "Файл решений «Всегда» был изменён не через брокер, все решения «Всегда» сброшены.";
+#[must_use]
+pub fn decisions_tampered_text() -> String {
+    i18n::t!("daemon.settings.decisionsTampered")
+}
 
 impl SettingsStore {
     /// Loads `path`; a missing or unreadable file gives the defaults (the next save rewrites it).
@@ -402,12 +437,15 @@ impl SettingsStore {
             .as_ref()
             .is_some_and(|i| i.check(SETTINGS_FILE, bytes.as_deref()) == Verdict::Tampered);
         if tampered {
-            notice = Some(SETTINGS_TAMPERED.to_string());
+            notice = Some(settings_tampered_text());
         } else if let Some(b) = &bytes {
             s = serde_json::from_slice(b).unwrap_or_default();
         }
         if !policy.allows(s.retention_days) {
             s.retention_days = policy.clamp(s.retention_days);
+        }
+        if !i18n::is_valid_setting(&s.language) {
+            s.language = i18n::AUTO.to_string();
         }
         let store = SettingsStore {
             path,
@@ -535,7 +573,7 @@ impl DecisionsFileStore {
         } else if let (Some(i), Some(b)) = (&store.integrity, &bytes) {
             i.record(DECISIONS_FILE, b);
         }
-        (store, tampered.then(|| DECISIONS_TAMPERED.to_string()))
+        (store, tampered.then(decisions_tampered_text))
     }
 
     fn save(&self, items: &[StoredDecision]) {

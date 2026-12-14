@@ -16,7 +16,7 @@ use daemon::sys::ProcInfo;
 use daemon::{ClientConfig, DaemonClient};
 use serde_json::{Value, json};
 
-const HUMAN_TEXT: &str = "Это действие выполняет человек: откройте терминал сами";
+const HUMAN_TEXT: &str = "This action is for a person. Open a terminal yourself";
 
 fn client(e: &Env) -> Arc<DaemonClient> {
     DaemonClient::new(ClientConfig {
@@ -122,18 +122,18 @@ async fn unlock_asks_for_the_address_the_account_and_the_period_and_hides_the_pa
     let screen = io.screen();
     assert_eq!(code, EXIT_OK, "{screen}");
     assert!(
-        screen.contains("Сервер найден: это хранилище паролей Vaultwarden"),
+        screen.contains("Server found: it is a Vaultwarden vault"),
         "{screen}"
     );
-    assert!(screen.contains("7 дней (рекомендуем)"), "{screen}");
+    assert!(screen.contains("7 days (recommended)"), "{screen}");
     assert!(
-        screen.contains("0) ") || screen.contains("1) до перезапуска брокера"),
+        screen.contains("0) ") || screen.contains("1) until the broker restarts"),
         "{screen}"
     );
-    assert!(screen.contains("Разблокировано до "), "{screen}");
+    assert!(screen.contains("Unlocked until "), "{screen}");
     assert!(screen.contains("(UTC)"), "{screen}");
     // the password is asked on the hidden input, once, and shown nowhere
-    assert_eq!(io.prompts(), ["Пароль от хранилища (ввод не виден): "]);
+    assert_eq!(io.prompts(), ["Vault password (input hidden): "]);
     no_password_anywhere(&e, &io, &[common::PASSWORD]);
     let st = e.app().vault.status();
     assert!(st.unlocked);
@@ -157,11 +157,7 @@ async fn unlock_asks_for_the_address_the_account_and_the_period_and_hides_the_pa
         cli::unlock::run(&c, &mut term, &UnlockOpts::default()).await,
         EXIT_OK
     );
-    assert!(
-        io.screen().contains("уже разблокировано"),
-        "{}",
-        io.screen()
-    );
+    assert!(io.screen().contains("already unlocked"), "{}", io.screen());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -180,7 +176,7 @@ async fn unlock_takes_the_address_from_the_settings_and_the_administrator_and_th
     let _ = cli::unlock::run(&c, &mut term, &UnlockOpts::default()).await;
     assert!(
         io.screen()
-            .contains("Адрес хранилища (Enter: https://password.corp.example.test)"),
+            .contains("Vault address (Enter: https://password.corp.example.test)"),
         "{}",
         io.screen()
     );
@@ -223,12 +219,12 @@ async fn unlock_offers_only_the_periods_the_policy_allows() {
         io.screen()
     );
     assert!(
-        !io.screen().contains("7 дней") && !io.screen().contains("14 дней"),
+        !io.screen().contains("7 days") && !io.screen().contains("14 days"),
         "{}",
         io.screen()
     );
     assert!(
-        io.screen().contains("3 дня (рекомендуем)"),
+        io.screen().contains("3 days (recommended)"),
         "{}",
         io.screen()
     );
@@ -290,18 +286,12 @@ async fn unlock_with_a_second_factor_chooses_the_way_and_allows_three_tries() {
     let code = cli::unlock::run(&c, &mut term, &flags).await;
     let screen = io.screen();
     assert_eq!(code, EXIT_OK, "{screen}");
-    assert!(
-        screen.contains("код из приложения-аутентификатора"),
-        "{screen}"
-    );
-    assert!(
-        screen.contains("Код не подошёл. Попытка 2 из 3."),
-        "{screen}"
-    );
+    assert!(screen.contains("authenticator app code"), "{screen}");
+    assert!(screen.contains("Wrong code. Attempt 2 of 3."), "{screen}");
     assert!(
         io.prompts()
             .iter()
-            .filter(|p| p.starts_with("Введите код из приложения"))
+            .filter(|p| p.starts_with("Enter the authenticator app code"))
             .count()
             == 2
     );
@@ -325,13 +315,13 @@ async fn unlock_with_a_second_factor_chooses_the_way_and_allows_three_tries() {
     assert_eq!(code, EXIT_FAIL, "{}", io.screen());
     assert_eq!(e.fake.st().email_sent, 1);
     assert!(
-        io.screen().contains("Код отправлен на почту"),
+        io.screen().contains("The code was sent to your email"),
         "{}",
         io.screen()
     );
     assert!(
         io.screen()
-            .contains("Неверный пароль от хранилища или код подтверждения"),
+            .contains("Wrong vault password or verification code"),
         "{}",
         io.screen()
     );
@@ -357,7 +347,7 @@ async fn unlock_with_a_wrong_password_says_so_and_leaks_nothing() {
     .await;
     assert_eq!(code, EXIT_FAIL);
     assert!(
-        io.screen().contains("Неверный пароль от хранилища"),
+        io.screen().contains("Wrong vault password"),
         "{}",
         io.screen()
     );
@@ -377,7 +367,7 @@ async fn unlock_with_a_wrong_password_says_so_and_leaks_nothing() {
     let code = cli::unlock::run(&c, &mut term, &UnlockOpts::default()).await;
     assert_eq!(code, EXIT_FAIL);
     assert!(
-        io.screen().contains("Сервер не отвечает"),
+        io.screen().contains("The server does not answer"),
         "{}",
         io.screen()
     );
@@ -403,11 +393,10 @@ async fn a_changed_server_address_needs_a_yes_before_the_password_goes_there() {
     // "no": the password does not leave
     let (mut term, io) = FakeTerm::new();
     io.type_secret(common::PASSWORD);
-    io.type_line("н");
+    io.type_line("n");
     assert_eq!(cli::unlock::run(&c, &mut term, &opts).await, EXIT_FAIL);
     assert!(
-        io.screen()
-            .contains("Пароль от хранилища будет отправлен на"),
+        io.screen().contains("The vault password will be sent to"),
         "{}",
         io.screen()
     );
@@ -420,7 +409,7 @@ async fn a_changed_server_address_needs_a_yes_before_the_password_goes_there() {
     // "yes"
     let (mut term, io) = FakeTerm::new();
     io.type_secret(common::PASSWORD);
-    io.type_line("д");
+    io.type_line("y");
     assert_eq!(
         cli::unlock::run(&c, &mut term, &opts).await,
         EXIT_OK,
@@ -521,7 +510,7 @@ async fn unlock_needs_a_terminal_and_never_takes_a_password_from_one_that_is_not
     .await;
     assert_eq!(code, EXIT_FAIL);
     assert!(
-        io.errors().contains("нужен код подтверждения"),
+        io.errors().contains("needs a verification code"),
         "{}",
         io.errors()
     );
@@ -576,7 +565,8 @@ async fn approvals_lists_the_cards_and_approve_answers_them() {
     let (mut term, io) = FakeTerm::new();
     assert_eq!(cli::commands::approvals(&c, &mut term).await, EXIT_OK);
     assert!(
-        io.screen().contains("Запросов, которые ждут ответа, нет"),
+        io.screen()
+            .contains("No requests are waiting for an answer"),
         "{}",
         io.screen()
     );
@@ -587,11 +577,11 @@ async fn approvals_lists_the_cards_and_approve_answers_them() {
     io.clear();
     assert_eq!(cli::commands::approvals(&c, &mut term).await, EXIT_OK);
     let s = io.screen();
-    assert!(s.contains("Агент просит доступ к паролю"), "{s}");
-    assert!(s.contains("Запись: test-item"), "{s}");
-    assert!(s.contains("Действие: запуск команды"), "{s}");
+    assert!(s.contains("An agent asks to use an item"), "{s}");
+    assert!(s.contains("Item: test-item"), "{s}");
+    assert!(s.contains("Action: run a command"), "{s}");
     assert!(
-        s.contains("Команда: curl -H 'Authorization: {{vw:test-item}}' https://x.test"),
+        s.contains("Command: curl -H 'Authorization: {{vw:test-item}}' https://x.test"),
         "{s}"
     );
     assert!(
@@ -614,7 +604,7 @@ async fn approvals_lists_the_cards_and_approve_answers_them() {
         EXIT_USAGE
     );
     assert!(
-        io2.errors().contains("«Всегда» недоступно"),
+        io2.errors().contains("\"Always allow\" is not available"),
         "{}",
         io2.errors()
     );
@@ -632,11 +622,7 @@ async fn approvals_lists_the_cards_and_approve_answers_them() {
         cli::commands::approve(&c, &mut t2, &id, "once").await,
         EXIT_OK
     );
-    assert!(
-        io2.output().contains("Готово: разрешено один раз"),
-        "{}",
-        io2.output()
-    );
+    assert!(io2.output().contains("Allowed once"), "{}", io2.output());
     assert!(h.await.unwrap().is_ok());
     // and again: it is gone
     io2.clear();
@@ -645,7 +631,8 @@ async fn approvals_lists_the_cards_and_approve_answers_them() {
         EXIT_FAIL
     );
     assert!(
-        io2.errors().contains("уже обработан или истёк"),
+        io2.errors()
+            .contains("has already been handled or has expired"),
         "{}",
         io2.errors()
     );
@@ -727,7 +714,7 @@ async fn log_prints_readable_lines_and_filters() {
     assert_eq!(code, EXIT_OK);
     let s = io.output();
     assert!(
-        s.contains("HTTP GET one.test/v1/items  [Tracker:password]  решение: uri_match  ok"),
+        s.contains("HTTP GET one.test/v1/items  [Tracker:password]  decision: uri_match  ok"),
         "{s}"
     );
     // oldest first
@@ -801,14 +788,14 @@ async fn log_prints_readable_lines_and_filters() {
     )
     .await;
     assert!(
-        io.output().contains("Записей в журнале за этот период нет"),
+        io.output().contains("No journal entries for this period"),
         "{}",
         io.output()
     );
     // bad input
     for bad in [
         LogOpts {
-            since: Some("вчера".into()),
+            since: Some("yesterday".into()),
             ..LogOpts::default()
         },
         LogOpts {
@@ -892,7 +879,7 @@ async fn decisions_list_revoke_and_revoke_all() {
     let (mut term, io) = FakeTerm::new();
     cli::commands::decisions(&c, &mut term, &DecisionsCmd::List).await;
     assert!(
-        io.output().contains("Решений «Разрешать всегда» нет"),
+        io.output().contains("No \"Always allow\" decisions"),
         "{}",
         io.output()
     );
@@ -924,7 +911,7 @@ async fn decisions_list_revoke_and_revoke_all() {
         out.contains("http:a.other.test") && out.contains("http:b.other.test"),
         "{out}"
     );
-    assert!(out.contains("запись «test-item»"), "{out}");
+    assert!(out.contains("item \"test-item\""), "{out}");
     let first = e.app().decisions.list()[0].id.clone();
     // revoke one
     io.clear();
@@ -932,40 +919,36 @@ async fn decisions_list_revoke_and_revoke_all() {
         cli::commands::decisions(&c, &mut term, &DecisionsCmd::Revoke(first.clone())).await,
         EXIT_OK
     );
-    assert!(io.output().contains("Решение отозвано"), "{}", io.output());
+    assert!(io.output().contains("Decision revoked"), "{}", io.output());
     assert_eq!(e.app().decisions.list().len(), 1);
     io.clear();
     assert_eq!(
         cli::commands::decisions(&c, &mut term, &DecisionsCmd::Revoke(first)).await,
         EXIT_FAIL
     );
-    assert!(
-        io.errors().contains("Такого решения нет"),
-        "{}",
-        io.errors()
-    );
+    assert!(io.errors().contains("No such decision"), "{}", io.errors());
     // revoke all: asks, and "no" changes nothing
     io.clear();
-    io.type_line("н");
+    io.type_line("n");
     assert_eq!(
         cli::commands::decisions(&c, &mut term, &DecisionsCmd::RevokeAll).await,
         EXIT_FAIL
     );
     assert!(
         io.output()
-            .contains("Отозвать все решения «Разрешать всегда» (1)? [д/Н]"),
+            .contains("Revoke all \"Always allow\" decisions (1)? [y/N]"),
         "{}",
         io.output()
     );
     assert_eq!(e.app().decisions.list().len(), 1);
     io.clear();
-    io.type_line("да");
+    io.type_line("yes");
     assert_eq!(
         cli::commands::decisions(&c, &mut term, &DecisionsCmd::RevokeAll).await,
         EXIT_OK
     );
     assert!(
-        io.output().contains("Отозвано решений: 1"),
+        io.output().contains("Decisions revoked: 1"),
         "{}",
         io.output()
     );
@@ -998,7 +981,7 @@ async fn settings_show_and_change() {
     );
     let s = io.output();
     assert!(
-        s.contains("retention_days: 7 (срок хранения пароля по умолчанию"),
+        s.contains("retention_days: 7 (default password retention"),
         "{s}"
     );
     assert!(s.contains("headless: auto"), "{s}");
@@ -1021,7 +1004,7 @@ async fn settings_show_and_change() {
         EXIT_OK
     );
     assert!(
-        io.output().contains("Настройка idle_lock_minutes изменена"),
+        io.output().contains("Setting idle_lock_minutes changed"),
         "{}",
         io.output()
     );
@@ -1042,7 +1025,7 @@ async fn settings_show_and_change() {
         EXIT_USAGE
     );
     assert!(
-        io.errors().contains("Срок хранения пароля"),
+        io.errors().contains("Password retention period"),
         "{}",
         io.errors()
     );
@@ -1065,7 +1048,7 @@ async fn settings_show_and_change() {
         EXIT_FAIL
     );
     assert!(
-        io.errors().contains("сначала заблокируйте хранилище"),
+        io.errors().contains("lock the vault first"),
         "{}",
         io.errors()
     );
@@ -1078,23 +1061,23 @@ async fn weakening_the_protection_asks_to_type_the_phrase_that_names_the_risk() 
     let (mut term, io) = FakeTerm::new();
     let set = |k: &str, v: &str| SettingsCmd::Set(k.into(), v.into());
     // a wrong phrase: nothing changes
-    io.type_line("да, отключай");
+    io.type_line("yes, turn it off");
     assert_eq!(
         cli::commands::settings(&c, &mut term, &set("ask_on_first_use", "false")).await,
         EXIT_FAIL
     );
     let s = io.screen();
-    assert!(s.contains("Защита будет ослаблена."), "{s}");
+    assert!(s.contains("Protection will be weakened."), "{s}");
     assert!(
-        s.contains("без вашего вопроса"),
+        s.contains("without asking you"),
         "the risk is explained: {s}"
     );
-    assert!(s.contains("введите фразу: отключить подтверждения"), "{s}");
-    assert!(s.contains("Фраза не совпала"), "{s}");
+    assert!(s.contains("type the phrase: turn off confirmations"), "{s}");
+    assert!(s.contains("The phrase did not match"), "{s}");
     assert!(e.app().settings.get().ask_on_first_use);
     // the right phrase
     io.clear();
-    io.type_line("отключить подтверждения");
+    io.type_line("turn off confirmations");
     assert_eq!(
         cli::commands::settings(&c, &mut term, &set("ask_on_first_use", "false")).await,
         EXIT_OK
@@ -1104,20 +1087,20 @@ async fn weakening_the_protection_asks_to_type_the_phrase_that_names_the_risk() 
     io.clear();
     assert_eq!(cli::commands::status(&c, &mut term).await, EXIT_OK);
     assert!(
-        io.output().contains("Защита ослаблена:")
-            && io.output().contains("подтверждения отключены"),
+        io.output().contains("Protection weakened:")
+            && io.output().contains("confirmations are off"),
         "{}",
         io.output()
     );
     // the other protection has its own phrase
     io.clear();
-    io.type_line("отключить подтверждения");
+    io.type_line("turn off confirmations");
     assert_eq!(
         cli::commands::settings(&c, &mut term, &set("bind_host", "false")).await,
         EXIT_FAIL
     );
     assert!(e.app().settings.get().bind_host);
-    io.type_line("отключить привязку к адресу");
+    io.type_line("turn off address binding");
     assert_eq!(
         cli::commands::settings(&c, &mut term, &set("bind_host", "false")).await,
         EXIT_OK
@@ -1144,14 +1127,13 @@ async fn the_server_is_changed_only_while_locked_and_after_a_yes() {
     c.call::<Value>("lock", json!({})).await.unwrap();
     let (mut term, io) = FakeTerm::new();
     let cmd = SettingsCmd::Set("server".into(), "https://new.example.test".into());
-    io.type_line("н");
+    io.type_line("n");
     assert_eq!(
         cli::commands::settings(&c, &mut term, &cmd).await,
         EXIT_FAIL
     );
     assert!(
-        io.output()
-            .contains("пароль от хранилища будет отправляться на"),
+        io.output().contains("the vault password will be sent to"),
         "{}",
         io.output()
     );
@@ -1161,7 +1143,7 @@ async fn the_server_is_changed_only_while_locked_and_after_a_yes() {
         io.output()
     );
     assert_eq!(e.app().settings.get().server, e.fake.srv.url);
-    io.type_line("д");
+    io.type_line("y");
     assert_eq!(cli::commands::settings(&c, &mut term, &cmd).await, EXIT_OK);
     assert_eq!(e.app().settings.get().server, "https://new.example.test");
 }
@@ -1175,18 +1157,18 @@ async fn status_tells_the_key_the_mode_the_viewers_and_the_warnings() {
     let (mut term, io) = FakeTerm::new();
     assert_eq!(cli::commands::status(&c, &mut term).await, EXIT_OK);
     let s = io.output();
-    assert!(s.contains("Хранилище: заблокировано"), "{s}");
+    assert!(s.contains("Vault: locked"), "{s}");
     assert!(
-        s.contains("Чтобы разблокировать: vaultwarden-mcp-broker unlock"),
+        s.contains("To unlock: vaultwarden-mcp-broker unlock"),
         "{s}"
     );
-    assert!(s.contains("Ожидают подтверждения: 0"), "{s}");
-    assert!(s.contains("Режим:"), "{s}");
+    assert!(s.contains("Pending requests: 0"), "{s}");
+    assert!(s.contains("Mode:"), "{s}");
 
     let w = e.web_login().await;
     e.unlock(&w, 3).await;
     e.app()
-        .set_tamper_notice("файл изменён не через брокер".into());
+        .set_tamper_notice("file changed outside the broker".into());
     e.app().approvals.set_headless_grace(Duration::from_secs(5));
     let mut st = e.app().settings.get();
     st.headless = daemon::settings::HeadlessMode::On;
@@ -1198,18 +1180,21 @@ async fn status_tells_the_key_the_mode_the_viewers_and_the_warnings() {
     io.clear();
     assert_eq!(cli::commands::status(&c, &mut term).await, EXIT_OK);
     let s = io.output();
-    assert!(s.contains("Хранилище: разблокировано до "), "{s}");
-    assert!(s.contains("Ключ ещё действует:"), "{s}");
+    assert!(s.contains("Vault: unlocked until "), "{s}");
+    assert!(s.contains("Key still valid for:"), "{s}");
     assert!(
-        s.contains("Режим: без экрана (настройка headless: true)"),
+        s.contains("Mode: no screen (setting headless: true)"),
         "{s}"
     );
-    assert!(s.contains("Окно в браузере: не открыто"), "{s}");
-    assert!(s.contains("никто не следит"), "{s}");
-    assert!(s.contains("Ожидают подтверждения: 1"), "{s}");
-    assert!(s.contains("Внимание: файл изменён не через брокер"), "{s}");
+    assert!(s.contains("Browser window: not open"), "{s}");
+    assert!(s.contains("nobody is watching"), "{s}");
+    assert!(s.contains("Pending requests: 1"), "{s}");
     assert!(
-        s.contains("Запросы ждут ответа: запустите `vaultwarden-mcp-broker watch`"),
+        s.contains("Warning: file changed outside the broker"),
+        "{s}"
+    );
+    assert!(
+        s.contains("Requests are waiting for an answer: run `vaultwarden-mcp-broker watch`"),
         "{s}"
     );
     // a watching terminal is shown
@@ -1221,11 +1206,7 @@ async fn status_tells_the_key_the_mode_the_viewers_and_the_warnings() {
     .unwrap();
     io.clear();
     cli::commands::status(&c, &mut term).await;
-    assert!(
-        io.output().contains("следит за запросами"),
-        "{}",
-        io.output()
-    );
+    assert!(io.output().contains("watching requests"), "{}", io.output());
     e.app()
         .approvals
         .decide(&e.app().approvals.list()[0].id, engine::Decision::Deny);
@@ -1235,5 +1216,9 @@ async fn status_tells_the_key_the_mode_the_viewers_and_the_warnings() {
     e.stop().await;
     io.clear();
     assert_eq!(cli::commands::status(&c, &mut term).await, EXIT_FAIL);
-    assert!(io.errors().contains("Брокер не запущен"), "{}", io.errors());
+    assert!(
+        io.errors().contains("The broker is not running"),
+        "{}",
+        io.errors()
+    );
 }

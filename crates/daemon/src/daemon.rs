@@ -194,6 +194,14 @@ impl Daemon {
         let (settings, settings_notice) =
             SettingsStore::load_checked(paths.settings(), &policy, Some(Arc::clone(&integrity)));
         let settings = Arc::new(settings);
+        // an explicit language in the settings is the language of this process (`auto` leaves what the entry
+        // point chose)
+        {
+            let lang = settings.get().language;
+            if lang != i18n::AUTO {
+                crate::lang::apply_setting(&lang);
+            }
+        }
         let (decisions, decisions_notice) = DecisionsFileStore::load_checked(
             paths.decisions(),
             Arc::clone(&clock),

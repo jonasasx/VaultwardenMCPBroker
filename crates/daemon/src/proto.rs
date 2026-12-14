@@ -81,40 +81,49 @@ pub mod code {
 }
 
 /// What the user is told when a command that belongs to a person is started by an agent or without a terminal.
-pub const HUMAN_REQUIRED_TEXT: &str = "Это действие выполняет человек: откройте терминал сами (на этой машине по SSH или за клавиатурой) и запустите команду там. Из процесса агента или без терминала она не работает";
+#[must_use]
+pub fn human_required_text() -> String {
+    i18n::t!("daemon.proto.humanRequired")
+}
 
 /// What an agent is told when the vault is locked on a machine without a screen.
-pub const LOCKED_HEADLESS_TEXT: &str = "Хранилище заблокировано, а брокер сам окно не показывает: на этой машине нет экрана или брокер работает не в сессии пользователя. Попроси пользователя открыть окно ярлыком «Vaultwarden MCP Broker» в меню «Пуск» или выполнить команды в терминале на этой машине: `vaultwarden-mcp-broker unlock` (пароль от хранилища) или `vaultwarden-mcp-broker watch` (запросы)";
+#[must_use]
+pub fn locked_headless_text() -> String {
+    i18n::t!("daemon.proto.lockedHeadless")
+}
 
 /// What an agent is told when a request waits and nobody watches the queue on a machine without a screen.
-pub const APPROVAL_HEADLESS_TEXT: &str = "Запрос ждёт ответа пользователя, а брокер сам окно не показывает (на этой машине нет экрана или брокер работает не в сессии пользователя) и никто не следит за запросами. Попроси пользователя открыть окно ярлыком «Vaultwarden MCP Broker» в меню «Пуск» или выполнить команды в терминале на этой машине: `vaultwarden-mcp-broker watch` (запросы) или `vaultwarden-mcp-broker unlock` (пароль от хранилища)";
+#[must_use]
+pub fn approval_headless_text() -> String {
+    i18n::t!("daemon.proto.approvalHeadless")
+}
 
 /// What `vaultwarden-mcp-broker open` says on a machine without a screen.
-pub const HEADLESS_TEXT: &str = "На этой машине нет экрана, окно открыть нельзя. Работайте из терминала: `vaultwarden-mcp-broker unlock` (пароль от хранилища), `vaultwarden-mcp-broker watch` (запросы агентов), `vaultwarden-mcp-broker status` (состояние)";
+#[must_use]
+pub fn headless_text() -> String {
+    i18n::t!("daemon.proto.headless")
+}
 
 /// Where the user finds the program by himself: the entry of the "Start" menu on Windows, of the menu of applications
 /// elsewhere (or the terminal command that every system has).
-#[cfg(windows)]
-pub const MENU_PATH: &str = "меню «Пуск» → «Vaultwarden MCP Broker»";
-/// Where the user finds the program by himself: the entry of the "Start" menu on Windows, of the menu of applications
-/// elsewhere (or the terminal command that every system has).
-#[cfg(not(windows))]
-pub const MENU_PATH: &str = "меню приложений → «Vaultwarden MCP Broker» или команда `vaultwarden-mcp-broker open` в терминале";
-
-/// "From the menu" in the sentence «Откройте «Vaultwarden MCP Broker» из меню …».
-#[cfg(windows)]
-pub const FROM_MENU: &str = "из меню «Пуск»";
-/// "From the menu" in the sentence «Откройте «Vaultwarden MCP Broker» из меню …».
-#[cfg(not(windows))]
-pub const FROM_MENU: &str = "из меню приложений";
+#[must_use]
+pub fn menu_path() -> String {
+    if cfg!(windows) {
+        i18n::t!("daemon.proto.menuPathWindows")
+    } else {
+        i18n::t!("daemon.proto.menuPathOther")
+    }
+}
 
 /// What an agent is told when it asks for the window (and what the user sees when an agent started the command).
-#[cfg(windows)]
-pub const WINDOW_FORBIDDEN_TEXT: &str =
-    "Окно нужно открыть самому: меню «Пуск» → «Vaultwarden MCP Broker»";
-/// What an agent is told when it asks for the window (and what the user sees when an agent started the command).
-#[cfg(not(windows))]
-pub const WINDOW_FORBIDDEN_TEXT: &str = "Окно нужно открыть самому: меню приложений → «Vaultwarden MCP Broker» или команда `vaultwarden-mcp-broker open` в терминале";
+#[must_use]
+pub fn window_forbidden_text() -> String {
+    if cfg!(windows) {
+        i18n::t!("daemon.proto.windowForbiddenWindows")
+    } else {
+        i18n::t!("daemon.proto.windowForbiddenOther")
+    }
+}
 
 /// What the call does, as typed (placeholders unexpanded); the daemon shows it in the approval card and uses the
 /// scheme for the host binding. No value is ever in it.
@@ -167,36 +176,34 @@ impl WireDetails {
     }
 }
 
-/// Russian text for the code (the user or the agent may see it).
+/// The text for the code in the language of the daemon (the user or the agent may see it).
 #[must_use]
-pub fn message(code: &str) -> &'static str {
+pub fn message(code: &str) -> String {
     match code {
-        code::FORBIDDEN => "Доступ закрыт: запрос пришёл не от программы брокера",
-        code::BAD_REQUEST => "Некорректный запрос",
-        code::HELLO_REQUIRED => "Сначала нужно представиться (hello)",
-        code::NO_METHOD => "Неизвестный метод",
-        code::LOCKED => "Хранилище заблокировано: разблокируйте его в окне брокера",
-        code::NOT_FOUND => "Запись или поле не найдены",
-        code::AMBIGUOUS => "Найдено несколько записей или полей с таким именем",
-        code::UNAVAILABLE => "Сервер хранилища недоступен",
-        code::BAD_RESPONSE => "Значение не удалось расшифровать",
-        code::DENIED => "Пользователь не разрешил использовать секрет",
-        code::HOST_DENIED => {
-            "Секрет нельзя отправить на этот адрес: он привязан к адресам из своей записи"
-        }
-        code::APPROVAL_TIMEOUT => "Пользователь не ответил на запрос вовремя",
-        code::WINDOW_FORBIDDEN => WINDOW_FORBIDDEN_TEXT,
-        code::LOCKED_HEADLESS => LOCKED_HEADLESS_TEXT,
-        code::APPROVAL_HEADLESS => APPROVAL_HEADLESS_TEXT,
-        code::HEADLESS => HEADLESS_TEXT,
-        code::HUMAN_REQUIRED => HUMAN_REQUIRED_TEXT,
-        code::SHUTTING_DOWN => "Брокер останавливается",
-        code::RATE_LIMITED => "Слишком много попыток. Подождите минуту и повторите",
-        code::INVALID_CREDENTIALS => "Неверный пароль от хранилища или код подтверждения",
-        code::NO_PENDING_UNLOCK => "Вход не начат или истёк. Введите пароль от хранилища заново",
-        code::LOCKED_REQUIRED => "Сначала заблокируйте хранилище: vaultwarden-mcp-broker lock",
-        code::BAD_TRANSFER => "Переданный вход не подходит",
-        _ => "Внутренняя ошибка брокера",
+        code::FORBIDDEN => i18n::t!("daemon.proto.msg.forbidden"),
+        code::BAD_REQUEST => i18n::t!("daemon.msg.badRequest"),
+        code::HELLO_REQUIRED => i18n::t!("daemon.proto.msg.helloRequired"),
+        code::NO_METHOD => i18n::t!("daemon.proto.msg.noMethod"),
+        code::LOCKED => i18n::t!("daemon.proto.msg.locked"),
+        code::NOT_FOUND => i18n::t!("daemon.proto.msg.notFound"),
+        code::AMBIGUOUS => i18n::t!("daemon.proto.msg.ambiguous"),
+        code::UNAVAILABLE => i18n::t!("daemon.proto.msg.unavailable"),
+        code::BAD_RESPONSE => i18n::t!("daemon.proto.msg.badResponse"),
+        code::DENIED => i18n::t!("daemon.proto.msg.denied"),
+        code::HOST_DENIED => i18n::t!("daemon.proto.msg.hostDenied"),
+        code::APPROVAL_TIMEOUT => i18n::t!("daemon.proto.msg.approvalTimeout"),
+        code::WINDOW_FORBIDDEN => window_forbidden_text(),
+        code::LOCKED_HEADLESS => locked_headless_text(),
+        code::APPROVAL_HEADLESS => approval_headless_text(),
+        code::HEADLESS => headless_text(),
+        code::HUMAN_REQUIRED => human_required_text(),
+        code::SHUTTING_DOWN => i18n::t!("daemon.proto.msg.shuttingDown"),
+        code::RATE_LIMITED => i18n::t!("daemon.proto.msg.rateLimited"),
+        code::INVALID_CREDENTIALS => i18n::t!("daemon.msg.invalidCredentials"),
+        code::NO_PENDING_UNLOCK => i18n::t!("daemon.msg.noPendingUnlock"),
+        code::LOCKED_REQUIRED => i18n::t!("daemon.proto.msg.lockedRequired"),
+        code::BAD_TRANSFER => i18n::t!("daemon.proto.msg.badTransfer"),
+        _ => i18n::t!("daemon.proto.msg.internal"),
     }
 }
 

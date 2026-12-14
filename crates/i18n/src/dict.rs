@@ -28,7 +28,9 @@ macro_rules! files {
     };
 }
 
-files!("en", "ru", "zh-CN", "es", "pt-BR", "de", "fr", "ja", "ko", "th");
+files!(
+    "en", "ru", "zh-CN", "es", "pt-BR", "de", "fr", "ja", "ko", "th"
+);
 
 static DICTS: [OnceLock<HashMap<String, Msg>>; 10] = [const { OnceLock::new() }; 10];
 

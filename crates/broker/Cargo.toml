@@ -18,6 +18,7 @@ unsafe_code = "forbid"
 [dependencies]
 engine = { path = "../engine" }
 daemon = { path = "../daemon" }
+i18n = { path = "../i18n" }
 installer = { path = "../installer" }
 cli = { path = "../cli" }
 tracing = "0.1"

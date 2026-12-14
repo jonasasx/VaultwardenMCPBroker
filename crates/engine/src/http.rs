@@ -117,9 +117,7 @@ fn arg_str(a: &Json, key: &str) -> Result<String, ToolErr> {
     match a.get(key) {
         None | Some(Json::Null) => Ok(String::new()),
         Some(Json::Str(s)) => Ok(s.clone()),
-        Some(_) => Err(fail(format!(
-            "некорректные аргументы: {key} должен быть строкой"
-        ))),
+        Some(_) => Err(fail!("engine.err.argNotString", key = key)),
     }
 }
 
@@ -127,9 +125,7 @@ fn arg_obj<'a>(a: &'a Json, key: &str) -> Result<Option<&'a [(String, Json)]>, T
     match a.get(key) {
         None | Some(Json::Null) => Ok(None),
         Some(Json::Obj(o)) => Ok(Some(o)),
-        Some(_) => Err(fail(format!(
-            "некорректные аргументы: {key} должен быть объектом"
-        ))),
+        Some(_) => Err(fail!("engine.err.argNotObject", key = key)),
     }
 }
 
@@ -163,22 +159,20 @@ impl Engine {
         let mut l = self.lease();
         let method = arg_str(&a, "method")?.to_uppercase();
         if !METHODS.contains(&method.as_str()) {
-            return Err(fail("метод не поддерживается"));
+            return Err(fail!("engine.http.methodUnsupported"));
         }
         let url = arg_str(&a, "url")?;
         if url.is_empty() {
-            return Err(fail("url обязателен"));
+            return Err(fail!("engine.http.urlRequired"));
         }
         let auth_end = url_authority_end(&url);
         if parse_placeholders(&url).iter().any(|p| p.start < auth_end) {
-            return Err(fail("плейсхолдер не допускается в схеме и хосте URL"));
+            return Err(fail!("engine.http.placeholderInHost"));
         }
         let path_tpl = path_template(&url, auth_end);
         if let Ok(origin) = reqwest::Url::parse(&url[..auth_end]) {
             if !origin.username().is_empty() || origin.password().is_some() {
-                return Err(fail(
-                    "учётные данные в URL не допускаются: для Basic используй basic_auth",
-                ));
+                return Err(fail!("engine.http.urlCredentials"));
             }
             l.set_context(ACTION_HTTP, &host_port(&origin), "");
             l.set_details(CallDetails {
@@ -191,23 +185,19 @@ impl Engine {
         if let Some(Json::Obj(h)) = a.get("headers")
             && h.iter().any(|(k, _)| k.trim().eq_ignore_ascii_case("host"))
         {
-            return Err(fail(
-                "заголовок Host задавать нельзя: он берётся из url, подмена Host направила бы секрет на другой сайт",
-            ));
+            return Err(fail!("engine.http.hostHeader"));
         }
         let rendered = l.render(&url, RenderMode::Url, "url").await?;
-        let mut u = reqwest::Url::parse(&rendered).map_err(|_| fail("некорректный url"))?;
+        let mut u = reqwest::Url::parse(&rendered).map_err(|_| fail!("engine.http.urlInvalid"))?;
         drop(rendered);
         if u.host_str().is_none_or(str::is_empty) {
-            return Err(fail("некорректный url"));
+            return Err(fail!("engine.http.urlInvalid"));
         }
         if !u.username().is_empty() || u.password().is_some() {
-            return Err(fail(
-                "учётные данные в URL не допускаются: для Basic используй basic_auth",
-            ));
+            return Err(fail!("engine.http.urlCredentials"));
         }
         if u.scheme() != "http" && u.scheme() != "https" {
-            return Err(fail("только http и https"));
+            return Err(fail!("engine.http.schemeOnly"));
         }
 
         if let Some(q) = arg_obj(&a, "query")?.filter(|q| !q.is_empty()) {
@@ -259,7 +249,7 @@ impl Engine {
         };
         if let Some(ba) = arg_obj(&a, "basic_auth")? {
             if has_header(&headers, "authorization") {
-                return Err(fail("одновременно headers.Authorization и basic_auth"));
+                return Err(fail!("engine.http.authConflict"));
             }
             let get = |k: &str| {
                 ba.iter()
@@ -288,14 +278,14 @@ impl Engine {
         let body_v = a.get("body").filter(|v| !v.is_null());
         let json_v = a.get("json").filter(|v| !v.is_null());
         if body_v.is_some() && json_v.is_some() {
-            return Err(fail("укажи либо body, либо json"));
+            return Err(fail!("engine.http.bodyAndJson"));
         }
         let body_secret =
             body_v.is_some_and(contains_placeholder) || json_v.is_some_and(contains_placeholder);
         let mut body: Option<Zeroizing<Vec<u8>>> = None;
         if let Some(b) = body_v {
             let Json::Str(bs) = b else {
-                return Err(fail("body должен быть строкой; для объекта используй json"));
+                return Err(fail!("engine.http.bodyNotString"));
             };
             body = Some(l.render_bytes(bs, RenderMode::Raw, "body").await?);
         }
@@ -351,13 +341,13 @@ impl Engine {
                 .await?;
             clients.push(client.clone());
             let http_method = reqwest::Method::from_bytes(m.as_bytes())
-                .map_err(|_| fail("некорректный запрос"))?;
+                .map_err(|_| fail!("engine.http.requestInvalid"))?;
             let mut req = client.request(http_method, cur.clone());
             for (k, v) in &h {
                 let name = HeaderName::from_bytes(k.as_bytes())
-                    .map_err(|_| fail("некорректный заголовок"))?;
+                    .map_err(|_| fail!("engine.http.headerInvalid"))?;
                 let mut value = HeaderValue::from_bytes(v.as_bytes())
-                    .map_err(|_| fail("некорректный заголовок"))?;
+                    .map_err(|_| fail!("engine.http.headerInvalid"))?;
                 value.set_sensitive(true);
                 req = req.header(name, value);
             }
@@ -383,7 +373,7 @@ impl Engine {
                 || !next.username().is_empty()
                 || next.password().is_some()
             {
-                notes.push("редирект на недопустимый адрес: не выполнен".into());
+                notes.push(i18n::t!("engine.http.redirectBadAddress"));
                 break resp;
             }
             chain.push(format!("{status} {}{}", origin_of(&next), next.path()));
@@ -396,10 +386,10 @@ impl Engine {
             if cross {
                 h.retain(|(k, _)| !secret_hdr.contains(&k.to_lowercase()));
                 if b.is_some() && body_secret {
-                    notes.push("редирект на другой источник с тем же методом и телом, содержащим секрет: не выполнен".into());
+                    notes.push(i18n::t!("engine.http.redirectSecretBody"));
                     break resp;
                 }
-                notes.push("редирект на другой источник: авторизационные заголовки и подставленные значения не переданы".into());
+                notes.push(i18n::t!("engine.http.redirectCrossOrigin"));
             }
             drop(resp);
             cur = next;
@@ -442,10 +432,7 @@ impl Engine {
             body_out = s;
             truncated = tr || capped;
         } else {
-            omitted = format!(
-                "нетекстовое содержимое, sha256 {}",
-                hex(&crate::sha256(&data))
-            );
+            omitted = i18n::t!("engine.http.nonText", sha256 = hex(&crate::sha256(&data)));
         }
 
         let mut hdrs: BTreeMap<String, serde_json::Value> = BTreeMap::new();
@@ -531,12 +518,9 @@ impl Engine {
         let addrs = match timeout_at(deadline, resolve_checked(cur, allow_private)).await {
             Ok(Ok(a)) => a,
             Ok(Err(e)) => {
-                let (error, text) = match e {
-                    NetError::Blocked => (
-                        "denied destination",
-                        "адрес назначения закрыт: брокер не соединяется с локальными, частными и служебными адресами, если их не называет URI записи (хост и порт). Ничего не отправлено",
-                    ),
-                    NetError::NoHost => ("request failed", "запрос не выполнен: хост не найден"),
+                let (error, key) = match e {
+                    NetError::Blocked => ("denied destination", "engine.http.destinationClosed"),
+                    NetError::NoHost => ("request failed", "engine.http.failedDns"),
                 };
                 self.audit(Event {
                     tool: ACTION_HTTP.into(),
@@ -554,9 +538,9 @@ impl Engine {
                     error: error.into(),
                     ..Event::default()
                 });
-                return Err(fail(text));
+                return Err(fail!(key));
             }
-            Err(_) => return Err(fail("таймаут при разборе адреса")),
+            Err(_) => return Err(fail!("engine.http.resolveTimeout")),
         };
         let mut b = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
@@ -565,7 +549,8 @@ impl Engine {
         if let Some(url::Host::Domain(d)) = cur.host() {
             b = b.resolve_to_addrs(d, &addrs);
         }
-        b.build().map_err(|_| fail("HTTP-клиент недоступен"))
+        b.build()
+            .map_err(|_| fail!("engine.http.clientUnavailable"))
     }
 
     fn http_timeout(&self, method: &str, host: &str, timeout: Duration) -> ToolErr {
@@ -577,7 +562,7 @@ impl Engine {
             error: "timeout".into(),
             ..Event::default()
         });
-        fail(format!("таймаут {} мс", timeout.as_millis()))
+        fail!("engine.http.timeout", ms = timeout.as_millis())
     }
 
     /// An error without the URL (its query may carry a secret): only a class of the failure is reported.
@@ -598,21 +583,21 @@ impl Engine {
             chain.push(' ');
             src = s.source();
         }
-        let reason = if chain.contains("certificate")
+        let key = if chain.contains("certificate")
             || chain.contains("tls")
             || chain.contains("handshake")
         {
-            "ошибка TLS"
+            "engine.http.failedTls"
         } else if chain.contains("dns")
             || chain.contains("lookup address")
             || chain.contains("no such host")
             || chain.contains("name or service not known")
         {
-            "хост не найден"
+            "engine.http.failedDns"
         } else if e.is_connect() {
-            "не удалось подключиться"
+            "engine.http.failedConnect"
         } else {
-            "ошибка соединения"
+            "engine.http.failedConnection"
         };
         self.audit(Event {
             tool: ACTION_HTTP.into(),
@@ -622,7 +607,7 @@ impl Engine {
             error: "request failed".into(),
             ..Event::default()
         });
-        fail(format!("запрос не выполнен: {reason}"))
+        fail!(key)
     }
 }
 

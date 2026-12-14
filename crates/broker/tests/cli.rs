@@ -72,6 +72,7 @@ impl Site {
     fn env(&self) -> Vec<(String, String)> {
         vec![
             ("VW_MCP_BROKER_NO_BROWSER".into(), "1".into()),
+            ("VW_MCP_BROKER_LANG".into(), "en".into()),
             ("VW_MCP_BROKER_SKIP_AGENT_CHECK".into(), "1".into()),
             (
                 "VW_MCP_BROKER_SESSION".into(),
@@ -176,17 +177,17 @@ async fn status_and_lock_through_the_binary() {
     let o = s.run(&["status"]);
     let so = text(&o.stdout);
     assert!(o.status.success(), "{so}{}", text(&o.stderr));
-    assert!(so.contains("Хранилище: заблокировано"), "{so}");
+    assert!(so.contains("Vault: locked"), "{so}");
     assert!(so.contains("vaultwarden-mcp-broker unlock"), "{so}");
-    assert!(so.contains("Режим: с экраном"), "{so}");
+    assert!(so.contains("Mode: with a screen"), "{so}");
     s.unlock(&f).await;
     let so = text(&s.run(&["status"]).stdout);
-    assert!(so.contains("Хранилище: разблокировано до"), "{so}");
-    assert!(so.contains("Ключ ещё действует"), "{so}");
+    assert!(so.contains("Vault: unlocked until"), "{so}");
+    assert!(so.contains("Key still valid for"), "{so}");
     let o = s.run(&["log", "--since", "1h"]);
     assert!(o.status.success(), "{}", text(&o.stderr));
     let o = s.run(&["lock"]);
-    assert!(text(&o.stdout).contains("Хранилище заблокировано"));
+    assert!(text(&o.stdout).contains("The vault is locked"));
     assert!(!s.app().vault.status().unlocked);
     // an unknown command prints the usage with the terminal commands
     let o = s.run(&["nonsense"]);
@@ -231,7 +232,7 @@ async fn unlock_takes_the_password_from_a_pipe_only_with_the_flag_and_it_is_nowh
         text(&o.stderr)
     );
     assert!(
-        text(&o.stderr).contains("Это действие выполняет человек"),
+        text(&o.stderr).contains("This action is for a person"),
         "{}",
         text(&o.stderr)
     );
@@ -261,7 +262,7 @@ async fn unlock_takes_the_password_from_a_pipe_only_with_the_flag_and_it_is_nowh
     let o = child.wait_with_output().unwrap();
     let (so, se) = (text(&o.stdout), text(&o.stderr));
     assert!(o.status.success(), "{so}{se}");
-    assert!(so.contains("Разблокировано до"), "{so}");
+    assert!(so.contains("Unlocked until"), "{so}");
     assert!(!so.contains(MASTER) && !se.contains(MASTER));
     assert!(s.app().vault.status().unlocked);
     assert!(!format!("{:?}", s.app().audit.read(None, 1000)).contains(MASTER));
@@ -291,7 +292,7 @@ async fn unlock_takes_the_password_from_a_pipe_only_with_the_flag_and_it_is_nowh
     let o = child.wait_with_output().unwrap();
     assert_eq!(o.status.code(), Some(1));
     assert!(
-        text(&o.stderr).contains("Неверный пароль"),
+        text(&o.stderr).contains("Wrong vault password"),
         "{}",
         text(&o.stderr)
     );
@@ -306,11 +307,11 @@ async fn a_machine_without_a_screen_opens_no_window_and_says_so() {
     let o = s.run(&["open"]);
     assert_eq!(o.status.code(), Some(1));
     let se = text(&o.stderr);
-    assert!(se.contains("На этой машине нет экрана"), "{se}");
+    assert!(se.contains("This machine has no screen"), "{se}");
     assert!(se.contains("vaultwarden-mcp-broker unlock"), "{se}");
     assert!(s.opener.0.lock().unwrap().is_empty(), "no browser");
     let so = text(&s.run(&["status"]).stdout);
-    assert!(so.contains("Режим: без экрана"), "{so}");
+    assert!(so.contains("Mode: no screen"), "{so}");
     let so = text(&s.run(&["settings", "get", "headless"]).stdout);
     assert!(so.contains("auto"), "{so}");
     s.stop().await;
@@ -349,6 +350,7 @@ async fn send_and_receive_move_the_key_between_two_daemons_through_ssh() {
         .env("FAKESSH_DATA", b.data())
         .env("FAKESSH_ENV_VW_MCP_BROKER_SKIP_AGENT_CHECK", "1")
         .env("FAKESSH_ENV_VW_MCP_BROKER_SESSION", "headless")
+        .env("FAKESSH_ENV_VW_MCP_BROKER_LANG", "en")
         .env(
             "FAKESSH_ENV_VW_MCP_BROKER_POLICY",
             b.dir.join("policy.json").display().to_string(),
@@ -369,7 +371,7 @@ async fn send_and_receive_move_the_key_between_two_daemons_through_ssh() {
                 break;
             }
             all.push_str(&line);
-            if let Some(rest) = line.split("Код подтверждения: ").nth(1) {
+            if let Some(rest) = line.split("Confirmation code: ").nth(1) {
                 let _ = tx.send(rest.trim().to_string());
             }
         }
@@ -401,7 +403,7 @@ async fn send_and_receive_move_the_key_between_two_daemons_through_ssh() {
     let status = child.wait().unwrap();
     let tail = rx.recv_timeout(Duration::from_secs(30)).unwrap_or_default();
     assert!(status.success(), "{out}\n{tail}");
-    assert!(out.contains("Хранилище разблокировано до"), "{out}");
+    assert!(out.contains("Vault unlocked until"), "{out}");
     assert!(b.app().vault.status().unlocked);
     // two days were asked for: the other machine holds the key two days at most
     let exp = b.app().vault.status().expires_at.unwrap();

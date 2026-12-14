@@ -118,7 +118,7 @@ async fn wrong_password_and_unreachable_server() {
     );
     assert_eq!(
         v["error"]["message"],
-        "Неверный пароль от хранилища или код подтверждения"
+        "Wrong vault password or verification code"
     );
     assert!(!v.to_string().contains("not-it"));
     let (st, v, _) = w

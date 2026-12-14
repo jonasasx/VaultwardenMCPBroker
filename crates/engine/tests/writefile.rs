@@ -104,7 +104,10 @@ async fn refusal_by_the_user() {
             json!({"path": p, "template": "A={{vw:sample-item:token}}"}),
         )
         .await;
-    assert!(is_err && text.contains("не разрешил"), "{text}");
+    assert!(
+        is_err && text.contains("did not allow the use of the secret"),
+        "{text}"
+    );
     assert!(!p.exists(), "the file was created after a refusal");
     assert_eq!(x.approver.requests()[0].action, "write_file");
 }
@@ -121,7 +124,7 @@ async fn path_guard() {
                 .call("write_file", json!({"path": path, "template": tpl}))
                 .await;
             assert!(
-                is_err && text.contains("путь отклонён"),
+                is_err && text.contains("path rejected"),
                 "{name}: path {path:?} not refused: {text}"
             );
             if path.is_absolute() && path.exists() {

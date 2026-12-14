@@ -179,7 +179,7 @@ async fn an_agent_among_the_parents_is_refused_and_journalled() {
         assert_eq!(code_of(&r), "human_required", "{m}: {r:?}");
         if let Err(CallError::Detail { message, .. }) = &r {
             assert!(
-                message.starts_with("Это действие выполняет человек: откройте терминал сами"),
+                message.starts_with("This action is for a person."),
                 "{message}"
             );
         }
@@ -559,8 +559,8 @@ async fn weakening_the_protection_needs_the_key_phrase() {
     assert_eq!(code_of(&r), "confirmation_required");
     let d = data_of(&r);
     assert_eq!(d["kind"], "phrase");
-    assert_eq!(d["phrase"], "отключить подтверждения");
-    assert!(d["risk"].as_str().unwrap().contains("без вашего вопроса"));
+    assert_eq!(d["phrase"], "turn off confirmations");
+    assert!(d["risk"].as_str().unwrap().contains("without asking you"));
     assert!(e.app().settings.get().ask_on_first_use, "nothing changed");
     // a wrong phrase
     let r = cli(
@@ -575,7 +575,7 @@ async fn weakening_the_protection_needs_the_key_phrase() {
     let r = cli(
         &c,
         "cli_settings_set",
-        json!({"key": "ask_on_first_use", "value": "false", "confirm_phrase": "отключить привязку к адресу"}),
+        json!({"key": "ask_on_first_use", "value": "false", "confirm_phrase": "turn off address binding"}),
     )
     .await;
     assert_eq!(code_of(&r), "invalid_confirm_phrase");
@@ -583,7 +583,7 @@ async fn weakening_the_protection_needs_the_key_phrase() {
     let r = cli(
         &c,
         "cli_settings_set",
-        json!({"key": "ask_on_first_use", "value": "выкл", "confirm_phrase": "  Отключить   ПОДТВЕРЖДЕНИЯ "}),
+        json!({"key": "ask_on_first_use", "value": "выкл", "confirm_phrase": "  Turn off   CONFIRMATIONS "}),
     )
     .await
     .unwrap();
@@ -602,11 +602,11 @@ async fn weakening_the_protection_needs_the_key_phrase() {
         json!({"key": "bind_host", "value": "false"}),
     )
     .await;
-    assert_eq!(data_of(&r)["phrase"], "отключить привязку к адресу");
+    assert_eq!(data_of(&r)["phrase"], "turn off address binding");
     cli(
         &c,
         "cli_settings_set",
-        json!({"key": "bind_host", "value": "false", "confirm_phrase": "отключить привязку к адресу"}),
+        json!({"key": "bind_host", "value": "false", "confirm_phrase": "turn off address binding"}),
     )
     .await
     .unwrap();

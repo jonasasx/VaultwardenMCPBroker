@@ -156,7 +156,12 @@ async fn the_window_shows_the_state_and_applies_under_the_conditions() {
     pending_request(&e).await;
     let (_, v, _) = w.req("GET", "/api/update", None).await;
     assert_eq!(v["blocked"], "approvals_pending");
-    assert!(v["blocked_text"].as_str().unwrap().contains("запрос"));
+    assert!(
+        v["blocked_text"]
+            .as_str()
+            .unwrap()
+            .contains("Requests from agents")
+    );
     let (code, v, _) = w
         .req(
             "POST",

@@ -20,6 +20,7 @@ missing_docs = "warn"
 
 [dependencies]
 daemon = { path = "../daemon" }
+i18n = { path = "../i18n" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-util", "process", "time", "sync"] }
 serde_json = "1"
 zeroize = "1"

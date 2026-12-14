@@ -1,4 +1,4 @@
-//! Smoke run of the native notification: shows the «Агент ждёт вашего ответа» balloon once and waits for a
+//! Smoke run of the native notification: shows the "The agent is waiting for your answer" balloon once and waits for a
 //! click (printing what the click did) or for the end of the balloon's lifetime. It touches no daemon, no data
 //! directory and no settings: a bare `Window` with a recording opener.
 //!

@@ -222,9 +222,7 @@ fn arg_str(a: &Json, key: &str) -> Result<String, ToolErr> {
     match a.get(key) {
         None | Some(Json::Null) => Ok(String::new()),
         Some(Json::Str(s)) => Ok(s.clone()),
-        Some(_) => Err(fail(format!(
-            "некорректные аргументы: {key} должен быть строкой"
-        ))),
+        Some(_) => Err(fail!("engine.err.argNotString", key = key)),
     }
 }
 
@@ -269,7 +267,7 @@ impl Engine {
         cands
             .into_iter()
             .find(|c| std::path::Path::new(c).exists())
-            .ok_or_else(|| fail("Git Bash не найден: попроси пользователя установить Git for Windows или задать путь флагом --bash"))
+            .ok_or_else(|| fail!("engine.exec.gitBashMissing"))
     }
 
     fn shell_command(&self, shell: &str, text: &str, delayed: bool) -> Result<Command, ToolErr> {
@@ -312,40 +310,38 @@ impl Engine {
         let a = decode_args(raw)?;
         let command = arg_str(&a, "command")?;
         if command.is_empty() {
-            return Err(fail("command обязателен"));
+            return Err(fail!("engine.exec.commandRequired"));
         }
         let shell = arg_str(&a, "shell")?;
         if !matches!(shell.as_str(), "bash" | "powershell" | "cmd") {
-            return Err(fail("shell должен быть bash, powershell или cmd"));
+            return Err(fail!("engine.exec.shellInvalid"));
         }
         if shell == "cmd" && !cfg!(windows) {
-            return Err(fail("cmd доступен только в Windows"));
+            return Err(fail!("engine.exec.cmdWindowsOnly"));
         }
         if shell == "powershell"
             && !cfg!(windows)
             && self.powershell.is_empty()
             && look_path("pwsh").is_none()
         {
-            return Err(fail("powershell не найден"));
+            return Err(fail!("engine.exec.powershellMissing"));
         }
         if shell != "cmd" {
             for p in parse_placeholders(&command) {
                 if in_single_quotes(&command, p.start, &shell) {
-                    return Err(fail(format!(
-                        "плейсхолдер в позиции {} стоит в одинарных кавычках: оболочка не раскрывает там переменные; используй двойные",
-                        p.start
-                    )));
+                    return Err(fail!(
+                        "engine.exec.placeholderInSingleQuotes",
+                        position = p.start
+                    ));
                 }
             }
         }
         if shell == "cmd" && command.contains(['\r', '\n']) {
-            return Err(fail(
-                "cmd: многострочные команды не поддерживаются; используй bash или powershell",
-            ));
+            return Err(fail!("engine.exec.cmdMultiline"));
         }
         let cwd = arg_str(&a, "cwd")?;
         if !cwd.is_empty() && !std::path::Path::new(&cwd).is_dir() {
-            return Err(fail("cwd не существует"));
+            return Err(fail!("engine.exec.cwdMissing"));
         }
 
         let mut l = self.lease();
@@ -403,7 +399,7 @@ impl Engine {
                     error: "start failed".into(),
                     ..Event::default()
                 });
-                return Err(fail("не удалось запустить оболочку"));
+                return Err(fail!("engine.exec.startFailed"));
             }
         };
         // The environment is inherited by the child now; the local copies are wiped on drop of `ec`.
@@ -506,7 +502,7 @@ fn cmd_command(text: &str, delayed: bool) -> Result<Command, ToolErr> {
 #[cfg(not(windows))]
 fn cmd_command(_text: &str, _delayed: bool) -> Result<Command, ToolErr> {
     let _ = OsString::new();
-    Err(fail("cmd доступен только в Windows"))
+    Err(fail!("engine.exec.cmdWindowsOnly"))
 }
 
 #[cfg(test)]

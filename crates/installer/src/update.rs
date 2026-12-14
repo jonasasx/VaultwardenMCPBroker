@@ -43,25 +43,53 @@ const APPLYING_FOR: u64 = 180;
 /// The helper waits this many seconds before it touches the daemon, so that the answer to the window is sent.
 pub const HELPER_DELAY_SECS: u32 = 3;
 
-/// Texts of the module (kept together for translation).
+/// Texts of the module (in the language of the process, see `i18n::language`).
 pub mod text {
     /// A development build without an address.
-    pub const NOT_CONFIGURED: &str = "Адрес обновлений не задан: это сборка для разработки. Обновление из файла: update --from <файл> --sha256 <хэш>";
+    #[must_use]
+    pub fn not_configured() -> String {
+        i18n::t!("installer.update.notConfigured")
+    }
     /// The network failed.
-    pub const NETWORK: &str =
-        "Не удалось связаться с сервером релизов. Проверьте интернет и повторите";
+    #[must_use]
+    pub fn network() -> String {
+        i18n::t!("installer.update.network")
+    }
     /// The server answered with an error.
-    pub const HTTP_STATUS: &str = "Сервер релизов ответил ошибкой";
+    #[must_use]
+    pub fn http_status() -> String {
+        i18n::t!("installer.update.httpStatus")
+    }
     /// A file that is too large.
-    pub const TOO_LARGE: &str = "Файл с сервера релизов больше ожидаемого: загрузка прервана";
+    #[must_use]
+    pub fn too_large() -> String {
+        i18n::t!("installer.update.tooLarge")
+    }
     /// Nothing to install.
-    pub const NO_UPDATE: &str = "Новой версии нет";
+    #[must_use]
+    pub fn no_update() -> String {
+        i18n::t!("installer.update.noUpdate")
+    }
     /// The helper did not start.
-    pub const HELPER_FAILED: &str = "Не удалось запустить установку обновления";
+    #[must_use]
+    pub fn helper_failed() -> String {
+        i18n::t!("installer.update.helperFailed")
+    }
     /// A disk failure.
-    pub const DISK: &str = "Не удалось сохранить файл обновления на диск";
+    #[must_use]
+    pub fn disk() -> String {
+        i18n::t!("installer.update.disk")
+    }
     /// The version is not understood.
-    pub const OWN_VERSION: &str = "Не удалось определить версию установленной программы";
+    #[must_use]
+    pub fn own_version() -> String {
+        i18n::t!("installer.update.ownVersion")
+    }
+    /// An update is already running.
+    #[must_use]
+    pub fn already_applying() -> String {
+        i18n::t!("installer.update.alreadyApplying")
+    }
 }
 
 /// How the last install ended, kept in the state file.
@@ -164,13 +192,13 @@ impl Env {
     /// # Errors
     /// A message for the user: no address (a development build), or the own version is not a version.
     pub fn from_build() -> Result<Env, String> {
-        let url = manifest_url().ok_or(text::NOT_CONFIGURED)?;
+        let url = manifest_url().ok_or_else(text::not_configured)?;
         let (os, arch) = release::platform();
         Ok(Env {
             url,
             keys: release::trusted_keys(),
             current: Version::parse(&crate::config::program_version_text())
-                .ok_or(text::OWN_VERSION)?,
+                .ok_or_else(text::own_version)?,
             os: os.into(),
             arch: arch.into(),
         })
@@ -220,7 +248,7 @@ fn http() -> Result<reqwest::Client, UpdateError> {
         .connect_timeout(Duration::from_secs(15))
         .user_agent(format!("vaultwarden-mcp-broker/{VERSION}"))
         .build()
-        .map_err(|_| UpdateError::Transport(text::NETWORK.into()))
+        .map_err(|_| UpdateError::Transport(text::network()))
 }
 
 async fn get(
@@ -234,16 +262,16 @@ async fn get(
         .timeout(timeout)
         .send()
         .await
-        .map_err(|_| UpdateError::Transport(text::NETWORK.into()))?;
+        .map_err(|_| UpdateError::Transport(text::network()))?;
     if !r.status().is_success() {
         return Err(UpdateError::Transport(format!(
             "{} ({})",
-            text::HTTP_STATUS,
+            text::http_status(),
             r.status().as_u16()
         )));
     }
     if r.content_length().is_some_and(|n| n > limit) {
-        return Err(UpdateError::Transport(text::TOO_LARGE.into()));
+        return Err(UpdateError::Transport(text::too_large()));
     }
     Ok(r)
 }
@@ -254,10 +282,10 @@ async fn get_bytes(c: &reqwest::Client, url: &str, limit: usize) -> Result<Vec<u
     while let Some(chunk) = r
         .chunk()
         .await
-        .map_err(|_| UpdateError::Transport(text::NETWORK.into()))?
+        .map_err(|_| UpdateError::Transport(text::network()))?
     {
         if out.len() + chunk.len() > limit {
-            return Err(UpdateError::Transport(text::TOO_LARGE.into()));
+            return Err(UpdateError::Transport(text::too_large()));
         }
         out.extend_from_slice(&chunk);
     }
@@ -303,7 +331,7 @@ pub async fn check(env: &Env, now: SystemTime) -> Result<Checked, UpdateError> {
 /// # Errors
 /// [`UpdateError`].
 pub async fn download(asset: &Asset, dir: &Path) -> Result<PathBuf, UpdateError> {
-    let disk = || UpdateError::Transport(text::DISK.into());
+    let disk = || UpdateError::Transport(text::disk());
     let _ = std::fs::remove_dir_all(dir);
     std::fs::create_dir_all(dir).map_err(|_| disk())?;
     let _ = daemon::sys::restrict_to_owner(dir, true);
@@ -316,7 +344,7 @@ pub async fn download(asset: &Asset, dir: &Path) -> Result<PathBuf, UpdateError>
 
 async fn download_into(asset: &Asset, file: &Path) -> Result<PathBuf, UpdateError> {
     use std::io::Write;
-    let disk = || UpdateError::Transport(text::DISK.into());
+    let disk = || UpdateError::Transport(text::disk());
     let limit = asset.size.min(release::MAX_ASSET_BYTES);
     let c = http()?;
     let mut r = get(&c, &asset.url, limit, Duration::from_secs(900)).await?;
@@ -325,11 +353,11 @@ async fn download_into(asset: &Asset, file: &Path) -> Result<PathBuf, UpdateErro
     while let Some(chunk) = r
         .chunk()
         .await
-        .map_err(|_| UpdateError::Transport(text::NETWORK.into()))?
+        .map_err(|_| UpdateError::Transport(text::network()))?
     {
         total += chunk.len() as u64;
         if total > limit {
-            return Err(UpdateError::Transport(text::TOO_LARGE.into()));
+            return Err(UpdateError::Transport(text::too_large()));
         }
         f.write_all(&chunk).map_err(|_| disk())?;
     }
@@ -486,7 +514,7 @@ impl Updater for UpdateService {
             return Err(fail(
                 FailKind::Conflict,
                 "already_applying",
-                "Обновление уже запущено".into(),
+                text::already_applying(),
             ));
         }
         // fresh: what was cached is not trusted
@@ -495,11 +523,7 @@ impl Updater for UpdateService {
             .await
             .map_err(|e| fail(FailKind::Failed, "update_check_failed", e.to_string()))?;
         let (Some(asset), Verdict::Available { .. }) = (c.asset.clone(), c.verdict) else {
-            return Err(fail(
-                FailKind::Conflict,
-                "no_update",
-                text::NO_UPDATE.into(),
-            ));
+            return Err(fail(FailKind::Conflict, "no_update", text::no_update()));
         };
         let dir = download_dir(&self.cfg);
         let file = download(&asset, &dir)
@@ -539,7 +563,7 @@ impl Updater for UpdateService {
             return Err(fail(
                 FailKind::Failed,
                 "update_start_failed",
-                text::HELPER_FAILED.into(),
+                text::helper_failed(),
             ));
         }
         self.started.store(true, Ordering::SeqCst);

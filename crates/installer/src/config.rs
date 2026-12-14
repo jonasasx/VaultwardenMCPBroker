@@ -120,7 +120,7 @@ impl Config {
         let home = dev_var(env::HOME)
             .or_else(|| var("USERPROFILE"))
             .or_else(|| var("HOME"))
-            .ok_or("не удалось определить профиль пользователя")?;
+            .ok_or_else(|| i18n::t!("installer.config.noProfile"))?;
         let (local, appdata) = if cfg!(windows) {
             (
                 var("LOCALAPPDATA").unwrap_or_else(|| home.join("AppData").join("Local")),
@@ -168,8 +168,8 @@ impl Config {
                 local.join("applications")
             }
         });
-        let self_exe = daemon::sys::current_exe()
-            .map_err(|_| "не удалось определить путь к запущенной программе".to_string())?;
+        let self_exe =
+            daemon::sys::current_exe().map_err(|_| i18n::t!("installer.config.noExePath"))?;
         Ok(Config {
             install_dir,
             data,

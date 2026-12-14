@@ -128,7 +128,7 @@ fn agent_label(id: &str) -> String {
         "codex" => "Codex".into(),
         "qwen-code" | "qwen" => "Qwen Code".into(),
         "agent-hub" | "agent_hub" | "agent-hub-validator" => "Agent Hub".into(),
-        "" | "unknown" => "Агент".into(),
+        "" | "unknown" => i18n::t!("daemon.window.agentUnknown"),
         other => other.chars().filter(|c| !c.is_control()).take(40).collect(),
     }
 }
@@ -291,7 +291,7 @@ impl Window {
     }
 
     /// An agent waits for an answer. When the window is not open (nobody polls the API), shows a notification
-    /// «Агент ждёт вашего ответа…» whose click opens the window; the login token is issued at the click, not
+    /// "An agent is waiting for your answer…" whose click opens the window; the login token is issued at the click, not
     /// here. The text names the agent and the record, never a value or a command. Returns whether a
     /// notification was requested.
     pub fn notify_pending(self: &Arc<Self>, agent: &str, item: &str) -> bool {
@@ -302,9 +302,10 @@ impl Window {
             return false;
         };
         let item: String = item.chars().filter(|c| !c.is_control()).take(60).collect();
-        let text = format!(
-            "Агент ждёт вашего ответа: {} просит доступ к записи «{item}»",
-            agent_label(agent)
+        let text = i18n::t!(
+            "daemon.window.pending",
+            agent = agent_label(agent),
+            item = item
         );
         let w = Arc::clone(self);
         n.notify(

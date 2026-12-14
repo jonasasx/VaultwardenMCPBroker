@@ -4,7 +4,7 @@
 //! what the person types (a password is not echoed) and the answers, with the colours of the real output.
 //!
 //! ```text
-//! CAPTURE_DIR=<folder> cargo test -p cli --test capture -- --ignored
+//! CAPTURE_DIR=<absolute folder> cargo test -p cli --test capture -- --ignored
 //! ```
 //!
 //! The only edits are the made-up address and account that stand in for the stand's loopback address and account.
@@ -179,7 +179,7 @@ async fn capture_terminal_transcripts() {
         let (c, mut t) = (Arc::clone(&human), watch.clone());
         tokio::spawn(async move { cli::watch::run(&c, &mut t, &opts).await })
     };
-    wait_for(&watch, "Слежу за запросами агентов").await;
+    wait_for(&watch, "Watching for agent requests").await;
     let a1 = {
         let c = Arc::clone(&agent);
         tokio::spawn(async move {
@@ -192,9 +192,9 @@ async fn capture_terminal_transcripts() {
             .await
         })
     };
-    wait_for(&watch, "Разрешить: ").await;
-    watch.type_line("о");
-    wait_for(&watch, "Готово: разрешено один раз.").await;
+    wait_for(&watch, "Reply: ").await;
+    watch.type_line("o");
+    wait_for(&watch, "Allowed once.").await;
     assert!(a1.await.unwrap().is_ok());
     let a2 = {
         let c = Arc::clone(&agent);
@@ -209,13 +209,13 @@ async fn capture_terminal_transcripts() {
         })
     };
     for _ in 0..600 {
-        if watch.shown().matches("Разрешить: ").count() >= 2 {
+        if watch.shown().matches("Reply: ").count() >= 2 {
             break;
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
-    watch.type_line("з");
-    wait_for(&watch, "Готово: запрещено.").await;
+    watch.type_line("d");
+    wait_for(&watch, "Denied.").await;
     assert!(a2.await.unwrap().is_err());
     watch.close();
     let _ = handle.await;

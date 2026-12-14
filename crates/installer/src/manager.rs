@@ -86,7 +86,7 @@ impl Inner {
                 false,
                 false,
                 "not_installed",
-                Some("Программа не найдена на этом компьютере".to_string()),
+                Some(AgentError::NotInstalled.to_string()),
             ),
             (Some(_), Ok(Link::Connected)) => (true, true, "connected", None),
             (Some(_), Ok(Link::NotConnected)) => (true, false, "not_connected", None),
@@ -94,10 +94,7 @@ impl Inner {
                 true,
                 false,
                 "repair",
-                Some(
-                    "Запись брокера указывает на другой файл. Кнопка «Подключить» обновит её"
-                        .into(),
-                ),
+                Some(i18n::t!("installer.manager.stale")),
             ),
             (Some(_), Ok(Link::Foreign)) => (
                 true,
@@ -127,7 +124,7 @@ impl Inner {
         let s = hub::status(&self.cfg, &self.exe);
         let view = s.view();
         let manual = s.wants_entry().then(|| ManualEntry {
-            title: "Запись для подключения в Agent Hub".into(),
+            title: i18n::t!("installer.manager.hubEntryTitle"),
             text: hub::entry(&self.exe),
         });
         ClientView {
@@ -170,19 +167,23 @@ impl Manager {
             return Err(Fail {
                 kind: FailKind::Conflict,
                 code: "not_installed",
-                message: "Agent Hub не найден на этом компьютере".into(),
+                message: i18n::t!("installer.hub.notFound"),
             });
         }
         match (connect, listed) {
-            (true, true) => ok("already_connected", "Брокер уже есть в реестре Agent Hub"),
+            (true, true) => ok(
+                "already_connected",
+                &i18n::t!("installer.manager.hubAlreadyConnected"),
+            ),
             (true, false) => Err(Fail {
                 kind: FailKind::Conflict,
                 code: "manual_required",
-                message: format!("{}.", hub::MANUAL_STEP),
+                message: hub::manual_step(),
             }),
-            (false, false) if s.link == hub::HubLink::NotListed => {
-                ok("not_connected", "Брокера нет в реестре Agent Hub")
-            }
+            (false, false) if s.link == hub::HubLink::NotListed => ok(
+                "not_connected",
+                &i18n::t!("installer.manager.hubNotConnected"),
+            ),
             (false, _) if s.link == hub::HubLink::Foreign => Err(Fail {
                 kind: FailKind::Conflict,
                 code: "name_taken",
@@ -191,9 +192,7 @@ impl Manager {
             (false, _) => Err(Fail {
                 kind: FailKind::Conflict,
                 code: "manual_required",
-                message:
-                    "Запись брокера удаляется в самом Agent Hub. Брокер чужие настройки не меняет"
-                        .into(),
+                message: i18n::t!("installer.manager.hubRemoveManually"),
             }),
         }
     }
@@ -219,7 +218,7 @@ impl Integrations for Manager {
         let agent = AgentId::parse(id).ok_or(Fail {
             kind: FailKind::NotFound,
             code: "unknown_client",
-            message: "Такого агента нет".into(),
+            message: i18n::t!("installer.manager.unknownAgent"),
         })?;
         let _g = self.0.busy.lock().await;
         let me = Arc::clone(&self.0);
@@ -232,22 +231,18 @@ impl Integrations for Manager {
         let (result, message) = match r.0 {
             Outcome::Changed => (
                 "connected",
-                format!(
-                    "{} подключён к брокеру. Перезапустите {}, чтобы он увидел брокера",
-                    agent.display(),
-                    agent.display()
-                ),
+                i18n::t!("installer.manager.connected", agent = agent.display()),
             ),
             Outcome::Already => (
                 "already_connected",
-                format!("{} уже подключён", agent.display()),
+                i18n::t!(
+                    "installer.manager.alreadyConnected",
+                    agent = agent.display()
+                ),
             ),
             Outcome::Repaired => (
                 "repaired",
-                format!(
-                    "Запись брокера в {} обновлена. Перезапустите агент",
-                    agent.display()
-                ),
+                i18n::t!("installer.manager.repaired", agent = agent.display()),
             ),
         };
         Ok((
@@ -266,7 +261,7 @@ impl Integrations for Manager {
         let agent = AgentId::parse(id).ok_or(Fail {
             kind: FailKind::NotFound,
             code: "unknown_client",
-            message: "Такого агента нет".into(),
+            message: i18n::t!("installer.manager.unknownAgent"),
         })?;
         let _g = self.0.busy.lock().await;
         let me = Arc::clone(&self.0);
@@ -279,12 +274,12 @@ impl Integrations for Manager {
         let (result, message) = if r.0 == Outcome::Already {
             (
                 "not_connected",
-                format!("{} не был подключён", agent.display()),
+                i18n::t!("installer.manager.wasNotConnected", agent = agent.display()),
             )
         } else {
             (
                 "disconnected",
-                format!("{} отключён от брокера", agent.display()),
+                i18n::t!("installer.manager.disconnected", agent = agent.display()),
             )
         };
         Ok((
@@ -333,20 +328,20 @@ impl Integrations for Manager {
         .map_err(|_| internal())?
         .map_err(|e| fail_of(&e))?;
         let (result, message) = match (enabled, out.outcome) {
-            (true, Outcome::Already) => ("already_wrapped", "Сервер уже под защитой брокера"),
-            (true, _) => (
-                "wrapped",
-                "Сервер под защитой брокера. Перезапустите агент, чтобы изменение вступило в силу",
+            (true, Outcome::Already) => (
+                "already_wrapped",
+                i18n::t!("installer.manager.alreadyWrapped"),
             ),
-            (false, Outcome::Already) => ("already_unwrapped", "Сервер уже в исходном виде"),
-            (false, _) => (
-                "unwrapped",
-                "Исходная запись возвращена. Перезапустите агент",
+            (true, _) => ("wrapped", i18n::t!("installer.manager.wrapped")),
+            (false, Outcome::Already) => (
+                "already_unwrapped",
+                i18n::t!("installer.manager.alreadyUnwrapped"),
             ),
+            (false, _) => ("unwrapped", i18n::t!("installer.manager.unwrapped")),
         };
         Ok(ActionResult {
             result: result.into(),
-            message: message.into(),
+            message,
         })
     }
 }
@@ -355,6 +350,6 @@ fn internal() -> Fail {
     Fail {
         kind: FailKind::Failed,
         code: "internal",
-        message: "Внутренняя ошибка брокера. Повторите действие".into(),
+        message: i18n::t!("installer.manager.internal"),
     }
 }

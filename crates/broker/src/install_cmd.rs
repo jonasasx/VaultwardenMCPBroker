@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use installer::agents::{self, AgentError, AgentId, Done, Outcome};
 use installer::lifecycle::{self, Report, SetupOpts, UninstallOpts};
 
-use super::{Spec, USAGE, flag_bool, parse_flags};
+use super::{Spec, flag_bool, parse_flags, usage};
 
 const SETUP_FLAGS: [Spec; 4] = [
     ("no-open", true),
@@ -59,7 +59,7 @@ fn bad_flags(have_console: bool, e: &str) -> i32 {
         have_console,
         false,
         TITLE,
-        &format!("vaultwarden-mcp-broker: {e}\n{USAGE}"),
+        &format!("vaultwarden-mcp-broker: {e}\n{}", usage()),
         false,
     );
     2
@@ -98,35 +98,45 @@ pub(crate) async fn setup(args: &[String], have_console: bool, wizard: bool) -> 
     let rep = lifecycle::setup(&cfg, &opts).await;
     let mut text = rep.render();
     if opts.dry_run {
-        text.push_str("\nЭто план: ничего не изменено.\n");
+        text.push_str(&format!("\n{}\n", i18n::t!("installer.cmd.setup.plan")));
     } else if rep.ok()
         && !opts.no_open
         && daemon::settings::headless_mode_in(&cfg.data.settings()).resolve()
     {
-        text.push_str(
-            "\nГотово. На этой машине нет экрана, поэтому окно не открывалось. Следующий шаг: запустите `vaultwarden-mcp-broker unlock` в терминале и введите пароль от хранилища; запросы агентов смотрите командой `vaultwarden-mcp-broker watch`. Затем перезапустите агентов, чтобы они увидели брокера.\n",
-        );
+        text.push_str(&format!(
+            "\n{}\n",
+            i18n::t!("installer.cmd.setup.doneHeadless")
+        ));
     } else if rep.ok() {
-        text.push_str(if opts.no_open {
-            "\nГотово. Окно управления открывает команда vaultwarden-mcp-broker open.\n"
-        } else {
-            "\nГотово. В окне управления, которое открылось в браузере, введите пароль от хранилища паролей. Затем перезапустите агентов (Claude Code, Codex), чтобы они увидели брокера.\n"
-        });
+        text.push_str(&format!(
+            "\n{}\n",
+            if opts.no_open {
+                i18n::t!("installer.cmd.setup.doneNoOpen")
+            } else {
+                i18n::t!("installer.cmd.setup.doneOpened")
+            }
+        ));
     } else {
-        text.push_str("\nУстановка не завершена. Повторный запуск продолжит с места ошибки.\n");
+        text.push_str(&format!(
+            "\n{}\n",
+            i18n::t!("installer.cmd.setup.incomplete")
+        ));
     }
     // a script that runs `setup` without a console does not want a window; a double click does
     announce(
         have_console,
         !wizard,
-        "Vaultwarden MCP Broker: установка",
+        &i18n::t!("installer.cmd.setup.title"),
         &text,
         rep.ok(),
     );
     exit_of(&rep)
 }
 
-const UPDATE_TITLE: &str = "Vaultwarden MCP Broker: обновление";
+/// A failed line in the style of the steps: `[ERROR] <what>: <why>`.
+fn failed_line(what: &str, why: &dyn std::fmt::Display) -> String {
+    format!("{} {what}: {why}\n", i18n::t!("installer.mark.failed"))
+}
 
 /// Exit code of `update --check` when a newer version is published.
 const EXIT_UPDATE_AVAILABLE: i32 = 10;
@@ -158,7 +168,13 @@ pub(crate) async fn update(args: &[String], have_console: bool) -> i32 {
 }
 
 fn announce_update(have_console: bool, text: &str, ok: bool) {
-    announce(have_console, true, UPDATE_TITLE, text, ok);
+    announce(
+        have_console,
+        true,
+        &i18n::t!("installer.cmd.update.title"),
+        text,
+        ok,
+    );
 }
 
 /// `update --check`: asks the release server, verifies, prints. Exit 0: nothing newer; 10: a newer version; 1: failed.
@@ -173,7 +189,7 @@ async fn check_cmd(
         Err(e) => {
             announce_update(
                 have_console,
-                &format!("[ОШИБКА] Проверка обновлений: {e}\n"),
+                &failed_line(&i18n::t!("installer.cmd.update.checkTitle"), &e),
                 false,
             );
             return 1;
@@ -186,7 +202,7 @@ async fn check_cmd(
         Err(e) => {
             announce_update(
                 have_console,
-                &format!("[ОШИБКА] Проверка обновлений: {e}\n"),
+                &failed_line(&i18n::t!("installer.cmd.update.checkTitle"), &e),
                 false,
             );
             1
@@ -209,22 +225,30 @@ async fn check_cmd(
                 )
             } else if available {
                 let mut t = format!(
-                    "Установлена версия {}. Опубликована версия {}{}.\n",
-                    env.current.as_str(),
-                    c.manifest.version.as_str(),
-                    if forced {
-                        " (обязательное обновление)"
-                    } else {
-                        ""
-                    }
+                    "{}\n",
+                    i18n::t!(
+                        if forced {
+                            "installer.cmd.check.availableForced"
+                        } else {
+                            "installer.cmd.check.available"
+                        },
+                        current = env.current.as_str(),
+                        latest = c.manifest.version.as_str()
+                    )
                 );
                 if !c.manifest.notes.is_empty() {
-                    t.push_str(&format!("Что нового: {}\n", c.manifest.notes));
+                    t.push_str(&format!(
+                        "{}\n",
+                        i18n::t!("installer.cmd.check.notes", notes = c.manifest.notes)
+                    ));
                 }
-                t.push_str("Установить: vaultwarden-mcp-broker update\n");
+                t.push_str(&format!("{}\n", i18n::t!("installer.cmd.check.install")));
                 t
             } else {
-                format!("Установлена последняя версия ({}).\n", env.current.as_str())
+                format!(
+                    "{}\n",
+                    i18n::t!("installer.cmd.check.latest", current = env.current.as_str())
+                )
             };
             announce_update(have_console, &text, true);
             if available { EXIT_UPDATE_AVAILABLE } else { 0 }
@@ -255,7 +279,11 @@ async fn update_online(
     let env = match installer::update::Env::from_build() {
         Ok(e) => e,
         Err(e) => {
-            announce_update(have_console, &format!("[ОШИБКА] Обновление: {e}\n"), false);
+            announce_update(
+                have_console,
+                &failed_line(&i18n::t!("installer.step.update"), &e),
+                false,
+            );
             return 1;
         }
     };
@@ -267,7 +295,7 @@ async fn update_online(
         Err(e) => {
             announce_update(
                 have_console,
-                &format!("[ОШИБКА] Проверка обновлений: {e}\n"),
+                &failed_line(&i18n::t!("installer.cmd.update.checkTitle"), &e),
                 false,
             );
             return 1;
@@ -277,8 +305,11 @@ async fn update_online(
         announce_update(
             have_console,
             &format!(
-                "Установлена последняя версия ({}), обновлять нечего.\n",
-                env.current.as_str()
+                "{}\n",
+                i18n::t!(
+                    "installer.cmd.update.nothingToUpdate",
+                    current = env.current.as_str()
+                )
             ),
             true,
         );
@@ -287,7 +318,11 @@ async fn update_online(
     let Some(asset) = checked.asset.clone() else {
         announce_update(
             have_console,
-            "[ОШИБКА] В релизе нет файла для этой системы\n",
+            &format!(
+                "{} {}\n",
+                i18n::t!("installer.mark.failed"),
+                i18n::t!("installer.cmd.update.noAsset")
+            ),
             false,
         );
         return 1;
@@ -297,9 +332,14 @@ async fn update_online(
         announce_update(
             have_console,
             &format!(
-                "[план] Скачать {} и установить версию {version} вместо {}. Ничего не изменено.\n",
-                asset.name,
-                env.current.as_str()
+                "{} {}\n",
+                i18n::t!("installer.mark.planned"),
+                i18n::t!(
+                    "installer.cmd.update.plan",
+                    name = asset.name,
+                    version = version,
+                    current = env.current.as_str()
+                )
             ),
             true,
         );
@@ -309,7 +349,11 @@ async fn update_online(
     let file = match installer::update::download(&asset, &dir).await {
         Ok(f) => f,
         Err(e) => {
-            announce_update(have_console, &format!("[ОШИБКА] Загрузка: {e}\n"), false);
+            announce_update(
+                have_console,
+                &failed_line(&i18n::t!("installer.cmd.update.downloadTitle"), &e),
+                false,
+            );
             return 1;
         }
     };
@@ -324,9 +368,9 @@ async fn update_online(
         && rep
             .steps
             .iter()
-            .any(|s| s.title.starts_with("Перезапуск брокера отложен"))
+            .any(|s| s.title == lifecycle::restart_deferred_title())
     {
-        text.push_str("\nПовторите команду, когда это условие выполнится: файл скачается и проверится заново.\n");
+        text.push_str(&format!("\n{}\n", i18n::t!("installer.cmd.update.retry")));
     }
     announce_update(have_console, &text, rep.ok());
     exit_of(&rep)
@@ -347,7 +391,7 @@ async fn update_from(
         Err(e) => {
             announce_update(
                 have_console,
-                &format!("[ОШИБКА] Проверка файла обновления: {e}\n"),
+                &failed_line(&i18n::t!("installer.step.verifyFile"), &e),
                 false,
             );
             return 1;
@@ -384,7 +428,7 @@ pub(crate) async fn rollback(args: &[String], have_console: bool) -> i32 {
     announce(
         have_console,
         true,
-        "Vaultwarden MCP Broker: откат",
+        &i18n::t!("installer.cmd.rollback.title"),
         &rep.render(),
         rep.ok(),
     );
@@ -407,9 +451,10 @@ fn expected_hash(m: &HashMap<String, String>) -> Result<(String, Option<String>)
                 .filter(|p| !p.is_empty())
                 .cloned()
                 .unwrap_or_else(|| format!("{path}.sig"));
-            let manifest = std::fs::read(path).map_err(|_| "манифест не читается".to_string())?;
+            let manifest = std::fs::read(path)
+                .map_err(|_| i18n::t!("installer.cmd.hash.manifestUnreadable"))?;
             let sig = std::fs::read(&sig_path)
-                .map_err(|_| format!("файл подписи не читается: {sig_path}"))?;
+                .map_err(|_| i18n::t!("installer.cmd.hash.signatureUnreadable", path = sig_path))?;
             let ok = installer::release::verify_manifest(
                 &manifest,
                 &sig,
@@ -424,12 +469,10 @@ fn expected_hash(m: &HashMap<String, String>) -> Result<(String, Option<String>)
         None => None,
     };
     match (typed, signed) {
-        (Some(a), Some((b, _))) if a != b => {
-            Err("хэш из --sha256 не совпадает с хэшем в подписанном манифесте".into())
-        }
+        (Some(a), Some((b, _))) if a != b => Err(i18n::t!("installer.cmd.hash.mismatch")),
         (Some(h), None) => Ok((h, None)),
         (_, Some((h, v))) => Ok((h, Some(v))),
-        (None, None) => Err("укажите хэш файла из объявления о релизе (--sha256 <хэш>) или подписанный манифест (--manifest <файл>). Файл без проверки не запускается и не ставится".into()),
+        (None, None) => Err(i18n::t!("installer.cmd.hash.required")),
     }
 }
 
@@ -453,16 +496,14 @@ pub(crate) async fn uninstall(args: &[String], have_console: bool) -> i32 {
     let rep = lifecycle::uninstall(&cfg, &opts).await;
     let mut text = rep.render();
     if opts.dry_run {
-        text.push_str("\nЭто план: ничего не удалено.\n");
+        text.push_str(&format!("\n{}\n", i18n::t!("installer.cmd.uninstall.plan")));
     } else if rep.ok() {
-        text.push_str(
-            "\nVaultwarden MCP Broker удалён. Перезапустите агентов, чтобы они перестали искать брокера.\n",
-        );
+        text.push_str(&format!("\n{}\n", i18n::t!("installer.cmd.uninstall.done")));
     }
     announce(
         have_console,
         quiet,
-        "Vaultwarden MCP Broker: удаление",
+        &i18n::t!("installer.cmd.uninstall.title"),
         &text,
         rep.ok(),
     );
@@ -472,26 +513,29 @@ pub(crate) async fn uninstall(args: &[String], have_console: bool) -> i32 {
 fn print_done(title: &str, res: &Result<Done, AgentError>, dry: bool) -> bool {
     match res {
         Ok(d) if d.outcome == Outcome::Already => {
-            println!("{title}: ничего не нужно, состояние уже такое");
+            println!("{title}: {}", i18n::t!("installer.cmd.done.nothingToDo"));
             true
         }
         Ok(d) if dry => {
-            println!("{title}: план");
+            println!("{title}: {}", i18n::t!("installer.cmd.done.plan"));
             for c in &d.commands {
                 println!("    {c}");
             }
             true
         }
         Ok(_) => {
-            println!("{title}: готово");
+            println!("{title}: {}", i18n::t!("installer.cmd.done.done"));
             true
         }
         Err(AgentError::NotInstalled) => {
-            println!("{title}: не установлен на этом компьютере, пропущено");
+            println!("{title}: {}", i18n::t!("installer.cmd.done.notInstalled"));
             true
         }
         Err(e) => {
-            println!("{title}: ошибка: {e}");
+            println!(
+                "{title}: {}",
+                i18n::t!("installer.cmd.done.error", detail = e)
+            );
             false
         }
     }
@@ -505,33 +549,34 @@ fn hub_cmd(cfg: &installer::Config, exe: &std::path::Path, connect: bool) -> i32
     let s = hub::status(cfg, exe);
     if !s.installed {
         println!(
-            "Agent Hub: не найден на этом компьютере ({}), пропущено",
-            s.dir.display()
+            "{}",
+            i18n::t!("installer.cmd.hub.notFound", dir = s.dir.display())
         );
         return 0;
     }
     if connect {
         if s.link == HubLink::Connected {
-            println!("Agent Hub: брокер уже есть в реестре хаба, ничего не делаю");
+            println!("{}", i18n::t!("installer.cmd.hub.alreadyListed"));
             return 0;
         }
-        println!("Agent Hub: нужен ручной шаг. {}.", hub::TERMINAL_STEP);
+        println!(
+            "{}",
+            i18n::t!("installer.cmd.hub.manual", step = hub::terminal_step())
+        );
         if s.link != HubLink::NotListed {
             println!("{}", s.reason().unwrap_or_default());
         }
         if s.wants_entry() {
-            println!("Запись для mcp_add:");
+            println!("{}", i18n::t!("installer.cmd.hub.entryForAdd"));
             println!("{}", hub::entry(exe));
         }
         return 3;
     }
     if s.link == HubLink::NotListed {
-        println!("Agent Hub: брокера нет в реестре хаба, ничего не делаю");
+        println!("{}", i18n::t!("installer.cmd.hub.notListed"));
         return 0;
     }
-    println!(
-        "Agent Hub: нужен ручной шаг. Запись удаляется в самом хабе (mcp_remove или страница MCP); брокер чужие настройки не меняет."
-    );
+    println!("{}", i18n::t!("installer.cmd.hub.removeManually"));
     3
 }
 
@@ -584,9 +629,7 @@ pub(crate) fn agents_cmd(args: &[String], have_console: bool) -> i32 {
             } else if let Some(a) = AgentId::parse(t) {
                 vec![a]
             } else {
-                eprintln!(
-                    "Неизвестный агент «{t}». Доступны: claude-code, codex, qwen-code, agent-hub, all"
-                );
+                eprintln!("{}", i18n::t!("installer.cmd.unknownAgent", target = t));
                 return 2;
             };
             for id in ids {
@@ -601,15 +644,15 @@ pub(crate) fn agents_cmd(args: &[String], have_console: bool) -> i32 {
         ("wrap", None) => {
             let list = installer::wrap::candidates(&cfg);
             if list.is_empty() {
-                println!("Нет серверов, которые можно обернуть");
+                println!("{}", i18n::t!("installer.cmd.wrap.none"));
             }
             for c in list {
                 let mark = if c.wrapped {
-                    "под защитой"
+                    i18n::t!("installer.cmd.wrap.wrapped")
                 } else if c.unsupported.is_some() {
-                    "не поддерживается"
+                    i18n::t!("installer.cmd.wrap.unsupported")
                 } else {
-                    "можно обернуть"
+                    i18n::t!("installer.cmd.wrap.wrappable")
                 };
                 println!("{:<32} {:<26} {mark}\n    {}", c.id, c.label, c.preview);
             }
@@ -624,7 +667,7 @@ pub(crate) fn agents_cmd(args: &[String], have_console: bool) -> i32 {
             ok &= print_done(t, &installer::wrap::unwrap(&cfg, t, &exe, dry), dry);
         }
         _ => {
-            eprintln!("{USAGE}");
+            eprintln!("{}", usage());
             return 2;
         }
     }

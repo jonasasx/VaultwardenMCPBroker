@@ -111,7 +111,7 @@ async fn server_check_tells_vaultwarden_unknown_and_unreachable_without_sending_
     assert_eq!(v["reachable"], false);
     assert!(v["kind"].is_null());
     let msg = v["message"].as_str().unwrap();
-    assert!(msg.contains("Сервер не отвечает"), "{msg}");
+    assert!(msg.contains("The server does not answer"), "{msg}");
 
     // http to a name that is not loopback is refused before any request
     for bad in ["http://vault.example.test", "ftp://x", "not a url", ""] {
@@ -348,8 +348,11 @@ async fn a_notification_is_requested_once_per_approval_when_the_window_is_closed
     wait_until("the approval is queued", || e.app().approvals.count() == 1).await;
     assert_eq!(e.notifier.count(), 1);
     let text = e.notifier.texts().remove(0);
-    assert!(text.contains("Агент ждёт вашего ответа"), "{text}");
-    assert!(text.contains("«test-item»"), "{text}");
+    assert!(
+        text.contains("An agent is waiting for your answer"),
+        "{text}"
+    );
+    assert!(text.contains("\"test-item\""), "{text}");
     assert!(
         !text.contains("SECRET-LOOKING-COMMAND") && !text.contains("echo"),
         "no command text: {text}"

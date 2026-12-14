@@ -7,7 +7,7 @@
 //! while an agent's request waits for an answer, and, when the key lives in memory only, never without the
 //! user's consent, because the restart locks the vault.
 //!
-//! Texts are constants at the top of the file so that they are easy to extract for translation.
+//! Texts come from the dictionary of the daemon (`crates/i18n`, keys `daemon.updates.*`).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -26,18 +26,28 @@ use crate::integrations::{Fail, FailKind};
 use crate::settings::UpdatePolicy;
 use crate::window::SessionInfo;
 
-/// Why an install cannot start now: requests are waiting.
-pub const TEXT_APPROVALS_PENDING: &str =
-    "Есть неотвеченные запросы агентов. Ответьте на них, обновление начнётся после этого";
-/// Why an install needs the user's word: the restart locks the vault.
-pub const TEXT_CONSENT_REQUIRED: &str = "Пароль хранится только в памяти (срок хранения 0): после обновления брокер перезапустится, хранилище будет заблокировано, пароль придётся ввести снова";
 /// The window was opened by an agent.
-pub const TEXT_AGENT_WINDOW: &str =
-    "Это окно открыл агент, а не вы: здесь обновление отключено. Закройте окно и откройте его сами";
+fn text_agent_window() -> String {
+    i18n::t!("daemon.updates.agentWindow")
+}
+
 /// No updater in this build.
-pub const TEXT_UNAVAILABLE: &str = "Обновления в этой сборке брокера недоступны";
+fn text_unavailable() -> String {
+    i18n::t!("daemon.updates.unavailable")
+}
+
 /// Nothing to install.
-pub const TEXT_NO_UPDATE: &str = "Новой версии нет. Сначала проверьте обновления";
+fn text_no_update() -> String {
+    i18n::t!("daemon.updates.noUpdate")
+}
+
+fn internal_error() -> Resp {
+    err(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "internal",
+        &i18n::t!("daemon.updates.internal"),
+    )
+}
 
 /// State of the update as the window shows it (`state`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -130,12 +140,12 @@ impl Blocked {
         }
     }
 
-    /// The text for the user.
+    /// The text for the user, in the language of the daemon.
     #[must_use]
-    pub fn text(self) -> &'static str {
+    pub fn text(self) -> String {
         match self {
-            Blocked::ApprovalsPending => TEXT_APPROVALS_PENDING,
-            Blocked::ConsentRequired => TEXT_CONSENT_REQUIRED,
+            Blocked::ApprovalsPending => i18n::t!("daemon.updates.approvalsPending"),
+            Blocked::ConsentRequired => i18n::t!("daemon.updates.consentRequired"),
         }
     }
 }
@@ -206,26 +216,18 @@ pub async fn handle(
         return err(
             StatusCode::SERVICE_UNAVAILABLE,
             "unavailable",
-            TEXT_UNAVAILABLE,
+            &text_unavailable(),
         );
     };
     match (method, segs) {
         (&Method::GET, ["update"]) => match view(app).await {
             Some(v) => json_resp(StatusCode::OK, &v),
-            None => err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "internal",
-                "Внутренняя ошибка",
-            ),
+            None => internal_error(),
         },
         (&Method::POST, ["update", "check"]) => match u.check().await {
             Ok(_) => match view(app).await {
                 Some(v) => json_resp(StatusCode::OK, &v),
-                None => err(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "internal",
-                    "Внутренняя ошибка",
-                ),
+                None => internal_error(),
             },
             Err(f) => fail(&f),
         },
@@ -234,7 +236,7 @@ pub async fn handle(
                 return err(
                     StatusCode::FORBIDDEN,
                     "session_opened_by_agent",
-                    TEXT_AGENT_WINDOW,
+                    &text_agent_window(),
                 );
             }
             let body = match read_body(req).await {
@@ -255,10 +257,10 @@ pub async fn handle(
                 }
             };
             if u.status().await.state != UpdateState::Available {
-                return err(StatusCode::CONFLICT, "no_update", TEXT_NO_UPDATE);
+                return err(StatusCode::CONFLICT, "no_update", &text_no_update());
             }
             if let Err(bl) = gate_now(app, b.allow_lock) {
-                return err(StatusCode::CONFLICT, bl.code(), bl.text());
+                return err(StatusCode::CONFLICT, bl.code(), &bl.text());
             }
             match u.apply(b.allow_lock).await {
                 Ok(_) => {
@@ -270,17 +272,17 @@ pub async fn handle(
                         Some(v) => {
                             json_resp(StatusCode::OK, &json!({"result": "started", "update": v}))
                         }
-                        None => err(
-                            StatusCode::INTERNAL_SERVER_ERROR,
-                            "internal",
-                            "Внутренняя ошибка",
-                        ),
+                        None => internal_error(),
                     }
                 }
                 Err(f) => fail(&f),
             }
         }
-        _ => err(StatusCode::NOT_FOUND, "not_found", "Не найдено"),
+        _ => err(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            &i18n::t!("daemon.http.notFound"),
+        ),
     }
 }
 

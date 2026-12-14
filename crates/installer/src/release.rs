@@ -66,7 +66,7 @@ pub fn normalize_sha256(text: &str) -> Result<String, String> {
     if t.len() == 64 && t.bytes().all(|b| b.is_ascii_hexdigit()) {
         Ok(t)
     } else {
-        Err("хэш должен быть записан 64 шестнадцатеричными цифрами (SHA-256)".into())
+        Err(i18n::t!("installer.release.hashFormat"))
     }
 }
 
@@ -147,26 +147,43 @@ fn refuse(kind: RefuseKind, message: impl Into<String>) -> Refuse {
     }
 }
 
-/// Texts of the refusals.
+/// Texts of the refusals (in the language of the process, see `i18n::language`).
 pub mod text {
     /// The signature does not match.
-    pub const BAD_SIGNATURE: &str = "подпись манифеста не подтверждена ключом релизов, встроенным в программу. Проверьте файл по хэшу из объявления о релизе: update --from <файл> --sha256 <хэш>";
+    #[must_use]
+    pub fn bad_signature() -> String {
+        i18n::t!("installer.release.badSignature")
+    }
     /// The signature file is not ed25519.
-    pub const SIGNATURE_FORMAT: &str =
-        "подпись манифеста не в формате ed25519 (64 байта или base64)";
+    #[must_use]
+    pub fn signature_format() -> String {
+        i18n::t!("installer.release.signatureFormat")
+    }
     /// The manifest has expired.
-    pub const EXPIRED: &str =
-        "срок действия манифеста истёк: возможно, подсунут старый файл. Обновление отложено";
+    #[must_use]
+    pub fn expired() -> String {
+        i18n::t!("installer.release.expired")
+    }
     /// The date of the manifest is ahead of the clock.
-    pub const FUTURE: &str = "манифест датирован будущим числом: проверьте часы компьютера";
+    #[must_use]
+    pub fn future() -> String {
+        i18n::t!("installer.release.future")
+    }
     /// An older version.
-    pub const DOWNGRADE: &str =
-        "версия в манифесте старее установленной: защита от отката, обновление не выполняется";
+    #[must_use]
+    pub fn downgrade() -> String {
+        i18n::t!("installer.release.downgrade")
+    }
     /// The size differs.
-    pub const SIZE: &str =
-        "размер файла не совпал с манифестом: файл не запускался и не установлен";
+    #[must_use]
+    pub fn size() -> String {
+        i18n::t!("installer.release.sizeMismatch")
+    }
     /// The hash differs.
-    pub const HASH: &str = "хэш файла не совпал с указанным (или с записанным в подписанном манифесте): файл не запускался и не установлен";
+    #[must_use]
+    pub fn hash() -> String {
+        i18n::t!("installer.release.hashMismatch")
+    }
 }
 
 /// A semantic version `x.y.z[-pre]` with the precedence of semver.
@@ -358,6 +375,11 @@ fn is_time(s: &str) -> bool {
     }
 }
 
+/// "Manifest: {reason}".
+fn manifest_msg(reason: &str) -> String {
+    i18n::t!("installer.release.manifestPrefix", reason = reason)
+}
+
 fn get_time(v: &serde_json::Value, field: &str) -> Result<SystemTime, Refuse> {
     let s = v
         .get(field)
@@ -366,13 +388,19 @@ fn get_time(v: &serde_json::Value, field: &str) -> Result<SystemTime, Refuse> {
         .ok_or_else(|| {
             refuse(
                 RefuseKind::Malformed,
-                format!("манифест: поле {field} не RFC 3339 с часовым поясом"),
+                manifest_msg(&i18n::t!(
+                    "installer.release.manifest.timeFormat",
+                    field = field
+                )),
             )
         })?;
     daemon::clock::parse_rfc3339(s).ok_or_else(|| {
         refuse(
             RefuseKind::Malformed,
-            format!("манифест: поле {field} не разобрать"),
+            manifest_msg(&i18n::t!(
+                "installer.release.manifest.timeUnparsable",
+                field = field
+            )),
         )
     })
 }
@@ -394,26 +422,26 @@ fn plain_name(n: &str) -> bool {
 
 /// Parses a manifest and checks it against schema 1 (`release/verify_manifest.py`, `validate_schema`).
 fn parse_manifest(bytes: &[u8]) -> Result<Manifest, Refuse> {
-    let bad = |m: &str| refuse(RefuseKind::Malformed, format!("манифест: {m}"));
-    let text = std::str::from_utf8(bytes).map_err(|_| bad("не UTF-8"))?;
-    let doc: serde_json::Value = serde_json::from_str(text).map_err(|_| bad("не JSON"))?;
+    let bad = |m: &str| refuse(RefuseKind::Malformed, manifest_msg(m));
+    let text = std::str::from_utf8(bytes)
+        .map_err(|_| bad(&i18n::t!("installer.release.manifest.notUtf8")))?;
+    let doc: serde_json::Value = serde_json::from_str(text)
+        .map_err(|_| bad(&i18n::t!("installer.release.manifest.notJson")))?;
     if !doc.is_object() {
-        return Err(bad("не объект JSON"));
+        return Err(bad(&i18n::t!("installer.release.manifest.notObject")));
     }
     if doc.get("schema").and_then(serde_json::Value::as_u64) != Some(1) {
-        return Err(bad(
-            "неизвестная схема (нужна 1): обновите программу вручную",
-        ));
+        return Err(bad(&i18n::t!("installer.release.manifest.unknownSchema")));
     }
     let version = doc
         .get("version")
         .and_then(|v| v.as_str())
         .and_then(Version::parse)
-        .ok_or_else(|| bad("version не x.y.z"))?;
+        .ok_or_else(|| bad(&i18n::t!("installer.release.manifest.versionFormat")))?;
     let released_at = get_time(&doc, "released_at")?;
     let expires_at = get_time(&doc, "expires_at")?;
     if expires_at <= released_at {
-        return Err(bad("expires_at не позже released_at"));
+        return Err(bad(&i18n::t!("installer.release.manifest.expiresNotLater")));
     }
     let min_version = match doc.get("min_version") {
         None | Some(serde_json::Value::Null) => None,
@@ -421,9 +449,9 @@ fn parse_manifest(bytes: &[u8]) -> Result<Manifest, Refuse> {
             let m = v
                 .as_str()
                 .and_then(Version::parse)
-                .ok_or_else(|| bad("min_version не x.y.z"))?;
+                .ok_or_else(|| bad(&i18n::t!("installer.release.manifest.minVersionFormat")))?;
             if m > version {
-                return Err(bad("min_version выше version"));
+                return Err(bad(&i18n::t!("installer.release.manifest.minVersionAbove")));
             }
             Some(m)
         }
@@ -431,43 +459,43 @@ fn parse_manifest(bytes: &[u8]) -> Result<Manifest, Refuse> {
     let notes = match doc.get("notes") {
         None => String::new(),
         Some(serde_json::Value::String(s)) => s.clone(),
-        Some(_) => return Err(bad("notes не строка")),
+        Some(_) => return Err(bad(&i18n::t!("installer.release.manifest.notesNotString"))),
     };
     let list = doc
         .get("assets")
         .and_then(|a| a.as_array())
         .filter(|a| !a.is_empty())
-        .ok_or_else(|| bad("assets пуст"))?;
+        .ok_or_else(|| bad(&i18n::t!("installer.release.manifest.assetsEmpty")))?;
     let mut assets: Vec<Asset> = Vec::new();
     for a in list {
         let s = |k: &str| a.get(k).and_then(|v| v.as_str()).map(str::to_string);
         let (Some(os), Some(arch), Some(name), Some(url), Some(sha256)) =
             (s("os"), s("arch"), s("name"), s("url"), s("sha256"))
         else {
-            return Err(bad("запись assets неполная"));
+            return Err(bad(&i18n::t!("installer.release.manifest.assetIncomplete")));
         };
         let size = a
             .get("size")
             .and_then(serde_json::Value::as_u64)
             .filter(|n| *n > 0)
-            .ok_or_else(|| bad("size не положительное целое"))?;
+            .ok_or_else(|| bad(&i18n::t!("installer.release.manifest.sizeNotPositive")))?;
         if !["windows", "linux", "macos"].contains(&os.as_str())
             || !["x86_64", "aarch64"].contains(&arch.as_str())
         {
-            return Err(bad("os или arch не из списка"));
+            return Err(bad(&i18n::t!("installer.release.manifest.osArchUnknown")));
         }
         if !plain_name(&name) || !url_ok(&url, &name) {
-            return Err(bad("name или url записи assets неверны"));
+            return Err(bad(&i18n::t!("installer.release.manifest.assetNameOrUrl")));
         }
         if sha256.len() != 64
             || !sha256
                 .bytes()
                 .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
         {
-            return Err(bad("sha256 не 64 строчные шестнадцатеричные цифры"));
+            return Err(bad(&i18n::t!("installer.release.manifest.sha256Format")));
         }
         if assets.iter().any(|x| x.os == os && x.arch == arch) {
-            return Err(bad("две записи assets для одной системы"));
+            return Err(bad(&i18n::t!("installer.release.manifest.assetDuplicate")));
         }
         assets.push(Asset {
             os,
@@ -500,10 +528,13 @@ pub fn verify_manifest(
     now: SystemTime,
 ) -> Result<Manifest, Refuse> {
     if manifest.len() > MAX_MANIFEST_BYTES {
-        return Err(refuse(RefuseKind::Malformed, "манифест слишком большой"));
+        return Err(refuse(
+            RefuseKind::Malformed,
+            i18n::t!("installer.release.manifestTooLarge"),
+        ));
     }
     let sig = decode_signature(signature)
-        .ok_or_else(|| refuse(RefuseKind::Signature, text::SIGNATURE_FORMAT))?;
+        .ok_or_else(|| refuse(RefuseKind::Signature, text::signature_format()))?;
     let signed = keys.iter().any(|k| {
         *k != [0u8; 32]
             && UnparsedPublicKey::new(&ED25519, k)
@@ -511,14 +542,14 @@ pub fn verify_manifest(
                 .is_ok()
     });
     if !signed {
-        return Err(refuse(RefuseKind::Signature, text::BAD_SIGNATURE));
+        return Err(refuse(RefuseKind::Signature, text::bad_signature()));
     }
     let m = parse_manifest(manifest)?;
     if m.released_at > now + CLOCK_SKEW {
-        return Err(refuse(RefuseKind::Future, text::FUTURE));
+        return Err(refuse(RefuseKind::Future, text::future()));
     }
     if m.expires_at <= now {
-        return Err(refuse(RefuseKind::Expired, text::EXPIRED));
+        return Err(refuse(RefuseKind::Expired, text::expired()));
     }
     Ok(m)
 }
@@ -543,7 +574,7 @@ impl Manifest {
     pub fn verdict(&self, installed: &Version) -> Result<Verdict, Refuse> {
         use std::cmp::Ordering::{Equal, Greater, Less};
         match self.version.cmp(installed) {
-            Less => Err(refuse(RefuseKind::Downgrade, text::DOWNGRADE)),
+            Less => Err(refuse(RefuseKind::Downgrade, text::downgrade())),
             Equal => Ok(Verdict::UpToDate),
             Greater => Ok(Verdict::Available {
                 forced: self.min_version.as_ref().is_some_and(|m| installed < m),
@@ -562,7 +593,7 @@ impl Manifest {
             .ok_or_else(|| {
                 refuse(
                     RefuseKind::NoAsset,
-                    format!("в релизе нет файла для {os}/{arch}"),
+                    i18n::t!("installer.release.noAsset", os = os, arch = arch),
                 )
             })
     }
@@ -580,15 +611,24 @@ pub fn platform() -> (&'static str, &'static str) {
 /// [`RefuseKind::FileMismatch`] or an unreadable file.
 pub fn check_asset_file(asset: &Asset, path: &Path) -> Result<(), Refuse> {
     let len = std::fs::metadata(path)
-        .map_err(|_| refuse(RefuseKind::FileMismatch, "файл обновления не читается"))?
+        .map_err(|_| {
+            refuse(
+                RefuseKind::FileMismatch,
+                i18n::t!("installer.release.fileUnreadable"),
+            )
+        })?
         .len();
     if len != asset.size {
-        return Err(refuse(RefuseKind::FileMismatch, text::SIZE));
+        return Err(refuse(RefuseKind::FileMismatch, text::size()));
     }
-    let got = sha256_file(path)
-        .map_err(|_| refuse(RefuseKind::FileMismatch, "файл обновления не читается"))?;
+    let got = sha256_file(path).map_err(|_| {
+        refuse(
+            RefuseKind::FileMismatch,
+            i18n::t!("installer.release.fileUnreadable"),
+        )
+    })?;
     if !constant_eq(&got, &asset.sha256) {
-        return Err(refuse(RefuseKind::FileMismatch, text::HASH));
+        return Err(refuse(RefuseKind::FileMismatch, text::hash()));
     }
     Ok(())
 }
@@ -624,18 +664,17 @@ pub fn trusted_keys() -> Vec<[u8; 32]> {
 /// A message for the user: the file cannot be read or its hash differs. Nothing was started.
 pub fn stage_and_verify(src: &Path, work_dir: &Path, expected: &str) -> Result<PathBuf, String> {
     let dir = work_dir.join(format!("update-{}", std::process::id()));
-    std::fs::create_dir_all(&dir)
-        .map_err(|_| "не удалось подготовить каталог для проверки файла")?;
+    std::fs::create_dir_all(&dir).map_err(|_| i18n::t!("installer.release.stageDirFailed"))?;
     let _ = daemon::sys::restrict_to_owner(&dir, true);
     let copy = dir.join(EXE_NAME);
-    std::fs::copy(src, &copy).map_err(|_| "файл обновления не читается")?;
-    let got = sha256_file(&copy).map_err(|_| "файл обновления не читается")?;
+    std::fs::copy(src, &copy).map_err(|_| i18n::t!("installer.release.fileUnreadable"))?;
+    let got = sha256_file(&copy).map_err(|_| i18n::t!("installer.release.fileUnreadable"))?;
     if !constant_eq(&got, expected) {
         discard(&copy);
-        return Err(text::HASH.into());
+        return Err(text::hash());
     }
     // a downloaded file has no right to run; the copy is checked and private now, so it gets one (to answer `version`)
-    make_runnable(&copy).map_err(|_| "не удалось подготовить файл обновления к запуску")?;
+    make_runnable(&copy).map_err(|_| i18n::t!("installer.release.notRunnable"))?;
     Ok(copy)
 }
 
@@ -897,10 +936,10 @@ mod tests {
         };
         assert!(check_asset_file(&a, &f).is_ok());
         a.size = 11;
-        assert_eq!(check_asset_file(&a, &f).unwrap_err().message, text::SIZE);
+        assert_eq!(check_asset_file(&a, &f).unwrap_err().message, text::size());
         a.size = 10;
         a.sha256 = "00".repeat(32);
-        assert_eq!(check_asset_file(&a, &f).unwrap_err().message, text::HASH);
+        assert_eq!(check_asset_file(&a, &f).unwrap_err().message, text::hash());
     }
 
     #[test]
@@ -926,7 +965,7 @@ mod tests {
         discard(&copy);
         assert!(!copy.exists());
         let err = stage_and_verify(&src, dir.path(), &"00".repeat(32)).unwrap_err();
-        assert!(err.contains("не совпал"), "{err}");
+        assert_eq!(err, text::hash());
         assert!(
             !dir.join(format!("update-{}", std::process::id()))
                 .join(EXE_NAME)

@@ -185,12 +185,12 @@ pub enum Method {
 impl Method {
     /// Short name for the report.
     #[must_use]
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Method::Registry => "запись в реестре",
-            Method::Systemd => "служба systemd пользователя",
-            Method::Xdg => "автозапуск рабочего стола (XDG)",
-            Method::Launchd => "LaunchAgent",
+            Method::Registry => i18n::t!("installer.autostart.method.registry"),
+            Method::Systemd => i18n::t!("installer.autostart.method.systemd"),
+            Method::Xdg => i18n::t!("installer.autostart.method.xdg"),
+            Method::Launchd => i18n::t!("installer.autostart.method.launchd"),
         }
     }
 }
@@ -262,10 +262,10 @@ fn plist_path(cfg: &Config) -> PathBuf {
 #[must_use]
 pub fn location(cfg: &Config, method: Method) -> String {
     match method {
-        Method::Registry => format!(
-            "HKCU\\{} значение {}",
-            cfg.run_key(),
-            crate::config::RUN_VALUE
+        Method::Registry => i18n::t!(
+            "installer.autostart.registryLocation",
+            key = cfg.run_key(),
+            name = crate::config::RUN_VALUE
         ),
         Method::Systemd => unit_path(cfg).display().to_string(),
         Method::Xdg => xdg_path(cfg).display().to_string(),
@@ -332,7 +332,7 @@ pub fn install(cfg: &Config, exe: &Path) -> io::Result<String> {
     let text = wanted_text(cfg, exe, m)?;
     let Some(path) = file_of(cfg, m) else {
         crate::registry::set_run(cfg, &text)?;
-        return Ok("настроен для текущего пользователя".into());
+        return Ok(i18n::t!("installer.autostart.configured"));
     };
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
@@ -349,14 +349,14 @@ pub fn install(cfg: &Config, exe: &Path) -> io::Result<String> {
     if !sandboxed(cfg) && m == Method::Systemd {
         let _ = systemctl(&["daemon-reload"]);
         if !systemctl(&["enable", UNIT_NAME])? {
-            return Err(io::Error::other(
-                "systemctl --user enable не выполнился: служба записана, но не включена",
-            ));
+            return Err(io::Error::other(i18n::t!(
+                "installer.autostart.enableFailed"
+            )));
         }
     }
-    Ok(format!(
-        "настроен для текущего пользователя ({})",
-        m.label()
+    Ok(i18n::t!(
+        "installer.autostart.configuredVia",
+        method = m.label()
     ))
 }
 

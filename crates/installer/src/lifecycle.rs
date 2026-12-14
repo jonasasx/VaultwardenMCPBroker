@@ -79,14 +79,21 @@ impl Report {
     #[must_use]
     pub fn render(&self) -> String {
         let mut s = String::new();
+        let marks = [
+            i18n::t!("installer.mark.done"),
+            i18n::t!("installer.mark.skipped"),
+            i18n::t!("installer.mark.planned"),
+            i18n::t!("installer.mark.failed"),
+        ];
+        let width = marks.iter().map(|m| m.chars().count()).max().unwrap_or(0);
         for st in &self.steps {
-            let mark = match st.status {
-                StepStatus::Done => "[готово]   ",
-                StepStatus::Skipped => "[пропущено]",
-                StepStatus::Planned => "[план]     ",
-                StepStatus::Failed => "[ОШИБКА]   ",
-            };
-            s.push_str(&format!("{mark} {}", st.title));
+            let mark = &marks[match st.status {
+                StepStatus::Done => 0,
+                StepStatus::Skipped => 1,
+                StepStatus::Planned => 2,
+                StepStatus::Failed => 3,
+            }];
+            s.push_str(&format!("{mark:<width$} {}", st.title));
             if !st.detail.is_empty() {
                 s.push_str(&format!(": {}", st.detail));
             }
@@ -202,14 +209,15 @@ pub async fn stop_daemon(cfg: &Config) -> Result<bool, String> {
     if !running(cfg).await {
         return Ok(false);
     }
-    let pid = daemon_pid(cfg).ok_or("не удалось определить процесс брокера")?;
-    let image = daemon::sys::process_image_path(pid).ok_or("процесс брокера не найден")?;
+    let pid = daemon_pid(cfg).ok_or_else(|| i18n::t!("installer.daemon.pidUnknown"))?;
+    let image = daemon::sys::process_image_path(pid)
+        .ok_or_else(|| i18n::t!("installer.daemon.processNotFound"))?;
     let is_broker = image
         .file_name()
         .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(EXE_NAME))
         || image.to_string_lossy().contains(".old-");
     if !is_broker {
-        return Err("файл daemon.json указывает не на брокер; процесс не тронут".into());
+        return Err(i18n::t!("installer.daemon.notBroker"));
     }
     terminate(pid);
     for i in 0..40 {
@@ -223,7 +231,7 @@ pub async fn stop_daemon(cfg: &Config) -> Result<bool, String> {
         let _ = i;
         tokio::time::sleep(Duration::from_millis(150)).await;
     }
-    Err("брокер не остановился".into())
+    Err(i18n::t!("installer.daemon.didNotStop"))
 }
 
 /// Starts the daemon from `exe` and waits until it answers.
@@ -255,9 +263,9 @@ pub async fn start_daemon(cfg: &Config, exe: &Path) -> Result<(), String> {
         cmd.process_group(0);
     }
     cmd.spawn().map_err(|e| {
-        format!(
-            "не удалось запустить: {}",
-            cli::sanitize(&e.to_string(), &cfg.home)
+        i18n::t!(
+            "installer.daemon.startFailed",
+            detail = cli::sanitize(&e.to_string(), &cfg.home)
         )
     })?;
     for _ in 0..80 {
@@ -266,7 +274,7 @@ pub async fn start_daemon(cfg: &Config, exe: &Path) -> Result<(), String> {
         }
         tokio::time::sleep(Duration::from_millis(150)).await;
     }
-    Err("брокер не ответил после запуска".into())
+    Err(i18n::t!("installer.daemon.noAnswerAfterStart"))
 }
 
 // ---------- files ----------
@@ -416,17 +424,13 @@ pub const SHORTCUT_FILE: &str = "Vaultwarden MCP Broker.lnk";
 /// File name of the launcher in the menu of applications.
 #[cfg(not(windows))]
 pub const SHORTCUT_FILE: &str = "vaultwarden-mcp-broker.desktop";
-#[cfg(windows)]
-const SHORTCUT_TITLE: &str = "Ярлык в меню «Пуск»";
-#[cfg(not(windows))]
-const SHORTCUT_TITLE: &str = "Ярлык в меню приложений";
-
-/// Where the user finds the window, for the texts of failures.
-#[cfg(windows)]
-const MENU_HINT: &str = "меню «Пуск» → «Vaultwarden MCP Broker»";
-#[cfg(not(windows))]
-const MENU_HINT: &str =
-    "меню приложений → «Vaultwarden MCP Broker» или команда `vaultwarden-mcp-broker open`";
+fn shortcut_title() -> String {
+    if cfg!(windows) {
+        i18n::t!("installer.shortcut.titleWindows")
+    } else {
+        i18n::t!("installer.shortcut.titleOther")
+    }
+}
 
 /// The shortcut of the user's "Start" menu.
 #[must_use]
@@ -455,7 +459,7 @@ pub fn shortcut_spec(cfg: &Config) -> crate::shortcut::Spec {
         icon: exe.clone(),
         target: exe,
         arguments,
-        description: "Окно управления Vaultwarden MCP Broker".into(),
+        description: i18n::t!("installer.shortcut.description"),
     }
 }
 
@@ -484,24 +488,35 @@ pub fn shortcut_state(cfg: &Config) -> ShortcutState {
 }
 
 fn shortcut_step(cfg: &Config, dry: bool, r: &mut Report) {
-    let t = SHORTCUT_TITLE;
+    let t = shortcut_title();
+    let t = t.as_str();
     if cfg!(target_os = "macos") {
         r.push(
-            "Ярлык",
+            i18n::t!("installer.shortcut.titleMacos"),
             StepStatus::Skipped,
-            "на macOS не создаётся: окно открывает команда `vaultwarden-mcp-broker open`",
+            i18n::t!("installer.shortcut.macosNone"),
         );
         return;
     }
     let state = shortcut_state(cfg);
     if state == ShortcutState::Current {
-        r.push(t, StepStatus::Skipped, "уже есть");
+        r.push(
+            t,
+            StepStatus::Skipped,
+            i18n::t!("installer.shortcut.exists"),
+        );
         return;
     }
     let (plan, done) = if state == ShortcutState::Missing {
-        ("создать", "создан")
+        (
+            i18n::t!("installer.shortcut.planCreate"),
+            i18n::t!("installer.shortcut.created"),
+        )
     } else {
-        ("обновить", "обновлён")
+        (
+            i18n::t!("installer.shortcut.planUpdate"),
+            i18n::t!("installer.shortcut.updated"),
+        )
     };
     if dry {
         r.push(t, StepStatus::Planned, plan);
@@ -522,15 +537,24 @@ pub fn ensure_shortcut(cfg: &Config, dry_run: bool) -> Report {
 }
 
 fn shortcut_removal_step(cfg: &Config, dry: bool, r: &mut Report) {
-    let t = SHORTCUT_TITLE;
+    let t = shortcut_title();
+    let t = t.as_str();
     let path = shortcut_path(cfg);
     if !path.exists() {
-        r.push(t, StepStatus::Skipped, "его нет");
+        r.push(
+            t,
+            StepStatus::Skipped,
+            i18n::t!("installer.shortcut.missing"),
+        );
     } else if dry {
-        r.push(t, StepStatus::Planned, "удалить");
+        r.push(
+            t,
+            StepStatus::Planned,
+            i18n::t!("installer.shortcut.planRemove"),
+        );
     } else {
         match std::fs::remove_file(&path) {
-            Ok(()) => r.push(t, StepStatus::Done, "удалён"),
+            Ok(()) => r.push(t, StepStatus::Done, i18n::t!("installer.shortcut.removed")),
             Err(e) => r.push(t, StepStatus::Failed, io_text(cfg, &e)),
         }
     }
@@ -538,20 +562,30 @@ fn shortcut_removal_step(cfg: &Config, dry: bool, r: &mut Report) {
 
 // ---------- setup / update ----------
 
-/// The text of the "Запуск брокера" step after a start: what is true of the vault after a restart.
-fn start_detail(restarted: bool, unlocked: Option<bool>) -> &'static str {
+/// The title of the step that refuses to restart the broker now (the command tells what to do next).
+#[must_use]
+pub fn restart_deferred_title() -> String {
+    i18n::t!("installer.step.restartDeferred")
+}
+
+/// The title of the step "Starting the broker".
+fn start_title() -> String {
+    i18n::t!("installer.step.startBroker")
+}
+
+/// The text of the "Starting the broker" step after a start: what is true of the vault after a restart.
+fn start_detail(restarted: bool, unlocked: Option<bool>) -> String {
     match (restarted, unlocked) {
-        (false, _) => "запущен",
-        (true, Some(true)) => "перезапущен, сохранённый ключ восстановлен без пароля",
-        (true, Some(false)) => {
-            "перезапущен, хранилище заблокировано: пароль нужно ввести в окне управления"
-        }
-        (true, None) => "перезапущен",
+        (false, _) => i18n::t!("installer.start.started"),
+        (true, Some(true)) => i18n::t!("installer.start.restartedKeyRestored"),
+        (true, Some(false)) => i18n::t!("installer.start.restartedLocked"),
+        (true, None) => i18n::t!("installer.start.restarted"),
     }
 }
 
 fn status_args(cfg: &Config) -> Vec<String> {
-    let mut args = vec!["status".to_string()];
+    // the answer is read by the program, in English whatever the language of the user is
+    let mut args = vec!["status".to_string(), "--lang".into(), "en".into()];
     if cfg.data_dir_overridden {
         args.push("--data-dir".into());
         args.push(cfg.data.dir.display().to_string());
@@ -563,17 +597,18 @@ fn status_args(cfg: &Config) -> Vec<String> {
 /// daemon's own image is served), and the program reports the version it was expected to.
 async fn healthy(cfg: &Config, exe: &Path, expected: &str) -> Result<(), String> {
     if !running(cfg).await {
-        return Err("брокер не отвечает после запуска".into());
+        return Err(i18n::t!("installer.start.noAnswer"));
     }
     let ok = cli::run(exe, &status_args(cfg), Duration::from_secs(20)).is_ok_and(|o| o.success());
     if !ok {
-        return Err("брокер запущен, но не отвечает на команду status".into());
+        return Err(i18n::t!("installer.start.statusFailed"));
     }
     match program_version(exe) {
         Some(v) if v == expected => Ok(()),
-        other => Err(format!(
-            "программа сообщает версию {}, ожидалась {expected}",
-            other.unwrap_or_default()
+        other => Err(i18n::t!(
+            "installer.start.wrongVersion",
+            found = other.unwrap_or_default(),
+            expected = expected
         )),
     }
 }
@@ -586,10 +621,9 @@ async fn gate_refusal(cfg: &Config, g: GateOpts) -> Option<String> {
             .err()
             .map(|b| b.text().to_string()),
         // alive but it does not serve this program (another image): its state is unknown
-        Ok(Err(daemon::CallError::Daemon(_))) if !g.allow_lock => Some(
-            "не удалось узнать, ждут ли ответа запросы агентов и хранится ли пароль; для продолжения добавьте --yes"
-                .into(),
-        ),
+        Ok(Err(daemon::CallError::Daemon(_))) if !g.allow_lock => {
+            Some(i18n::t!("installer.gate.unknownState"))
+        }
         _ => None,
     }
 }
@@ -602,9 +636,13 @@ fn vault_unlocked(cfg: &Config, exe: &Path) -> Option<bool> {
     if !o.success() {
         return None;
     }
-    if o.stdout.contains("Хранилище: разблокировано") {
+    // the English lines of `status` (asked with `--lang en`, see `status_args`)
+    let unlocked = i18n::tl!(i18n::Lang::En, "cli.status.unlockedUntil", time = "");
+    let unlocked = unlocked.split('{').next().unwrap_or_default().trim_end();
+    let locked = i18n::tl!(i18n::Lang::En, "cli.status.locked");
+    if o.stdout.contains(unlocked) {
         Some(true)
-    } else if o.stdout.contains("Хранилище: заблокировано") {
+    } else if o.stdout.contains(locked.as_str()) {
         Some(false)
     } else {
         None
@@ -618,7 +656,7 @@ pub async fn setup(cfg: &Config, o: &SetupOpts) -> Report {
     let mut staged: Option<PathBuf> = None;
     if let Some(src) = &o.source {
         let verified = match &o.expected_sha256 {
-            None => Err("не указан хэш файла или подписанный манифест: неподписанный файл не запускается и не ставится".to_string()),
+            None => Err(i18n::t!("installer.setup.noHash")),
             Some(h) => crate::release::stage_and_verify(src, &cfg.data.dir, h),
         };
         match verified {
@@ -628,7 +666,11 @@ pub async fn setup(cfg: &Config, o: &SetupOpts) -> Report {
             }
             Err(why) => {
                 let mut r = Report::default();
-                r.push("Проверка файла обновления", StepStatus::Failed, why);
+                r.push(
+                    i18n::t!("installer.step.verifyFile"),
+                    StepStatus::Failed,
+                    why,
+                );
                 return r;
             }
         }
@@ -648,9 +690,9 @@ pub async fn setup(cfg: &Config, o: &SetupOpts) -> Report {
 /// Remembers how an update or a rollback ended, for the window and for the next automatic check.
 fn finish_record(cfg: &Config, o: &SetupOpts, source: &str, rep: &Report) {
     let how = match source {
-        "auto" => "автоматически",
-        "rollback" => "откат",
-        _ => "вручную",
+        "auto" => i18n::t!("installer.how.auto"),
+        "rollback" => i18n::t!("installer.how.rollback"),
+        _ => i18n::t!("installer.how.manual"),
     };
     update::update_state(cfg, |s| {
         s.applying_since = None;
@@ -668,10 +710,18 @@ fn finish_record(cfg: &Config, o: &SetupOpts, source: &str, rep: &Report) {
         let (outcome, detail) = if rep.rolled_back {
             (
                 "rolled_back",
-                format!("Версия {to} не запустилась ({failed}); возвращена версия {from}"),
+                i18n::t!(
+                    "installer.record.rolledBack",
+                    to = to,
+                    failed = failed,
+                    from = from
+                ),
             )
         } else if rep.ok() {
-            ("applied", format!("Версия {from} заменена на {to} ({how})"))
+            (
+                "applied",
+                i18n::t!("installer.record.applied", from = from, to = to, how = how),
+            )
         } else {
             ("failed", failed)
         };
@@ -717,15 +767,21 @@ fn finish_backup(cfg: &Config, old: &Path, version: Option<&str>) {
 /// The new program did not start: stops whatever runs, puts the old file back and starts the daemon from it.
 async fn roll_back(cfg: &Config, dst: &Path, old: &Path) -> Result<(), String> {
     let _ = stop_daemon(cfg).await;
-    let dir = dst.parent().ok_or("не найден каталог программы")?;
+    let dir = dst
+        .parent()
+        .ok_or_else(|| i18n::t!("installer.rollback.noDir"))?;
     let stamp = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis());
     // the name keeps the `.old-<digits>` form that the daemon accepts for a client of an outdated image
     let failed = dir.join(format!("{EXE_NAME}.old-{stamp}9"));
     let _ = std::fs::rename(dst, &failed);
-    std::fs::rename(old, dst)
-        .map_err(|e| format!("не удалось вернуть прежний файл: {}", io_text(cfg, &e)))?;
+    std::fs::rename(old, dst).map_err(|e| {
+        i18n::t!(
+            "installer.rollback.restoreFailed",
+            detail = io_text(cfg, &e)
+        )
+    })?;
     let _ = std::fs::remove_file(&failed);
     start_daemon(cfg, dst).await
 }
@@ -737,9 +793,9 @@ pub async fn rollback(cfg: &Config, dry_run: bool, allow_lock: bool) -> Report {
     let Some(prev) = st.previous.filter(|_| file.is_file()) else {
         let mut r = Report::default();
         r.push(
-            "Откат",
+            i18n::t!("installer.step.rollback"),
             StepStatus::Failed,
-            "прежней версии нет: обновления ещё не было или файл удалён",
+            i18n::t!("installer.rollback.noPrevious"),
         );
         return r;
     };
@@ -768,9 +824,9 @@ async fn setup_checked(cfg: &Config, o: &SetupOpts) -> Report {
             Some(v) => v,
             None => {
                 r.push(
-                    "Проверка файла обновления",
+                    i18n::t!("installer.step.verifyFile"),
                     StepStatus::Failed,
-                    "файл не отвечает на команду version: это не брокер или файл повреждён",
+                    i18n::t!("installer.setup.noVersion"),
                 );
                 return r;
             }
@@ -782,9 +838,13 @@ async fn setup_checked(cfg: &Config, o: &SetupOpts) -> Report {
         && *ev != src_version
     {
         r.push(
-            "Проверка файла обновления",
+            i18n::t!("installer.step.verifyFile"),
             StepStatus::Failed,
-            format!("файл сообщает версию {src_version}, а в подписанном манифесте указана {ev}"),
+            i18n::t!(
+                "installer.setup.versionMismatch",
+                found = src_version,
+                expected = ev
+            ),
         );
         return r;
     }
@@ -793,18 +853,18 @@ async fn setup_checked(cfg: &Config, o: &SetupOpts) -> Report {
     let mut backup: Option<PathBuf> = None;
     let mut replaced_version: Option<String> = None;
     let mut changed = false;
-    let title = format!("Программа в {}", cfg.install_dir.display());
+    let title = i18n::t!("installer.step.program", dir = cfg.install_dir.display());
     if daemon::sys::same_path(&src, &dst) {
         r.push(
             &title,
             StepStatus::Skipped,
-            format!("уже установлена, версия {src_version}"),
+            i18n::t!("installer.setup.alreadyInstalled", version = src_version),
         );
     } else if dst.exists() && sha256(&src) == sha256(&dst) {
         r.push(
             &title,
             StepStatus::Skipped,
-            format!("файл актуален, версия {src_version}"),
+            i18n::t!("installer.setup.upToDate", version = src_version),
         );
     } else {
         let installed = dst
@@ -817,35 +877,49 @@ async fn setup_checked(cfg: &Config, o: &SetupOpts) -> Report {
             let iv = installed.unwrap_or_default();
             if o.source.is_some() {
                 r.push(
-                    "Обновление",
+                    i18n::t!("installer.step.update"),
                     StepStatus::Failed,
-                    format!("версия файла {src_version} старее установленной {iv}; для замены добавьте --force"),
+                    i18n::t!(
+                        "installer.setup.olderThanInstalled",
+                        version = src_version,
+                        installed = iv
+                    ),
                 );
                 return r;
             }
             r.push(
                 &title,
                 StepStatus::Skipped,
-                format!("установлена более новая версия {iv}; запущенный файл ({src_version}) не копируется"),
+                i18n::t!(
+                    "installer.setup.newerInstalled",
+                    installed = iv,
+                    version = src_version
+                ),
             );
         } else {
             let what = match &installed {
-                Some(iv) if !iv.is_empty() => format!("обновление {iv} → {src_version}"),
-                Some(_) => format!("замена файла, версия {src_version}"),
-                None => format!("новая установка, версия {src_version}"),
+                Some(iv) if !iv.is_empty() => {
+                    i18n::t!("installer.setup.whatUpdate", from = iv, to = src_version)
+                }
+                Some(_) => i18n::t!("installer.setup.whatReplace", version = src_version),
+                None => i18n::t!("installer.setup.whatFresh", version = src_version),
             };
             if dry {
                 r.push(
                     &title,
                     StepStatus::Planned,
-                    format!("скопировать {} ({what})", src.display()),
+                    i18n::t!(
+                        "installer.setup.planCopy",
+                        path = src.display(),
+                        what = what
+                    ),
                 );
                 changed = true;
             } else {
                 if let Some(g) = o.gate
                     && let Some(why) = gate_refusal(cfg, g).await
                 {
-                    r.push("Перезапуск брокера отложен", StepStatus::Failed, why);
+                    r.push(restart_deferred_title(), StepStatus::Failed, why);
                     return r;
                 }
                 r.attempted = true;
@@ -862,7 +936,7 @@ async fn setup_checked(cfg: &Config, o: &SetupOpts) -> Report {
                         r.push(
                             &title,
                             StepStatus::Failed,
-                            format!("не удалось скопировать: {}", io_text(cfg, &e)),
+                            i18n::t!("installer.setup.copyFailed", detail = io_text(cfg, &e)),
                         );
                         return r;
                     }
@@ -872,19 +946,24 @@ async fn setup_checked(cfg: &Config, o: &SetupOpts) -> Report {
     }
 
     // 2. the daemon runs from the installed program
-    let t = "Запуск брокера";
+    let start = start_title();
+    let t = start.as_str();
     let is_up = running(cfg).await;
     let from_here = is_up
         && daemon_pid(cfg)
             .and_then(daemon::sys::process_image_path)
             .is_some_and(|p| daemon::sys::same_path(&p, &dst));
     if is_up && from_here && !changed {
-        r.push(t, StepStatus::Skipped, "уже работает");
+        r.push(
+            t,
+            StepStatus::Skipped,
+            i18n::t!("installer.start.alreadyRunning"),
+        );
     } else if dry {
         let why = if is_up {
-            "перезапустить из установленного файла"
+            i18n::t!("installer.start.planRestart")
         } else {
-            "запустить"
+            i18n::t!("installer.start.planStart")
         };
         r.push(t, StepStatus::Planned, why);
     } else {
@@ -916,22 +995,16 @@ async fn setup_checked(cfg: &Config, o: &SetupOpts) -> Report {
             Err(e) => {
                 r.push(t, StepStatus::Failed, e);
                 if let Some(old) = &backup {
-                    let t2 = "Откат на прежнюю версию";
+                    let t2 = i18n::t!("installer.step.rollbackToPrevious");
                     match roll_back(cfg, &dst, old).await {
                         Ok(()) => {
                             r.rolled_back = true;
-                            r.push(
-                                t2,
-                                StepStatus::Done,
-                                "прежний файл возвращён, брокер запущен из него",
-                            );
+                            r.push(&t2, StepStatus::Done, i18n::t!("installer.rollback.done"));
                         }
                         Err(e2) => r.push(
-                            t2,
+                            &t2,
                             StepStatus::Failed,
-                            format!(
-                                "{e2}. Установите программу заново: vaultwarden-mcp-broker setup"
-                            ),
+                            i18n::t!("installer.rollback.reinstall", detail = e2),
                         ),
                     }
                     return r;
@@ -941,9 +1014,14 @@ async fn setup_checked(cfg: &Config, o: &SetupOpts) -> Report {
     }
 
     // 3. autostart
-    let t = "Автозапуск при входе в систему";
+    let t = i18n::t!("installer.step.autostart");
+    let t = t.as_str();
     if autostart::is_current(cfg, &dst) {
-        r.push(t, StepStatus::Skipped, "уже настроен");
+        r.push(
+            t,
+            StepStatus::Skipped,
+            i18n::t!("installer.autostart.already"),
+        );
     } else if dry {
         let m = autostart::method(cfg);
         r.push(
@@ -961,7 +1039,8 @@ async fn setup_checked(cfg: &Config, o: &SetupOpts) -> Report {
     // 4. the uninstall entry ("Installed apps" of Windows)
     #[cfg(windows)]
     {
-        let t = "Запись в «Установленных приложениях»";
+        let t = i18n::t!("installer.step.uninstallEntry");
+        let t = t.as_str();
         let cur = registry::get_uninstall(cfg);
         let final_version = if changed {
             src_version.clone()
@@ -972,14 +1051,19 @@ async fn setup_checked(cfg: &Config, o: &SetupOpts) -> Report {
             c.version == final_version && c.location == cfg.install_dir.display().to_string()
         });
         if same {
-            r.push(t, StepStatus::Skipped, "уже есть");
+            r.push(
+                t,
+                StepStatus::Skipped,
+                i18n::t!("installer.uninstallEntry.exists"),
+            );
         } else if dry {
             r.push(
                 t,
                 StepStatus::Planned,
-                format!(
-                    "записать в HKCU\\{} (версия {final_version})",
-                    cfg.uninstall_key()
+                i18n::t!(
+                    "installer.uninstallEntry.planWrite",
+                    key = cfg.uninstall_key(),
+                    version = final_version
                 ),
             );
         } else {
@@ -995,7 +1079,7 @@ async fn setup_checked(cfg: &Config, o: &SetupOpts) -> Report {
                 Ok(()) => r.push(
                     t,
                     StepStatus::Done,
-                    "программу можно удалить в параметрах Windows",
+                    i18n::t!("installer.uninstallEntry.done"),
                 ),
                 Err(e) => r.push(t, StepStatus::Failed, io_text(cfg, &e)),
             }
@@ -1008,22 +1092,24 @@ async fn setup_checked(cfg: &Config, o: &SetupOpts) -> Report {
     // 6. agents
     if o.no_agents {
         r.push(
-            "Подключение агентов",
+            i18n::t!("installer.step.connectAgents"),
             StepStatus::Skipped,
-            "отключено флагом --no-agents",
+            i18n::t!("installer.agentStep.disabledByFlag"),
         );
     } else {
         for id in AgentId::ALL {
-            let t = format!("Подключение: {}", id.display());
+            let t = i18n::t!("installer.step.connect", agent = id.display());
             match agents::connect(cfg, id, &dst, dry) {
-                Ok(d) if d.outcome == Outcome::Already => {
-                    r.push(&t, StepStatus::Skipped, "уже подключён")
-                }
+                Ok(d) if d.outcome == Outcome::Already => r.push(
+                    &t,
+                    StepStatus::Skipped,
+                    i18n::t!("installer.agentStep.alreadyConnected"),
+                ),
                 Ok(d) => {
                     let what = if d.outcome == Outcome::Repaired {
-                        "запись обновлена"
+                        i18n::t!("installer.agentStep.entryUpdated")
                     } else {
-                        "подключён"
+                        i18n::t!("installer.agentStep.connected")
                     };
                     if dry {
                         r.push(&t, StepStatus::Planned, d.commands.join(" ; "));
@@ -1031,9 +1117,11 @@ async fn setup_checked(cfg: &Config, o: &SetupOpts) -> Report {
                         r.push(&t, StepStatus::Done, what);
                     }
                 }
-                Err(AgentError::NotInstalled) => {
-                    r.push(&t, StepStatus::Skipped, "не установлен на этом компьютере")
-                }
+                Err(AgentError::NotInstalled) => r.push(
+                    &t,
+                    StepStatus::Skipped,
+                    i18n::t!("installer.agentStep.notInstalled"),
+                ),
                 Err(e) => r.push(&t, StepStatus::Failed, e.to_string()),
             }
         }
@@ -1041,31 +1129,41 @@ async fn setup_checked(cfg: &Config, o: &SetupOpts) -> Report {
     }
 
     // 7. the window
-    let t = "Окно управления";
+    let t = i18n::t!("installer.step.window");
+    let t = t.as_str();
     // a development build can have the address printed instead of a browser (tests); a release build cannot
     let no_browser = cfg!(any(test, feature = "dev-env"))
         && std::env::var_os("VW_MCP_BROKER_NO_BROWSER").is_some_and(|v| !v.is_empty());
     // no screen (an SSH session, a server): nothing to open, the next step is in the terminal
     let headless = daemon::settings::headless_mode_in(&cfg.data.settings()).resolve();
     if o.no_open {
-        r.push(t, StepStatus::Skipped, "не открывается (--no-open)");
+        r.push(t, StepStatus::Skipped, i18n::t!("installer.window.noOpen"));
     } else if headless {
         r.push(
             t,
             StepStatus::Skipped,
-            "на этой машине нет экрана: окно не открывается. Следующий шаг: `vaultwarden-mcp-broker unlock` в терминале",
+            i18n::t!("installer.window.headless"),
         );
     } else if dry {
-        r.push(t, StepStatus::Planned, "открыть в браузере");
+        r.push(
+            t,
+            StepStatus::Planned,
+            i18n::t!("installer.window.planOpen"),
+        );
     } else if r
         .steps
         .iter()
-        .any(|s| s.title == "Запуск брокера" && s.status == StepStatus::Failed)
+        .any(|s| s.title == start && s.status == StepStatus::Failed)
     {
-        r.push(t, StepStatus::Skipped, "брокер не запущен");
+        r.push(
+            t,
+            StepStatus::Skipped,
+            i18n::t!("installer.window.brokerNotRunning"),
+        );
     } else {
         // the installed program asks its daemon: only a client of the same image is served
-        let mut args = vec!["open".to_string()];
+        // (`--lang en`: the answer is read by this program, see below)
+        let mut args = vec!["open".to_string(), "--lang".into(), "en".into()];
         if no_browser {
             args.push("--no-browser".into());
         }
@@ -1079,27 +1177,41 @@ async fn setup_checked(cfg: &Config, o: &SetupOpts) -> Report {
                     r.push(
                         t,
                         StepStatus::Skipped,
-                        "браузер отключён переменной VW_MCP_BROKER_NO_BROWSER",
+                        i18n::t!("installer.window.browserDisabled"),
                     );
                     r.window_url = Some(out.stdout.trim().to_string());
                 } else {
-                    r.push(t, StepStatus::Done, "открыто в браузере");
+                    r.push(t, StepStatus::Done, i18n::t!("installer.window.opened"));
                 }
             }
-            Ok(out) if out.stderr.contains("Окно нужно открыть самому") => r
-                .push(
-                    t,
-                    StepStatus::Failed,
-                    format!("Окно нужно открыть самому: {MENU_HINT}"),
+            Ok(out) if out.stderr.contains(window_forbidden_en().as_str()) => r.push(
+                t,
+                StepStatus::Failed,
+                i18n::t!(
+                    "installer.window.openYourself",
+                    menu = daemon::proto::menu_path()
                 ),
+            ),
             _ => r.push(
                 t,
                 StepStatus::Failed,
-                format!("брокер не ответил; откройте окно: {MENU_HINT}"),
+                i18n::t!(
+                    "installer.window.noAnswer",
+                    menu = daemon::proto::menu_path()
+                ),
             ),
         }
     }
     r
+}
+
+/// What `open` says in English when an agent started it (the installer asks it with `--lang en`).
+fn window_forbidden_en() -> String {
+    if cfg!(windows) {
+        i18n::tl!(i18n::Lang::En, "daemon.proto.windowForbiddenWindows")
+    } else {
+        i18n::tl!(i18n::Lang::En, "daemon.proto.windowForbiddenOther")
+    }
 }
 
 // ---------- uninstall ----------
@@ -1175,7 +1287,10 @@ fn schedule_removal(_: &Path) -> bool {
 fn remove_program_files(cfg: &Config) -> (StepStatus, String) {
     let dir = &cfg.install_dir;
     if !dir.exists() {
-        return (StepStatus::Skipped, "файлов уже нет".into());
+        return (
+            StepStatus::Skipped,
+            i18n::t!("installer.remove.alreadyGone"),
+        );
     }
     let mut stuck = false;
     if let Ok(rd) = std::fs::read_dir(dir) {
@@ -1190,27 +1305,21 @@ fn remove_program_files(cfg: &Config) -> (StepStatus, String) {
     }
     if !stuck && cfg.install_dir_is_shared() {
         // ~/.local/bin belongs to the user: only the program goes
-        return (StepStatus::Done, "программа удалена".into());
-    }
-    if !stuck && std::fs::remove_dir(dir).is_ok() {
-        return (StepStatus::Done, "файлы удалены".into());
-    }
-    if !stuck && std::fs::read_dir(dir).is_ok_and(|mut r| r.next().is_some()) {
         return (
             StepStatus::Done,
-            "программа удалена; в каталоге остались чужие файлы, он не тронут".into(),
+            i18n::t!("installer.remove.programRemoved"),
         );
     }
+    if !stuck && std::fs::remove_dir(dir).is_ok() {
+        return (StepStatus::Done, i18n::t!("installer.remove.filesRemoved"));
+    }
+    if !stuck && std::fs::read_dir(dir).is_ok_and(|mut r| r.next().is_some()) {
+        return (StepStatus::Done, i18n::t!("installer.remove.foreignFiles"));
+    }
     if schedule_removal(dir) {
-        (
-            StepStatus::Done,
-            "файлы будут удалены через несколько секунд, после завершения этой программы".into(),
-        )
+        (StepStatus::Done, i18n::t!("installer.remove.scheduled"))
     } else {
-        (
-            StepStatus::Failed,
-            "не удалось удалить файлы программы: удалите каталог вручную".into(),
-        )
+        (StepStatus::Failed, i18n::t!("installer.remove.failed"))
     }
 }
 
@@ -1252,13 +1361,10 @@ fn purge_data(cfg: &Config) -> (StepStatus, String) {
     match std::fs::remove_dir(dir) {
         Ok(()) => (
             StepStatus::Done,
-            format!("удалены данные и сохранённый ключ ({})", dir.display()),
+            i18n::t!("installer.purge.done", dir = dir.display()),
         ),
-        Err(_) if !dir.exists() => (StepStatus::Skipped, "данных нет".into()),
-        Err(_) => (
-            StepStatus::Done,
-            "данные брокера удалены; в каталоге остались чужие файлы, он не тронут".into(),
-        ),
+        Err(_) if !dir.exists() => (StepStatus::Skipped, i18n::t!("installer.purge.none")),
+        Err(_) => (StepStatus::Done, i18n::t!("installer.purge.foreignFiles")),
     }
 }
 
@@ -1269,40 +1375,49 @@ pub async fn uninstall(cfg: &Config, o: &UninstallOpts) -> Report {
     let exe = cfg.exe_path();
 
     for id in wrap::wrapped_ids(cfg) {
-        let t = format!("Возврат исходной записи: {id}");
+        let t = i18n::t!("installer.step.restoreEntry", id = id);
         match wrap::unwrap(cfg, &id, &exe, dry) {
-            Ok(d) if dry => r.push(&t, StepStatus::Planned, d.commands.join(" ; ")),
-            Ok(_) => r.push(&t, StepStatus::Done, "запись возвращена в исходный вид"),
-            Err(e) => r.push(&t, StepStatus::Failed, e.to_string()),
-        }
-    }
-    for id in AgentId::ALL {
-        let t = format!("Отключение: {}", id.display());
-        match disconnect(cfg, id, dry) {
-            Ok(d) if d.outcome == Outcome::Already => {
-                r.push(&t, StepStatus::Skipped, "не был подключён")
-            }
             Ok(d) if dry => r.push(&t, StepStatus::Planned, d.commands.join(" ; ")),
             Ok(_) => r.push(
                 &t,
                 StepStatus::Done,
-                "запись vaultwarden-mcp-broker удалена",
+                i18n::t!("installer.uninstall.entryRestored"),
             ),
-            Err(AgentError::NotInstalled) => {
-                r.push(&t, StepStatus::Skipped, "не установлен на этом компьютере")
-            }
+            Err(e) => r.push(&t, StepStatus::Failed, e.to_string()),
+        }
+    }
+    for id in AgentId::ALL {
+        let t = i18n::t!("installer.step.disconnect", agent = id.display());
+        match disconnect(cfg, id, dry) {
+            Ok(d) if d.outcome == Outcome::Already => r.push(
+                &t,
+                StepStatus::Skipped,
+                i18n::t!("installer.uninstall.wasNotConnected"),
+            ),
+            Ok(d) if dry => r.push(&t, StepStatus::Planned, d.commands.join(" ; ")),
+            Ok(_) => r.push(
+                &t,
+                StepStatus::Done,
+                i18n::t!("installer.uninstall.entryRemoved"),
+            ),
+            Err(AgentError::NotInstalled) => r.push(
+                &t,
+                StepStatus::Skipped,
+                i18n::t!("installer.agentStep.notInstalled"),
+            ),
             Err(e) => r.push(&t, StepStatus::Failed, e.to_string()),
         }
     }
     let hub = hub::status(cfg, &cfg.exe_path());
     if hub.installed && hub.link != hub::HubLink::NotListed {
         r.push(
-            "Отключение: Agent Hub",
+            i18n::t!("installer.step.disconnectHub"),
             StepStatus::Skipped,
-            "удалите сервер vaultwarden-mcp-broker в реестре хаба (mcp_remove или страница MCP): брокер его не трогает",
+            i18n::t!("installer.uninstall.hubManual"),
         );
     }
-    let t = "Остановка брокера";
+    let t = i18n::t!("installer.step.stopBroker");
+    let t = t.as_str();
     if dry {
         let up = running(cfg).await;
         r.push(
@@ -1313,20 +1428,25 @@ pub async fn uninstall(cfg: &Config, o: &UninstallOpts) -> Report {
                 StepStatus::Skipped
             },
             if up {
-                "остановить"
+                i18n::t!("installer.uninstall.planStop")
             } else {
-                "не запущен"
+                i18n::t!("installer.uninstall.notRunning")
             },
         );
     } else {
         match stop_daemon(cfg).await {
-            Ok(true) => r.push(t, StepStatus::Done, "остановлен"),
-            Ok(false) => r.push(t, StepStatus::Skipped, "не был запущен"),
+            Ok(true) => r.push(t, StepStatus::Done, i18n::t!("installer.uninstall.stopped")),
+            Ok(false) => r.push(
+                t,
+                StepStatus::Skipped,
+                i18n::t!("installer.uninstall.wasNotRunning"),
+            ),
             Err(e) => r.push(t, StepStatus::Failed, e),
         }
     }
 
-    let t = "Автозапуск";
+    let t = i18n::t!("installer.step.autostartRemove");
+    let t = t.as_str();
     if dry {
         let has = autostart::is_present(cfg);
         r.push(
@@ -1337,22 +1457,31 @@ pub async fn uninstall(cfg: &Config, o: &UninstallOpts) -> Report {
                 StepStatus::Skipped
             },
             if has {
-                "убрать автозапуск"
+                i18n::t!("installer.uninstall.planRemoveAutostart")
             } else {
-                "не был настроен"
+                i18n::t!("installer.uninstall.autostartWasNotSet")
             },
         );
     } else {
         match autostart::remove(cfg) {
-            Ok(true) => r.push(t, StepStatus::Done, "снят"),
-            Ok(false) => r.push(t, StepStatus::Skipped, "не был настроен"),
+            Ok(true) => r.push(
+                t,
+                StepStatus::Done,
+                i18n::t!("installer.uninstall.autostartRemoved"),
+            ),
+            Ok(false) => r.push(
+                t,
+                StepStatus::Skipped,
+                i18n::t!("installer.uninstall.autostartWasNotSet"),
+            ),
             Err(e) => r.push(t, StepStatus::Failed, io_text(cfg, &e)),
         }
     }
 
     #[cfg(windows)]
     {
-        let t = "Запись в «Установленных приложениях»";
+        let t = i18n::t!("installer.step.uninstallEntry");
+        let t = t.as_str();
         if dry {
             let has = registry::get_uninstall(cfg).is_some();
             r.push(
@@ -1362,12 +1491,24 @@ pub async fn uninstall(cfg: &Config, o: &UninstallOpts) -> Report {
                 } else {
                     StepStatus::Skipped
                 },
-                if has { "удалить" } else { "её нет" },
+                if has {
+                    i18n::t!("installer.uninstall.planRemoveEntry")
+                } else {
+                    i18n::t!("installer.uninstall.entryNone")
+                },
             );
         } else {
             match registry::remove_uninstall(cfg) {
-                Ok(true) => r.push(t, StepStatus::Done, "удалена"),
-                Ok(false) => r.push(t, StepStatus::Skipped, "её не было"),
+                Ok(true) => r.push(
+                    t,
+                    StepStatus::Done,
+                    i18n::t!("installer.uninstall.entryDeleted"),
+                ),
+                Ok(false) => r.push(
+                    t,
+                    StepStatus::Skipped,
+                    i18n::t!("installer.uninstall.entryWasNone"),
+                ),
                 Err(e) => r.push(t, StepStatus::Failed, io_text(cfg, &e)),
             }
         }
@@ -1375,15 +1516,22 @@ pub async fn uninstall(cfg: &Config, o: &UninstallOpts) -> Report {
 
     shortcut_removal_step(cfg, dry, &mut r);
 
-    let t = "Файлы программы";
+    let t = i18n::t!("installer.step.programFiles");
+    let t = t.as_str();
     if dry {
         r.push(
             t,
             StepStatus::Planned,
             if cfg.install_dir_is_shared() {
-                format!("удалить {}", cfg.exe_path().display())
+                i18n::t!(
+                    "installer.uninstall.planDelete",
+                    path = cfg.exe_path().display()
+                )
             } else {
-                format!("удалить {}", cfg.install_dir.display())
+                i18n::t!(
+                    "installer.uninstall.planDelete",
+                    path = cfg.install_dir.display()
+                )
             },
         );
     } else {
@@ -1391,15 +1539,16 @@ pub async fn uninstall(cfg: &Config, o: &UninstallOpts) -> Report {
         r.push(t, s, d);
     }
 
-    let t = "Данные и ключ";
+    let t = i18n::t!("installer.step.data");
+    let t = t.as_str();
     if o.purge {
         if dry {
             r.push(
                 t,
                 StepStatus::Planned,
-                format!(
-                    "удалить {} (настройки, журнал, сохранённый ключ)",
-                    cfg.data.dir.display()
+                i18n::t!(
+                    "installer.uninstall.planPurge",
+                    dir = cfg.data.dir.display()
                 ),
             );
         } else {
@@ -1410,10 +1559,7 @@ pub async fn uninstall(cfg: &Config, o: &UninstallOpts) -> Report {
         r.push(
             t,
             StepStatus::Skipped,
-            format!(
-                "сохранены в {}; удалить вместе с ключом — «vaultwarden-mcp-broker uninstall --purge»",
-                cfg.data.dir.display()
-            ),
+            i18n::t!("installer.uninstall.dataKept", dir = cfg.data.dir.display()),
         );
     }
     r
@@ -1429,15 +1575,13 @@ pub fn agents_status_lines(cfg: &Config) -> Vec<String> {
     for id in AgentId::ALL {
         let s = status(cfg, id, &exe);
         let text = match (&s.cli, &s.link) {
-            (None, _) => "не установлен".to_string(),
-            (Some(_), Ok(Link::Connected)) => "подключён".into(),
-            (Some(_), Ok(Link::NotConnected)) => "установлен, брокер не подключён".into(),
-            (Some(_), Ok(Link::Stale)) => {
-                "запись брокера устарела (другой путь); «agents connect» обновит".into()
+            (None, _) => i18n::t!("installer.agentsStatus.notInstalled"),
+            (Some(_), Ok(Link::Connected)) => i18n::t!("installer.agentsStatus.connected"),
+            (Some(_), Ok(Link::NotConnected)) => {
+                i18n::t!("installer.agentsStatus.notConnected")
             }
-            (Some(_), Ok(Link::Foreign)) => {
-                "имя vaultwarden-mcp-broker занято чужой записью".into()
-            }
+            (Some(_), Ok(Link::Stale)) => i18n::t!("installer.agentsStatus.stale"),
+            (Some(_), Ok(Link::Foreign)) => i18n::t!("installer.agentsStatus.foreign"),
             (Some(_), Err(e)) => e.to_string(),
         };
         v.push(format!("{:<12} {text}", id.display()));
@@ -1450,38 +1594,70 @@ pub fn agents_status_lines(cfg: &Config) -> Vec<String> {
     v
 }
 
-/// The step "Подключение: Agent Hub" of `setup`: the hub takes a server only after a person confirms it in the hub,
+/// The step "Connecting: Agent Hub" of `setup`: the hub takes a server only after a person confirms it in the hub,
 /// so the step reports the state and where the entry is, and changes nothing.
 fn hub_setup_step(cfg: &Config, exe: &Path, r: &mut Report) {
-    let t = "Подключение: Agent Hub";
+    let t = i18n::t!("installer.step.connectHub");
+    let t = t.as_str();
     let s = hub::status(cfg, exe);
     match s.view() {
-        hub::View::NotFound => r.push(t, StepStatus::Skipped, "не установлен на этом компьютере"),
-        hub::View::Connected => r.push(t, StepStatus::Skipped, "брокер уже есть в реестре хаба"),
-        hub::View::Manual => r.push(
+        hub::View::NotFound => r.push(
             t,
             StepStatus::Skipped,
-            "хаб требует подтверждения человеком: запись для mcp_add — в окне брокера (кнопка «Скопировать запись») или `agents connect agent-hub`",
+            i18n::t!("installer.agentStep.notInstalled"),
         ),
+        hub::View::Connected => r.push(
+            t,
+            StepStatus::Skipped,
+            i18n::t!("installer.hubStep.connected"),
+        ),
+        hub::View::Manual => r.push(t, StepStatus::Skipped, i18n::t!("installer.hubStep.manual")),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::start_detail;
+    use i18n::Lang;
 
     #[test]
     fn restart_message_says_what_is_true_of_the_vault() {
-        assert_eq!(start_detail(false, None), "запущен");
-        assert_eq!(start_detail(false, Some(false)), "запущен");
+        assert_eq!(start_detail(false, None), "started");
+        assert_eq!(start_detail(false, Some(false)), "started");
         let restored = start_detail(true, Some(true));
         assert!(
-            restored.contains("ключ восстановлен без пароля"),
+            restored.contains("restored without a password"),
             "{restored}"
         );
         let locked = start_detail(true, Some(false));
-        assert!(locked.contains("хранилище заблокировано"), "{locked}");
-        assert!(!locked.contains("восстановлен"), "{locked}");
-        assert_eq!(start_detail(true, None), "перезапущен");
+        assert!(locked.contains("the vault is locked"), "{locked}");
+        assert!(!locked.contains("restored"), "{locked}");
+        assert_eq!(start_detail(true, None), "restarted");
+    }
+
+    #[test]
+    fn one_key_renders_in_both_languages() {
+        let en = i18n::tl!(Lang::En, "installer.start.started");
+        let ru = i18n::tl!(Lang::Ru, "installer.start.started");
+        assert_eq!(en, "started");
+        assert_ne!(en, ru);
+        assert!(!ru.is_empty());
+        let en = i18n::tl!(Lang::En, "installer.setup.upToDate", version = "1.2.3");
+        let ru = i18n::tl!(Lang::Ru, "installer.setup.upToDate", version = "1.2.3");
+        assert!(en.contains("1.2.3") && ru.contains("1.2.3"));
+        assert_ne!(en, ru);
+    }
+
+    /// The installer reads the English lines of `status` and `open`: the keys it relies on must exist.
+    #[test]
+    fn the_keys_read_from_child_output_exist() {
+        for key in [
+            "cli.status.unlockedUntil",
+            "cli.status.locked",
+            "daemon.proto.windowForbiddenWindows",
+            "daemon.proto.windowForbiddenOther",
+        ] {
+            assert_ne!(i18n::translate(Lang::En, key, &[]), key, "{key}");
+        }
     }
 }

@@ -19,7 +19,7 @@ fn initialize_and_list() {
     let instr = res["instructions"].as_str().unwrap_or("");
     let n = instr.chars().count();
     assert!(n > 0 && n <= 800, "instructions: {n} characters");
-    for w in ["{{vw:запись}}", "http_request", "exec", "write_file"] {
+    for w in ["{{vw:item}}", "http_request", "exec", "write_file"] {
         assert!(instr.contains(w), "instructions without {w}: {instr}");
     }
     assert_eq!(res["protocolVersion"], "2025-06-18");
@@ -163,7 +163,7 @@ fn tools_end_to_end_and_audit() {
         &json!({"shell": "bash", "command": "true \"{{vw:sample-item:token}}\""}),
     );
     assert!(
-        is_err && text.contains("не разрешил"),
+        is_err && text.contains("did not allow the use of the secret"),
         "deny by default: {text}"
     );
 }
@@ -204,7 +204,10 @@ fn large_message_and_cancel() {
         .recv_timeout(Duration::from_secs(5))
         .expect("a cancelled call must finish");
     let (txt, is_err) = parse_tool_result(&String::from_utf8_lossy(&r));
-    assert!(is_err && txt.contains("отменён"), "after cancel: {txt}");
+    assert!(
+        is_err && txt.contains("call canceled"),
+        "after cancel: {txt}"
+    );
     assert!(t0.elapsed() < Duration::from_secs(3), "slow cancel");
 }
 
@@ -335,7 +338,7 @@ fn onedrive_folder_is_refused() {
         &json!({"path": p, "template": "T={{vw:sample-item:token}}"}),
     );
     assert!(
-        is_err && text.contains("путь отклонён") && text.contains("OneDrive"),
+        is_err && text.contains("path rejected") && text.contains("OneDrive"),
         "{text}"
     );
     assert!(!p.exists());

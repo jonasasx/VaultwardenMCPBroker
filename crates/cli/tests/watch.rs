@@ -137,7 +137,7 @@ async fn a_request_is_a_card_with_a_bell_and_every_answer_works() {
     let (c, agent) = (client(&e), e.client());
     let (term, io) = FakeTerm::new();
     let h = start(&c, term, quick());
-    wait_screen(&io, "Слежу за запросами агентов").await;
+    wait_screen(&io, "Watching for agent requests").await;
 
     // a command: once; the wrong letters first
     let a = ask_exec(
@@ -145,64 +145,64 @@ async fn a_request_is_a_card_with_a_bell_and_every_answer_works() {
         1,
         "curl -H 'Authorization: {{vw:test-item}}' https://x.test/api",
     );
-    wait_screen(&io, "Агент просит доступ к паролю").await;
+    wait_screen(&io, "An agent asks to use an item").await;
     let s = io.output();
     assert!(s.contains('\x07'), "the bell");
-    assert!(s.contains("Агент: alpha"), "{s}");
+    assert!(s.contains("Agent: alpha"), "{s}");
     assert!(
-        s.contains("Назвался «alpha», а по процессам найден «test-agent»"),
+        s.contains("Called itself \"alpha\", but the process check found \"test-agent\""),
         "{s}"
     );
-    assert!(s.contains("Запись: test-item"), "{s}");
-    assert!(s.contains("Что берётся: password"), "{s}");
-    assert!(s.contains("Действие: запуск команды"), "{s}");
+    assert!(s.contains("Item: test-item"), "{s}");
+    assert!(s.contains("Fields used: password"), "{s}");
+    assert!(s.contains("Action: run a command"), "{s}");
     assert!(
-        s.contains("Команда: curl -H 'Authorization: {{vw:test-item}}' https://x.test/api"),
+        s.contains("Command: curl -H 'Authorization: {{vw:test-item}}' https://x.test/api"),
         "{s}"
     );
-    assert!(s.contains("Осталось 0:30 из 0:30"), "{s}");
+    assert!(s.contains("0:30 left of 0:30"), "{s}");
     assert!(
-        s.contains("Разрешить: [о]дин раз, [з]апретить, [п]ропустить: "),
+        s.contains("Reply: [o] Allow once  [d] Deny  [s] Skip > "),
         "no «always» for a command: {s}"
     );
     io.type_line("x");
-    wait_screen(&io, "Не понял. Ответьте одной буквой").await;
-    io.type_line("в");
-    wait_screen(&io, "«всегда» недоступно").await;
+    wait_screen(&io, "Not understood. Type one letter").await;
+    io.type_line("a");
+    wait_screen(&io, "\"Always allow\" is not available").await;
     assert_eq!(e.app().approvals.count(), 1, "still waiting");
-    io.type_line("о");
-    wait_screen(&io, "Готово: разрешено один раз.").await;
+    io.type_line("o");
+    wait_screen(&io, "Allowed once.").await;
     assert!(a.await.unwrap().is_ok());
 
     // a command: deny
     let a = ask_exec(&agent, 2, "ls");
-    wait_count(&io, "Агент просит доступ к паролю", 2).await;
-    io.type_line("З");
-    wait_screen(&io, "Готово: запрещено.").await;
+    wait_count(&io, "An agent asks to use an item", 2).await;
+    io.type_line("D");
+    wait_screen(&io, "Denied.").await;
     assert_eq!(code_of(&a.await.unwrap()), "denied");
 
     // a request to a host: always is offered and stored
     let a = ask_http(&agent, 3, "api.example.test");
-    wait_count(&io, "Агент просит доступ к паролю", 3).await;
+    wait_count(&io, "An agent asks to use an item", 3).await;
     let s = io.output();
-    assert!(s.contains("Адрес: api.example.test"), "{s}");
-    assert!(s.contains("Запрос: GET /v1/x"), "{s}");
-    assert!(s.contains("[в]сегда,"), "{s}");
-    io.type_line("в");
-    wait_screen(&io, "Готово: разрешено всегда.").await;
+    assert!(s.contains("Host: api.example.test"), "{s}");
+    assert!(s.contains("Request: GET /v1/x"), "{s}");
+    assert!(s.contains("[a] Always allow"), "{s}");
+    io.type_line("a");
+    wait_screen(&io, "Always allowed.").await;
     assert!(a.await.unwrap().is_ok());
     assert_eq!(e.app().decisions.list().len(), 1);
 
     // skip: the request stays for the window and for `approve`
     let a = ask_exec(&agent, 4, "pwd");
-    wait_count(&io, "Агент просит доступ к паролю", 4).await;
-    io.type_line("п");
-    wait_screen(&io, "Пропущено: запрос остаётся в очереди").await;
+    wait_count(&io, "An agent asks to use an item", 4).await;
+    io.type_line("s");
+    wait_screen(&io, "Skipped: the request stays in the queue").await;
     assert_eq!(e.app().approvals.count(), 1);
     // not asked again in this watch
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(
-        io.screen().matches("Агент просит доступ к паролю").count(),
+        io.screen().matches("An agent asks to use an item").count(),
         4
     );
     let id = e.app().approvals.list()[0].id.clone();
@@ -210,7 +210,7 @@ async fn a_request_is_a_card_with_a_bell_and_every_answer_works() {
     assert!(a.await.unwrap().is_ok());
 
     assert_eq!(stop(&io, h).await, EXIT_OK);
-    assert!(io.errors().contains("Терминал закрыт"), "{}", io.errors());
+    assert!(io.errors().contains("Terminal closed"), "{}", io.errors());
     // the daemon knew that somebody watched
     let ev = e.app().audit.read(None, 1000);
     assert_eq!(
@@ -235,9 +235,9 @@ async fn requests_are_shown_one_by_one_in_the_order_they_came() {
         !io.screen().contains("second-command"),
         "the second waits for the first"
     );
-    io.type_line("о");
+    io.type_line("o");
     wait_screen(&io, "second-command").await;
-    io.type_line("з");
+    io.type_line("d");
     assert!(a1.await.unwrap().is_ok());
     assert_eq!(code_of(&a2.await.unwrap()), "denied");
     stop(&io, h).await;
@@ -265,38 +265,40 @@ async fn the_warnings_are_in_bold_and_colour_and_the_address_that_does_not_fit_t
             .await
         })
     };
-    wait_screen(&io, "Агент просит доступ к паролю").await;
+    wait_screen(&io, "An agent asks to use an item").await;
     let s = io.output();
     assert!(
-        s.contains("\x1b[1;31mАдрес запроса не совпадает с адресом записи\x1b[0m"),
+        s.contains("\x1b[1;31mThe request host does not match the item\'s host\x1b[0m"),
         "alarm: {s:?}"
     );
     assert!(
-        s.contains("\x1b[1;33mНазвался «alpha», а по процессам найден «test-agent»\x1b[0m"),
+        s.contains(
+            "\x1b[1;33mCalled itself \"alpha\", but the process check found \"test-agent\"\x1b[0m"
+        ),
         "warning: {s:?}"
     );
     assert!(
-        s.contains("В записи указан: app.example.test, other.example.test"),
+        s.contains("Hosts saved in the item: app.example.test, other.example.test"),
         "{s}"
     );
     assert!(
-        s.contains("\x1b[1mАгент просит доступ к паролю\x1b[0m"),
+        s.contains("\x1b[1mAn agent asks to use an item\x1b[0m"),
         "{s:?}"
     );
     // no «always» for it
-    assert!(!visible(&s).contains("[в]сегда"), "{s}");
-    io.type_line("в");
-    wait_screen(&io, "«всегда» недоступно").await;
-    io.type_line("з");
+    assert!(!visible(&s).contains("[a] Always allow"), "{s}");
+    io.type_line("a");
+    wait_screen(&io, "\"Always allow\" is not available").await;
+    io.type_line("d");
     assert_eq!(code_of(&a.await.unwrap()), "denied");
     stop(&io, h).await;
     // without colour the same words come with no escape sequences
     let (term, io2) = FakeTerm::with(true, true, 80, false);
     let h = start(&c, term, quick());
     let a = ask_exec(&agent, 2, "ls");
-    wait_screen(&io2, "Агент просит доступ к паролю").await;
+    wait_screen(&io2, "An agent asks to use an item").await;
     assert!(!io2.output().contains('\x1b'));
-    io2.type_line("з");
+    io2.type_line("d");
     let _ = a.await;
     stop(&io2, h).await;
 }
@@ -314,9 +316,9 @@ async fn a_narrow_terminal_gets_lines_that_fit_and_no_panic() {
             "q".repeat(120)
         );
         let a = ask_exec(&agent, 1, &long);
-        wait_screen(&io, "Разрешить:").await;
+        wait_screen(&io, "Reply:").await;
         io.type_line(&"й".repeat(5000)); // a long line that is no answer
-        wait_screen(&io, "Не понял").await;
+        wait_screen(&io, "Not understood").await;
         for (i, line) in visible(&io.output()).lines().enumerate() {
             assert!(
                 line.chars().count() <= width,
@@ -329,7 +331,7 @@ async fn a_narrow_terminal_gets_lines_that_fit_and_no_panic() {
                 "width {width}, error line {i}: {line:?}"
             );
         }
-        io.type_line("з");
+        io.type_line("d");
         let _ = a.await;
         stop(&io, h).await;
     }
@@ -346,10 +348,10 @@ async fn the_timer_shows_the_last_seconds_and_a_request_that_ran_out_is_reported
     let (term, io) = FakeTerm::new();
     let h = start(&c, term, quick());
     let a = ask_exec(&agent, 1, "sleep 1000");
-    wait_screen(&io, "Осталось 5:00 из 5:00").await;
+    wait_screen(&io, "5:00 left of 5:00").await;
     // the clock of the daemon runs on: 20 seconds are left
     e.clock.advance(Duration::from_secs(280));
-    wait_screen(&io, "Осталось 20 с до отказа по таймауту").await;
+    wait_screen(&io, "Auto-deny in 20 s").await;
     // answered in the window meanwhile
     let w = e.web_login().await;
     let id = e.app().approvals.list()[0].id.clone();
@@ -361,8 +363,8 @@ async fn the_timer_shows_the_last_seconds_and_a_request_that_ran_out_is_reported
         )
         .await;
     assert_eq!(st, 200, "{v}");
-    wait_screen(&io, "Запрос уже обработан в другом месте.").await;
-    assert!(!io.screen().contains("Время вышло"), "{}", io.screen());
+    wait_screen(&io, "The request has already been handled elsewhere.").await;
+    assert!(!io.screen().contains("Time is up"), "{}", io.screen());
     assert_eq!(code_of(&a.await.unwrap()), "denied");
     stop(&io, h).await;
 
@@ -374,10 +376,10 @@ async fn the_timer_shows_the_last_seconds_and_a_request_that_ran_out_is_reported
     let id = e.app().approvals.list()[0].id.clone();
     e.app().approvals.decide(&id, engine::Decision::AllowOnce);
     assert!(a.await.unwrap().is_ok());
-    wait_screen(&io, "Запрос уже обработан в другом месте.").await;
+    wait_screen(&io, "The request has already been handled elsewhere.").await;
     // a typed answer with no card is not taken for an answer to the next one
-    io.type_line("о");
-    wait_screen(&io, "Сейчас нет запросов, на которые можно ответить.").await;
+    io.type_line("o");
+    wait_screen(&io, "There is no request to answer right now.").await;
     stop(&io, h).await;
 }
 
@@ -392,11 +394,11 @@ async fn a_request_that_times_out_for_real_disappears_from_the_card() {
     let (term, io) = FakeTerm::new();
     let h = start(&c, term, quick());
     let a = ask_exec(&agent, 1, "never-answered");
-    wait_screen(&io, "Осталось 0:02 из 0:02").await;
+    wait_screen(&io, "0:02 left of 0:02").await;
     // the clock of the daemon is a manual one: the seconds on the card run as the test turns it, the time
     // limit itself is real
     e.clock.advance(Duration::from_secs(2));
-    wait_screen(&io, "Время вышло: запрос закрыт").await;
+    wait_screen(&io, "Time is up: the request is closed").await;
     assert_eq!(code_of(&a.await.unwrap()), "approval_timeout");
     assert_eq!(e.app().approvals.count(), 0);
     stop(&io, h).await;
@@ -423,17 +425,16 @@ async fn when_the_terminal_goes_away_the_watch_ends_and_nothing_is_answered() {
     let (term, io2) = FakeTerm::new();
     let h = start(&c, term, quick());
     wait_screen(&io2, "important").await;
-    io2.type_line("о");
+    io2.type_line("o");
     assert!(a.await.unwrap().is_ok());
     stop(&io2, h).await;
     // the input ends: a message and a clean exit
     let (term, io3) = FakeTerm::new();
     let h = start(&c, term, quick());
-    wait_screen(&io3, "Слежу за запросами агентов").await;
+    wait_screen(&io3, "Watching for agent requests").await;
     assert_eq!(stop(&io3, h).await, EXIT_OK);
     assert!(
-        io3.errors()
-            .contains("Терминал закрыт: слежение остановлено"),
+        io3.errors().contains("Terminal closed: stopped watching"),
         "{}",
         io3.errors()
     );
@@ -445,21 +446,25 @@ async fn the_watch_survives_a_restart_of_the_daemon() {
     let (c, agent) = (client(&e), e.client());
     let (term, io) = FakeTerm::new();
     let h = start(&c, term, quick());
-    wait_screen(&io, "Слежу за запросами агентов").await;
+    wait_screen(&io, "Watching for agent requests").await;
     e.stop().await;
-    wait_screen(&io, "Нет связи с брокером. Жду и пробую снова.").await;
+    wait_screen(
+        &io,
+        "No connection to the broker. Waiting and trying again.",
+    )
+    .await;
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(
-        io.screen().matches("Нет связи с брокером").count(),
+        io.screen().matches("No connection to the broker").count(),
         1,
         "said once"
     );
     e.start().await;
-    wait_screen(&io, "Связь с брокером восстановлена.").await;
+    wait_screen(&io, "Connection to the broker restored.").await;
     // the stored key came back with the daemon: a request is shown and answered
     let a = ask_exec(&agent, 1, "after-restart");
     wait_screen(&io, "after-restart").await;
-    io.type_line("о");
+    io.type_line("o");
     assert!(a.await.unwrap().is_ok());
     stop(&io, h).await;
 }
@@ -476,21 +481,25 @@ async fn an_answer_that_cannot_be_delivered_leaves_the_card_for_the_next_try() {
     let crash_with_state = e.app().approvals.count();
     assert_eq!(crash_with_state, 1);
     e.stop().await;
-    io.type_line("о");
+    io.type_line("o");
     wait_screen(
         &io,
-        "Ответ не дошёл: нет связи с брокером. Запрос остался в очереди.",
+        "Answer not sent: no connection to the broker. The request is still queued.",
     )
     .await;
     // the agent's call died with the daemon: it is over before the daemon comes back, so that it does not
     // ask again of the new one
     let _ = a.await;
     e.start().await;
-    wait_screen(&io, "Запрос закрыт: связь с брокером прерывалась.").await;
+    wait_screen(
+        &io,
+        "Request closed: the connection to the broker was interrupted.",
+    )
+    .await;
     // the agent asks again; the watch is still on and shows the new card
     let a = ask_exec(&agent, 2, "second-try");
     wait_screen(&io, "second-try").await;
-    io.type_line("з");
+    io.type_line("d");
     assert_eq!(code_of(&a.await.unwrap()), "denied");
     stop(&io, h).await;
 }
@@ -510,11 +519,11 @@ async fn the_watch_needs_a_terminal_and_not_an_agent() {
         assert_eq!(h.await.unwrap(), EXIT_HUMAN);
         assert!(
             io.errors()
-                .starts_with("Это действие выполняет человек: откройте терминал сами"),
+                .starts_with("This action is for a person. Open a terminal yourself"),
             "{}",
             io.errors()
         );
-        assert!(!io.screen().contains("Слежу"), "nothing was started");
+        assert!(!io.screen().contains("Watching"), "nothing was started");
     }
     // an agent among the parents: the daemon refuses, and the terminal is not counted as a viewer
     e.app().set_chain_override(Some(vec![ProcInfo {
@@ -526,7 +535,7 @@ async fn the_watch_needs_a_terminal_and_not_an_agent() {
     let h = start(&c, term, quick());
     assert_eq!(h.await.unwrap(), EXIT_HUMAN);
     assert!(
-        io.errors().starts_with("Это действие выполняет человек"),
+        io.errors().starts_with("This action is for a person"),
         "{}",
         io.errors()
     );
@@ -542,11 +551,11 @@ async fn a_locked_vault_is_said_once_and_the_watch_serves_a_machine_without_a_sc
     let h = start(&c, term, quick());
     wait_screen(
         &io,
-        "Хранилище заблокировано: запросы появятся после `vaultwarden-mcp-broker unlock`.",
+        "The vault is locked: requests will appear after `vaultwarden-mcp-broker unlock`.",
     )
     .await;
     tokio::time::sleep(Duration::from_millis(200)).await;
-    assert_eq!(io.screen().matches("Хранилище заблокировано").count(), 1);
+    assert_eq!(io.screen().matches("The vault is locked").count(), 1);
     // the machine has no screen: a request waits for this watch instead of failing
     let mut s = e.app().settings.get();
     s.headless = daemon::settings::HeadlessMode::On;
@@ -559,7 +568,7 @@ async fn a_locked_vault_is_said_once_and_the_watch_serves_a_machine_without_a_sc
     wait_screen(&io, "on-a-server").await;
     tokio::time::sleep(Duration::from_millis(600)).await; // longer than the grace period of the tests
     assert!(!a.is_finished(), "the agent waits: somebody watches");
-    io.type_line("о");
+    io.type_line("o");
     assert!(a.await.unwrap().is_ok());
     assert_eq!(e.opener.count(), 0, "no browser");
     stop(&io, h).await;

@@ -29,7 +29,7 @@ fn initialize_instructions() {
         (
             vec![],
             vec![],
-            Box::new(|s| s.starts_with("ORIGINAL INSTRUCTIONS\n\n") && s.contains("{{vw:запись}}")),
+            Box::new(|s| s.starts_with("ORIGINAL INSTRUCTIONS\n\n") && s.contains("{{vw:item}}")),
         ),
         (
             vec!["--instructions", "prepend"],
@@ -244,7 +244,7 @@ fn unknown_placeholder_is_not_sent() {
     let before = call_count(c);
     let (text, is_err) = c.call_tool("echo", &json!({"v": "{{vw:нет-такой}}"}));
     assert!(
-        is_err && !text.contains("нет-такой") && text.contains("не найдены"),
+        is_err && !text.contains("нет-такой") && text.contains("not found"),
         "{is_err} {text}"
     );
     let (text, is_err) = c.call_tool("echo", &json!({"v": "{{vw:sample-item:нет-поля}}"}));
@@ -318,7 +318,7 @@ fn images_modes() {
         );
         let (has_img, has_mark) = (
             r.contains(r#""type":"image""#),
-            r.contains("скрыт брокером"),
+            r.contains("hidden by the broker"),
         );
         match mode {
             "mark" => assert!(!has_img && has_mark, "mark: {r}"),
@@ -587,7 +587,7 @@ fn approvals() {
     let before = call_count(c);
     let (text, is_err) = c.call_tool("len", &json!({"value": tok()}));
     assert!(
-        is_err && text.contains("не разрешил") && call_count(c) == before,
+        is_err && text.contains("did not allow the use of the secret") && call_count(c) == before,
         "deny: {is_err} {text}"
     );
     let w2 = wrap_client(&srv, &[], &["--ask=false", "--approve", "deny"], &[]);

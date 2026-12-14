@@ -63,7 +63,7 @@ fn save_backups(cfg: &Config, v: &[Backup]) -> Result<(), AgentError> {
         .and_then(|()| {
             daemon::fsutil::write_private(&p, &serde_json::to_vec(v).unwrap_or_default())
         })
-        .map_err(|_| AgentError::Unreadable("не удалось сохранить резервную копию записи".into()))
+        .map_err(|_| AgentError::Unreadable(i18n::t!("installer.wrap.backupFailed")))
 }
 
 fn is_wrapped(e: &McpEntry) -> bool {
@@ -115,7 +115,7 @@ fn preview(command: &str, args: &[String]) -> String {
 fn label(name: &str, command: &str, args: &[String]) -> String {
     let hay = format!("{name} {command} {}", args.join(" ")).to_lowercase();
     if hay.contains("playwright") {
-        "Браузер агента".into()
+        i18n::t!("installer.wrap.agentBrowser")
     } else {
         name.to_string()
     }
@@ -124,19 +124,20 @@ fn label(name: &str, command: &str, args: &[String]) -> String {
 fn parse_id(id: &str) -> Result<(AgentId, String), AgentError> {
     let (a, n) = id
         .split_once(':')
-        .ok_or_else(|| AgentError::Invalid("идентификатор записи".into()))?;
-    let agent = AgentId::parse(a).ok_or_else(|| AgentError::Invalid("агент".into()))?;
+        .ok_or_else(|| AgentError::Invalid(i18n::t!("installer.wrap.invalidId")))?;
+    let agent = AgentId::parse(a)
+        .ok_or_else(|| AgentError::Invalid(i18n::t!("installer.wrap.invalidAgent")))?;
     if !valid_name(n) {
-        return Err(AgentError::Invalid("имя записи".into()));
+        return Err(AgentError::Invalid(i18n::t!("installer.wrap.invalidName")));
     }
     Ok((agent, n.to_string()))
 }
 
 fn supported(agent: AgentId) -> Result<(), AgentError> {
     if agent == AgentId::QwenCode {
-        return Err(AgentError::Unsupported(
-            "Для Qwen Code обёртка пока не поддерживается".into(),
-        ));
+        return Err(AgentError::Unsupported(i18n::t!(
+            "installer.wrap.qwenUnsupported"
+        )));
     }
     Ok(())
 }
@@ -169,7 +170,7 @@ pub fn candidates(cfg: &Config) -> Vec<Candidate> {
                 continue;
             }
             let unsupported = if !valid_name(&e.name) {
-                Some("Имя записи содержит недопустимые символы".to_string())
+                Some(i18n::t!("installer.wrap.nameChars"))
             } else {
                 supported(agent).err().map(|e| e.to_string())
             };
@@ -215,7 +216,7 @@ pub fn wrap(cfg: &Config, id: &str, exe: &Path, dry: bool) -> Result<Done, Agent
     let (agent, name) = parse_id(id)?;
     supported(agent)?;
     if name == SERVER_NAME {
-        return Err(AgentError::Invalid("это запись самого брокера".into()));
+        return Err(AgentError::Invalid(i18n::t!("installer.wrap.brokerEntry")));
     }
     let cli_path = find_cli(cfg, agent).ok_or(AgentError::NotInstalled)?;
     let entries = read_entries(cfg, agent)?;
@@ -232,17 +233,17 @@ pub fn wrap(cfg: &Config, id: &str, exe: &Path, dry: bool) -> Result<Done, Agent
     let command = match (&e.command, e.stdio) {
         (Some(c), true) if !is_broker_command(c) => c.clone(),
         (_, false) => {
-            return Err(AgentError::Unsupported(
-                "Обернуть можно только локальный сервер, запускаемый командой".into(),
-            ));
+            return Err(AgentError::Unsupported(i18n::t!(
+                "installer.wrap.localOnly"
+            )));
         }
-        _ => return Err(AgentError::Invalid("запись принадлежит брокеру".into())),
+        _ => return Err(AgentError::Invalid(i18n::t!("installer.wrap.brokerOwned"))),
     };
     if e.env
         .keys()
         .any(|k| k.is_empty() || !k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
     {
-        return Err(AgentError::Invalid("имя переменной окружения".into()));
+        return Err(AgentError::Invalid(i18n::t!("installer.wrap.envName")));
     }
     let exe_s = exe.to_string_lossy().into_owned();
     let mut wrapped_args = vec![
@@ -287,14 +288,15 @@ pub fn wrap(cfg: &Config, id: &str, exe: &Path, dry: bool) -> Result<Done, Agent
         if back {
             backups.retain(|b| b.id != id);
             save_backups(cfg, &backups)?;
-            return Err(AgentError::CliFailed(format!(
-                "{}. Исходная запись восстановлена",
-                fail_text(&err)
+            return Err(AgentError::CliFailed(i18n::t!(
+                "installer.wrap.failedRestored",
+                detail = fail_text(&err)
             )));
         }
-        return Err(AgentError::CliFailed(format!(
-            "{}. Исходную запись не удалось восстановить автоматически: резервная копия сохранена, выполните «vaultwarden-mcp-broker agents unwrap {id}»",
-            fail_text(&err)
+        return Err(AgentError::CliFailed(i18n::t!(
+            "installer.wrap.failedNotRestored",
+            detail = fail_text(&err),
+            id = id
         )));
     }
     Ok(Done {
@@ -372,15 +374,14 @@ pub fn unwrap(cfg: &Config, id: &str, exe: &Path, dry: bool) -> Result<Done, Age
             &wa,
             &env,
         );
-        return Err(AgentError::CliFailed(format!(
-            "{}. {}",
-            fail_text(&err),
-            if back {
-                "Запись оставлена под защитой брокера"
-            } else {
-                "Резервная копия сохранена"
-            }
-        )));
+        return Err(AgentError::CliFailed(if back {
+            i18n::t!("installer.wrap.unwrapFailedKept", detail = fail_text(&err))
+        } else {
+            i18n::t!(
+                "installer.wrap.unwrapFailedBackup",
+                detail = fail_text(&err)
+            )
+        }));
     }
     backups.retain(|b| b.id != id);
     save_backups(cfg, &backups)?;

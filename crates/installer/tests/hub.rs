@@ -87,7 +87,7 @@ fn the_state_follows_the_registry_cache() {
     let s = hub::status(&fx.cfg, &exe);
     assert_eq!(s.view(), View::NotFound);
     assert!(!s.installed && !s.wants_entry());
-    assert!(s.reason().unwrap().contains("не найден"));
+    assert!(s.reason().unwrap().contains("not found"));
 
     // the directory, no cache yet (the agent has not received a registry): a manual step
     std::fs::create_dir_all(hub_dir(&fx)).unwrap();
@@ -97,7 +97,7 @@ fn the_state_follows_the_registry_cache() {
         (View::Manual, Cache::Missing, HubLink::NotListed)
     );
     assert!(s.wants_entry());
-    assert!(s.reason().unwrap().contains("ещё не получен"));
+    assert!(s.reason().unwrap().contains("has not been received yet"));
 
     // a machine that does not use the registry yet: no servers, and the reason says what runs the sessions
     write_cache(&fx, &snapshot(false, vec![]));
@@ -108,7 +108,7 @@ fn the_state_follows_the_registry_cache() {
             registry_enabled: false
         }
     );
-    assert!(s.reason().unwrap().contains("ещё не включены"));
+    assert!(s.reason().unwrap().contains("are not turned on yet"));
 
     // listed correctly: connected, nothing left to say
     write_cache(
@@ -150,7 +150,11 @@ fn the_state_follows_the_registry_cache() {
     );
     let s = hub::status(&fx.cfg, &exe);
     assert_eq!(s.link, HubLink::Stale(Stale::Mode));
-    assert!(s.reason().unwrap().contains("отдельно для каждой сессии"));
+    assert!(
+        s.reason()
+            .unwrap()
+            .contains("separately for each agent session")
+    );
 
     // switched off
     write_cache(
@@ -207,7 +211,7 @@ fn nothing_is_written_and_no_agent_cli_is_called() {
         .iter()
         .find(|l| l.starts_with("Agent Hub"))
         .expect("a line for the hub");
-    assert!(hub_line.contains("нужен ручной шаг"), "{hub_line}");
+    assert!(hub_line.contains("a manual step is needed"), "{hub_line}");
 
     assert_eq!(
         tree(&fx.root),

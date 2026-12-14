@@ -31,7 +31,7 @@ fn creates_a_shortcut_that_reads_back_through_ishelllink() {
     let r = ensure_shortcut(&fx.cfg, false);
     assert!(r.ok(), "{}", text(&r));
     assert!(
-        text(&r).contains("Ярлык в меню «Пуск»: создан"),
+        text(&r).contains("Start menu shortcut: created"),
         "{}",
         text(&r)
     );
@@ -49,7 +49,7 @@ fn creates_a_shortcut_that_reads_back_through_ishelllink() {
         &fx.cfg.install_dir
     ));
     assert!(daemon::sys::same_path(&got.icon, &fx.exe()));
-    assert_eq!(got.description, "Окно управления Vaultwarden MCP Broker");
+    assert_eq!(got.description, "Vaultwarden MCP Broker management window");
     assert!(got.same_as(&shortcut_spec(&fx.cfg)));
     assert_eq!(shortcut_state(&fx.cfg), ShortcutState::Current);
     // no leftovers of the temporary file
@@ -69,7 +69,7 @@ fn a_repeated_run_changes_nothing() {
     std::thread::sleep(std::time::Duration::from_millis(50));
     let r = ensure_shortcut(&fx.cfg, false);
     assert!(
-        text(&r).contains("[пропущено] Ярлык в меню «Пуск»: уже есть"),
+        text(&r).contains("[skipped] Start menu shortcut: already exists"),
         "{}",
         text(&r)
     );
@@ -90,11 +90,11 @@ fn a_foreign_target_or_arguments_are_repaired() {
 
     let plan = ensure_shortcut(&fx.cfg, true);
     assert!(
-        text(&plan).contains("Ярлык в меню «Пуск»: обновить"),
+        text(&plan).contains("Start menu shortcut: update"),
         "{}",
         text(&plan)
     );
-    assert!(text(&plan).contains("[план]"), "{}", text(&plan));
+    assert!(text(&plan).contains("[plan]"), "{}", text(&plan));
     assert_eq!(
         shortcut_state(&fx.cfg),
         ShortcutState::Outdated,
@@ -103,7 +103,7 @@ fn a_foreign_target_or_arguments_are_repaired() {
 
     let r = ensure_shortcut(&fx.cfg, false);
     assert!(
-        text(&r).contains("Ярлык в меню «Пуск»: обновлён"),
+        text(&r).contains("Start menu shortcut: updated"),
         "{}",
         text(&r)
     );
@@ -138,7 +138,7 @@ async fn setup_dry_run_shows_the_plan_for_the_shortcut() {
     let rep = lifecycle::setup(&fx.cfg, &opts).await;
     let t = text(&rep);
     assert!(
-        t.contains("[план]") && t.contains("Ярлык в меню «Пуск»: создать"),
+        t.contains("[plan]") && t.contains("Start menu shortcut: create"),
         "{t}"
     );
     assert!(!shortcut_path(&fx.cfg).exists());
@@ -146,7 +146,7 @@ async fn setup_dry_run_shows_the_plan_for_the_shortcut() {
     assert!(ensure_shortcut(&fx.cfg, false).ok());
     let rep = lifecycle::setup(&fx.cfg, &opts).await;
     assert!(
-        text(&rep).contains("Ярлык в меню «Пуск»: уже есть"),
+        text(&rep).contains("Start menu shortcut: already exists"),
         "{}",
         text(&rep)
     );
@@ -167,7 +167,7 @@ async fn uninstall_removes_the_shortcut_and_dry_run_shows_it() {
     )
     .await;
     assert!(
-        text(&plan).contains("Ярлык в меню «Пуск»: удалить"),
+        text(&plan).contains("Start menu shortcut: remove"),
         "{}",
         text(&plan)
     );
@@ -175,7 +175,7 @@ async fn uninstall_removes_the_shortcut_and_dry_run_shows_it() {
 
     let rep = lifecycle::uninstall(&fx.cfg, &UninstallOpts::default()).await;
     assert!(
-        text(&rep).contains("[готово]    Ярлык в меню «Пуск»: удалён"),
+        text(&rep).contains("[done]    Start menu shortcut: removed"),
         "{}",
         text(&rep)
     );
@@ -184,7 +184,7 @@ async fn uninstall_removes_the_shortcut_and_dry_run_shows_it() {
 
     let again = lifecycle::uninstall(&fx.cfg, &UninstallOpts::default()).await;
     assert!(
-        text(&again).contains("Ярлык в меню «Пуск»: его нет"),
+        text(&again).contains("Start menu shortcut: it does not exist"),
         "{}",
         text(&again)
     );

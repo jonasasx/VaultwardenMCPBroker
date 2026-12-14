@@ -208,7 +208,7 @@ impl Engine {
         self.finish(name, r)
     }
 
-    /// Like [`Engine::call_tool`], but ends early with "вызов отменён" when `cancel` fires. Dropping the work
+    /// Like [`Engine::call_tool`], but ends early with a "call canceled" text when `cancel` fires. Dropping the work
     /// kills child processes and wipes the values.
     pub async fn call_tool_cancel(
         &self,
@@ -235,7 +235,7 @@ impl Engine {
     fn finish(&self, name: &str, r: Result<String, ToolErr>) -> (String, bool) {
         match r {
             Ok(text) => (text, false),
-            Err(ToolErr::Unknown) => ("неизвестный инструмент".to_string(), true),
+            Err(ToolErr::Unknown) => (i18n::t!("engine.err.unknownTool"), true),
             Err(err) => {
                 let (msg, mut ev) = agent_message(&err);
                 ev.tool = name.to_string();
@@ -267,24 +267,36 @@ pub enum ToolErr {
     /// Policy or the user refused: `host`, `user` or `unavailable`.
     Denied(&'static str),
     /// A ready message for the agent.
-    Msg(String),
+    Msg {
+        /// The text for the agent, in the language of the broker.
+        text: String,
+        /// The English text for the audit record.
+        audit: String,
+    },
     /// The call was cancelled.
     Canceled,
     /// No such tool.
     Unknown,
 }
 
-pub(crate) fn fail(msg: impl Into<String>) -> ToolErr {
-    ToolErr::Msg(msg.into())
+/// An agent-facing failure with a translated text. The audit record gets the English text, so the audit trail does
+/// not depend on the language of the broker.
+macro_rules! fail {
+    ($key:expr $(, $name:ident = $val:expr)* $(,)?) => {
+        $crate::engine::ToolErr::Msg {
+            text: i18n::t!($key $(, $name = $val)*),
+            audit: i18n::tl!(i18n::Lang::En, $key $(, $name = $val)*),
+        }
+    };
 }
-
-const NOTHING_SENT: &str = "ничего не отправлено и не запущено";
+pub(crate) use fail;
 
 /// One text for "no such record or field" and "the address is not allowed for this record": the agent must not
 /// be able to tell the two apart and so list the records of the vault and their addresses by trial.
 fn unavailable_text() -> String {
-    format!(
-        "секрет недоступен: запись или поле не найдены, либо адрес не разрешён для этой записи: {NOTHING_SENT}. Проверь написание плейсхолдера и адрес; если всё верно, не повторяй вызов и попроси пользователя проверить запись и её адреса в хранилище."
+    i18n::t!(
+        "engine.secret.unavailable",
+        nothing = i18n::t!("engine.nothingSent")
     )
 }
 
@@ -320,25 +332,18 @@ pub fn agent_message(err: &ToolErr) -> (String, Event) {
                 reference: reference.to_string(),
                 ..Event::default()
             };
+            let nothing = i18n::t!("engine.nothingSent");
             let msg = match kind {
-                ErrorKind::Locked => format!(
-                    "хранилище заблокировано: {NOTHING_SENT}. Не повторяй вызов; попроси пользователя разблокировать хранилище в окне брокера (оно открыто) и повтори после его ответа."
-                ),
-                ErrorKind::LockedHeadless => format!(
-                    "хранилище заблокировано, а брокер сам окно не показывает (на этой машине нет экрана или брокер работает не в сессии пользователя): {NOTHING_SENT}. Не повторяй вызов; попроси пользователя открыть окно ярлыком «Vaultwarden MCP Broker» в меню «Пуск» или выполнить команды в терминале на этой машине: `vaultwarden-mcp-broker unlock` (пароль от хранилища) или `vaultwarden-mcp-broker watch` (запросы), и повтори после его ответа."
-                ),
-                ErrorKind::NotLoggedIn => format!(
-                    "вход в хранилище не выполнен: {NOTHING_SENT}. Не повторяй вызов; попроси пользователя подключить хранилище."
-                ),
-                ErrorKind::Ambiguous => format!(
-                    "секрет в {where_} неоднозначен (несколько записей или полей с таким именем): {NOTHING_SENT}. Попроси пользователя переименовать запись или поле."
-                ),
-                ErrorKind::Unavailable => format!(
-                    "источник секретов недоступен (брокер не запущен или не отвечает): {NOTHING_SENT}. Не повторяй вызов; попроси пользователя запустить брокер (vaultwarden-mcp-broker daemon)."
-                ),
-                ErrorKind::BadResponse => format!(
-                    "источник секретов ответил некорректно: {NOTHING_SENT}. Не повторяй вызов в цикле; сообщи пользователю."
-                ),
+                ErrorKind::Locked => i18n::t!("engine.secret.locked", nothing = nothing),
+                ErrorKind::LockedHeadless => {
+                    i18n::t!("engine.secret.lockedHeadless", nothing = nothing)
+                }
+                ErrorKind::NotLoggedIn => i18n::t!("engine.secret.notLoggedIn", nothing = nothing),
+                ErrorKind::Ambiguous => {
+                    i18n::t!("engine.secret.ambiguous", nothing = nothing, place = where_)
+                }
+                ErrorKind::Unavailable => i18n::t!("engine.secret.sourceDown", nothing = nothing),
+                ErrorKind::BadResponse => i18n::t!("engine.secret.badResponse", nothing = nothing),
                 ErrorKind::NotFound
                 | ErrorKind::Denied
                 | ErrorKind::HostDenied
@@ -354,33 +359,26 @@ pub fn agent_message(err: &ToolErr) -> (String, Event) {
                 error: format!("denied {reason}"),
                 ..Event::default()
             };
+            let nothing = i18n::t!("engine.nothingSent");
             let msg = match *reason {
                 "host" => unavailable_text(),
-                "unavailable" => format!(
-                    "подтверждение пользователя недоступно: {NOTHING_SENT}. Не повторяй вызов; попроси пользователя открыть окно брокера и ответить на запрос."
-                ),
-                "headless" => format!(
-                    "запрос ждёт ответа пользователя, а брокер сам окно не показывает (на этой машине нет экрана или брокер работает не в сессии пользователя) и никто не следит за запросами: {NOTHING_SENT}. Не повторяй вызов сразу; попроси пользователя открыть окно ярлыком «Vaultwarden MCP Broker» в меню «Пуск» или выполнить команды в терминале на этой машине: `vaultwarden-mcp-broker watch` (запросы) или `vaultwarden-mcp-broker unlock` (пароль от хранилища), и повтори после его ответа."
-                ),
-                "no_answer" => format!(
-                    "пользователь не ответил на запрос в окне брокера (запрос ждал 5 минут): {NOTHING_SENT}. Не повторяй вызов сразу; сообщи пользователю, что запрос остался без ответа, и повтори после его просьбы."
-                ),
-                _ => format!(
-                    "пользователь не разрешил использовать секрет: {NOTHING_SENT}. Не повторяй вызов без нового разрешения; сообщи пользователю, что действие отклонено."
-                ),
+                "unavailable" => i18n::t!("engine.denied.unavailable", nothing = nothing),
+                "headless" => i18n::t!("engine.denied.headless", nothing = nothing),
+                "no_answer" => i18n::t!("engine.denied.noAnswer", nothing = nothing),
+                _ => i18n::t!("engine.denied.user", nothing = nothing),
             };
             (msg, ev)
         }
-        ToolErr::Msg(m) => (
-            m.clone(),
+        ToolErr::Msg { text, audit } => (
+            text.clone(),
             Event {
                 status: "error".into(),
-                error: m.clone(),
+                error: audit.clone(),
                 ..Event::default()
             },
         ),
         ToolErr::Canceled => (
-            "вызов отменён".to_string(),
+            i18n::t!("engine.err.canceled"),
             Event {
                 status: "error".into(),
                 error: "canceled".into(),
@@ -388,7 +386,7 @@ pub fn agent_message(err: &ToolErr) -> (String, Event) {
             },
         ),
         ToolErr::Unknown => (
-            "неизвестный инструмент".to_string(),
+            i18n::t!("engine.err.unknownTool"),
             Event {
                 status: "error".into(),
                 error: "unknown tool".into(),
@@ -717,7 +715,7 @@ pub(crate) fn decode_args(raw: &[u8]) -> Result<Json, ToolErr> {
     match Json::parse(raw) {
         Some(Json::Null) => Ok(Json::Obj(Vec::new())),
         Some(v @ Json::Obj(_)) => Ok(v),
-        _ => Err(fail("некорректные аргументы: ожидается JSON-объект")),
+        _ => Err(fail!("engine.err.argsNotObject")),
     }
 }
 

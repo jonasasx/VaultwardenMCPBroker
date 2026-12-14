@@ -219,7 +219,12 @@ async fn allow_once_allow_always_and_revocation() {
     assert_eq!(st, 400, "{v}");
     assert_eq!(v["error"]["code"], "invalid_field");
     assert_eq!(v["error"]["field"], "decision");
-    assert!(v["error"]["message"].as_str().unwrap().contains("Всегда"));
+    assert!(
+        v["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Always allow")
+    );
     assert!(
         !t.is_finished(),
         "the refused answer leaves the question open"

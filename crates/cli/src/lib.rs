@@ -1,8 +1,8 @@
 //! The terminal commands of the broker (docs/cli.md): everything a person does in the window, from a terminal,
 //! for a machine that has no screen, and the transfer of the key of the vault from a laptop to such a machine.
 //!
-//! The commands talk to the daemon over its IPC with the `cli_*` methods and print in Russian, in the words of the
-//! window (docs/ui-glossary.md). A command that changes something belongs to a person: it works only at a
+//! The commands talk to the daemon over its IPC with the `cli_*` methods and print in the language of the process
+//! (`i18n`), in the words of the window (docs/ui-glossary.md). A command that changes something belongs to a person: it works only at a
 //! terminal and not from a process that an agent started; the daemon checks the second part itself.
 //! [`term::Term`] stands between the commands and the real terminal, so that tests drive them with a script.
 
@@ -16,7 +16,7 @@ pub mod watch;
 
 use std::sync::Arc;
 
-use daemon::proto::{HUMAN_REQUIRED_TEXT, code};
+use daemon::proto::{code, human_required_text};
 use daemon::{CallError, DaemonClient};
 use serde_json::{Value, json};
 use zeroize::Zeroize;
@@ -74,7 +74,10 @@ impl Fail {
 }
 
 /// What to say when the daemon does not run.
-pub const NO_DAEMON_TEXT: &str = "Брокер не запущен. Запустите его командой «vaultwarden-mcp-broker daemon» (на машине с экраном ещё и «vaultwarden-mcp-broker open»).";
+#[must_use]
+pub fn no_daemon_text() -> String {
+    i18n::t!("cli.error.noDaemon")
+}
 
 /// The state of the terminal that goes with every call: the daemon admits a command of a person only when the
 /// standard input and output are a terminal.
@@ -143,15 +146,15 @@ pub fn report(term: &mut dyn Term, f: &Fail) -> i32 {
     let w = term.width();
     match f {
         Fail::NoDaemon => {
-            term.err(&text::para(NO_DAEMON_TEXT, w));
+            term.err(&text::para(&no_daemon_text(), w));
             EXIT_FAIL
         }
         Fail::Io => {
-            term.err(&text::para("Брокер не ответил. Повторите команду.", w));
+            term.err(&text::para(&i18n::t!("cli.error.noAnswer"), w));
             EXIT_FAIL
         }
         Fail::Human => {
-            term.err(&text::styled(HUMAN_REQUIRED_TEXT, w, |l| st.alarm(l)));
+            term.err(&text::styled(&human_required_text(), w, |l| st.alarm(l)));
             EXIT_HUMAN
         }
         Fail::Refused {
@@ -185,16 +188,27 @@ pub fn require_terminal(term: &dyn Term) -> Result<(), Fail> {
     }
 }
 
-/// Asks a yes or no question; the answer to a bare Enter is `default`. «д», «да», «y», «yes» are yes.
+/// Asks a yes or no question; the answer to a bare Enter is `default`. `y` and `yes` are always yes, and so are
+/// the words of the dictionary entry `cli.confirm.yesWords`.
 pub fn confirm(term: &mut dyn Term, question: &str, default: bool) -> bool {
-    let hint = if default { "[Д/н]" } else { "[д/Н]" };
+    let hint = if default {
+        i18n::t!("cli.confirm.hintDefaultYes")
+    } else {
+        i18n::t!("cli.confirm.hintDefaultNo")
+    };
     term.out(&format!("{question} {hint}: "));
     match term.read_line(None) {
-        Line::Text(s) => match s.trim().to_lowercase().as_str() {
-            "" => default,
-            "д" | "да" | "y" | "yes" => true,
-            _ => false,
-        },
+        Line::Text(s) => {
+            let typed = s.trim().to_lowercase();
+            if typed.is_empty() {
+                return default;
+            }
+            typed == "y"
+                || typed == "yes"
+                || i18n::t!("cli.confirm.yesWords")
+                    .split('|')
+                    .any(|w| w.to_lowercase() == typed)
+        }
         _ => false,
     }
 }

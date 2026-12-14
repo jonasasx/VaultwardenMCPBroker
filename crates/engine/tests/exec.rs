@@ -200,7 +200,7 @@ async fn single_quotes_and_bad_arguments() {
         )
         .await;
     assert!(
-        is_err && text.contains("одинарных кавычках"),
+        is_err && text.contains("inside single quotes"),
         "single quotes: {text}"
     );
     // single-quoted neighbours do not matter when the placeholder is in double quotes
@@ -232,7 +232,10 @@ async fn approvals() {
     // deny: the command does not run
     x.approver.set_decision(Decision::Deny);
     let (text, is_err) = x.call("exec", args.clone()).await;
-    assert!(is_err && text.contains("не разрешил"), "deny: {text}");
+    assert!(
+        is_err && text.contains("did not allow the use of the secret"),
+        "deny: {text}"
+    );
     assert!(!marker.exists(), "the command ran after a refusal");
     // "always" is not offered for exec: an answer "always" counts as "once", nothing is remembered and
     // every call asks again
@@ -330,7 +333,9 @@ async fn approval_timeout_is_a_refusal() {
         )
         .await;
     assert!(
-        is_err && t0.elapsed() < Duration::from_secs(3) && text.contains("подтверждение"),
+        is_err
+            && t0.elapsed() < Duration::from_secs(3)
+            && text.contains("user confirmation is unavailable"),
         "approval timeout: {is_err} {text} {:?}",
         t0.elapsed()
     );
@@ -351,11 +356,13 @@ async fn no_answer_from_the_user_is_told_to_the_agent() {
         )
         .await;
     assert!(
-        is_err && text.contains("пользователь не ответил") && text.contains("5 минут"),
+        is_err
+            && text.contains("the user did not answer the request")
+            && text.contains("5 minutes"),
         "{text}"
     );
     assert!(
-        !text.contains("недоступно"),
+        !text.contains("unavailable"),
         "not the 'unavailable' text: {text}"
     );
 }
@@ -384,7 +391,7 @@ async fn cancelled_call_kills_the_child() {
         )
         .await;
     assert!(
-        is_err && text.contains("отменён") && t0.elapsed() < Duration::from_secs(10),
+        is_err && text.contains("call canceled") && t0.elapsed() < Duration::from_secs(10),
         "{text} {:?}",
         t0.elapsed()
     );

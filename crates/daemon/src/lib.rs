@@ -30,6 +30,7 @@ pub mod ipc;
 pub mod ipc_server;
 #[cfg(unix)]
 pub mod keystore;
+pub mod lang;
 pub mod paths;
 pub mod protector;
 pub mod proto;
@@ -45,4 +46,5 @@ pub use client::{
     DaemonResolver, DaemonSettings, SpawnSpec,
 };
 pub use daemon::{Daemon, DaemonConfig, StartError};
+pub use lang::{init_language, init_language_in};
 pub use paths::Paths;

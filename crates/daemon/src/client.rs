@@ -517,8 +517,11 @@ impl Resolver for DaemonResolver {
         let res: ResolveResult = c.call("resolve", params).await.map_err(|e| {
             if matches!(e, CallError::NoDaemon) {
                 eprintln!(
-                    "vaultwarden-mcp-broker: брокер не запущен и не запустился за {} с. Запустите «vaultwarden-mcp-broker daemon» или откройте окно брокера",
-                    c.cfg.start_wait.as_secs()
+                    "{}",
+                    i18n::t!(
+                        "daemon.client.noDaemon",
+                        seconds = c.cfg.start_wait.as_secs()
+                    )
                 );
             }
             SecretError(e.kind())

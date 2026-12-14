@@ -112,12 +112,12 @@ async fn window_access_open_window_is_refused_when_an_agent_is_a_parent() {
     #[cfg(windows)]
     assert_eq!(
         message("window_forbidden"),
-        "Окно нужно открыть самому: меню «Пуск» → «Vaultwarden MCP Broker»"
+        "The window has to be opened by the user: Start menu → \"Vaultwarden MCP Broker\""
     );
     #[cfg(not(windows))]
     assert!(
         message("window_forbidden")
-            .starts_with("Окно нужно открыть самому: меню приложений → «Vaultwarden MCP Broker»"),
+            .starts_with("The window has to be opened by the user: applications menu → \"Vaultwarden MCP Broker\""),
         "{}",
         message("window_forbidden")
     );
@@ -479,7 +479,7 @@ async fn key_derivation_a_weak_key_derivation_is_refused_unless_the_policy_allow
         v["error"]["message"]
             .as_str()
             .unwrap()
-            .contains("слабые параметры")
+            .contains("weak encryption parameters")
     );
     assert_eq!(w.status().await["state"], "locked");
     // the default policy file of the harness allows it
@@ -837,14 +837,14 @@ async fn state_file_integrity_settings_edited_behind_the_daemon_are_reset_and_re
     let (_, s, _) = w.req("GET", "/api/settings", None).await;
     assert_eq!(
         s["settings"],
-        json!({"server": "", "email": "", "retention_days": 7, "ask_on_first_use": true, "bind_host": true, "idle_lock_minutes": 0, "headless": "auto", "update_policy": "auto"}),
+        json!({"server": "", "email": "", "retention_days": 7, "ask_on_first_use": true, "bind_host": true, "idle_lock_minutes": 0, "headless": "auto", "update_policy": "auto", "language": "auto"}),
         "the settings are back to the safe defaults"
     );
     let notice = w.status().await["tamper_notice"].clone();
     assert!(
         notice
             .as_str()
-            .is_some_and(|n| n.contains("изменён не через брокер")),
+            .is_some_and(|n| n.contains("changed outside the broker")),
         "{notice}"
     );
     assert!(audit_text(&e).contains(r#""tool":"integrity""#));
@@ -899,7 +899,9 @@ async fn state_file_integrity_decisions_edited_behind_the_daemon_are_dropped() {
     );
     let notice = w.status().await["tamper_notice"].clone();
     assert!(
-        notice.as_str().is_some_and(|n| n.contains("«Всегда»")),
+        notice
+            .as_str()
+            .is_some_and(|n| n.contains("\"Always allow\"")),
         "{notice}"
     );
 }

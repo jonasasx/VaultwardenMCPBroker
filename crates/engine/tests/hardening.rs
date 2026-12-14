@@ -406,7 +406,10 @@ async fn network_guard_loopback_is_refused_when_the_record_does_not_name_it() {
             json!({"method": "GET", "url": format!("{}/bearer", x.srv.a_url), "headers": {"Authorization": "Bearer {{vw:nouri:token}}"}}),
         )
         .await;
-    assert!(is_err && text.contains("адрес назначения закрыт"), "{text}");
+    assert!(
+        is_err && text.contains("the destination address is closed"),
+        "{text}"
+    );
     assert!(x.srv.log().is_empty(), "the server must not be contacted");
     // also without any placeholder: the broker is not a way out of the agent's network sandbox
     let (text, is_err) = x
@@ -415,7 +418,10 @@ async fn network_guard_loopback_is_refused_when_the_record_does_not_name_it() {
             json!({"method": "GET", "url": format!("{}/bearer", x.srv.a_url)}),
         )
         .await;
-    assert!(is_err && text.contains("адрес назначения закрыт"), "{text}");
+    assert!(
+        is_err && text.contains("the destination address is closed"),
+        "{text}"
+    );
     assert!(x.srv.log().is_empty());
     let ev = x
         .auditor
@@ -446,7 +452,7 @@ async fn network_guard_metadata_private_and_link_local_addresses_are_refused() {
             .call("http_request", json!({"method": "GET", "url": url}))
             .await;
         assert!(
-            is_err && text.contains("адрес назначения закрыт"),
+            is_err && text.contains("the destination address is closed"),
             "{url}: {text}"
         );
         assert!(
@@ -486,7 +492,10 @@ async fn network_guard_a_redirect_to_a_private_address_is_refused() {
             json!({"method": "GET", "url": format!("{}/redirect-meta", x.srv.a_url), "headers": {"Authorization": "Bearer {{vw:sample-item:token}}"}}),
         )
         .await;
-    assert!(is_err && text.contains("адрес назначения закрыт"), "{text}");
+    assert!(
+        is_err && text.contains("the destination address is closed"),
+        "{text}"
+    );
     // the first hop was made (the record names it), the second was not
     assert_eq!(x.srv.log_for("A"), 1);
 }
@@ -522,7 +531,7 @@ async fn refused_write(x: &TEnv, path: std::path::PathBuf, why: &str) {
         )
         .await;
     assert!(
-        is_err && text.contains("путь отклонён"),
+        is_err && text.contains("path rejected"),
         "{why}: {path:?}: {text}"
     );
     // nothing was created, not even a file with another spelling of the name
@@ -579,7 +588,7 @@ async fn file_permissions_windows_name_tricks_are_refused() {
                 json!({"path": p, "template": "K={{vw:sample-item:token}}"}),
             )
             .await;
-        assert!(is_err && text.contains("путь отклонён"), "{rel}: {text}");
+        assert!(is_err && text.contains("path rejected"), "{rel}: {text}");
         assert!(!p.exists(), "{rel} was created");
     }
     // the broker's own data and program folders
@@ -596,7 +605,7 @@ async fn file_permissions_windows_name_tricks_are_refused() {
                     json!({"path": p, "template": "K={{vw:sample-item:token}}", "overwrite": true}),
                 )
                 .await;
-            assert!(is_err && text.contains("путь отклонён"), "{rel}: {text}");
+            assert!(is_err && text.contains("path rejected"), "{rel}: {text}");
             assert_eq!(p.exists(), existed, "{rel}");
         }
     }

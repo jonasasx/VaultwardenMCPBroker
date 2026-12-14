@@ -94,7 +94,7 @@ mod imp {
     }
 
     fn os_error(e: &windows::core::Error) -> io::Error {
-        io::Error::other(format!("оболочка Windows не создала ярлык ({e})"))
+        io::Error::other(i18n::t!("installer.shortcut.shellFailed", detail = e))
     }
 
     /// COM on the current thread for the lifetime of the guard.

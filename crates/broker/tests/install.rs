@@ -25,10 +25,10 @@ const EXE: &str = "";
 
 /// What the setup and the removal report about the shortcut.
 #[cfg(windows)]
-const SHORTCUT_TITLE: &str = "Ярлык в меню «Пуск»";
+const SHORTCUT_TITLE: &str = "Start menu shortcut";
 #[cfg(not(windows))]
 #[cfg_attr(target_os = "macos", allow(dead_code))]
-const SHORTCUT_TITLE: &str = "Ярлык в меню приложений";
+const SHORTCUT_TITLE: &str = "Application menu shortcut";
 
 static N: AtomicU32 = AtomicU32::new(0);
 /// Windows hands every inheritable handle to every child: two tests that spawn at once would give one test's
@@ -113,6 +113,8 @@ impl Sb {
             .env("VW_MCP_BROKER_NO_BROWSER", "1")
             .env("VW_MCP_BROKER_SESSION", "screen")
             .env("VW_MCP_BROKER_KEY_STORE", "file")
+            // the texts the tests read are English, whatever the language of the machine is
+            .env("VW_MCP_BROKER_LANG", "en")
             // the tests run under an agent themselves; the refusal for an agent has a test of its own
             .env("VW_MCP_BROKER_SKIP_AGENT_CHECK", "1")
             .env("VW_MCP_BROKER_POLICY", self.root.join("no-policy.json"))
@@ -178,7 +180,7 @@ impl Sb {
 
     fn daemon_up(&self, exe: &Path) -> bool {
         let o = self.run(exe, &["status"]);
-        o.status.success() && String::from_utf8_lossy(&o.stdout).contains("запущен")
+        o.status.success() && String::from_utf8_lossy(&o.stdout).contains("running")
     }
 }
 
@@ -335,10 +337,10 @@ fn agent_hub_commands_read_the_cache_and_change_nothing() {
     // not installed: nothing to do
     let o = sb.run(&exe, &["agents", "connect", "agent-hub"]);
     assert!(o.status.success(), "{}", text(&o));
-    assert!(text(&o).contains("не найден"), "{}", text(&o));
+    assert!(text(&o).contains("not found"), "{}", text(&o));
     let o = sb.run(&exe, &["agents", "status"]);
     assert!(
-        text(&o).contains("Agent Hub") && text(&o).contains("не установлен"),
+        text(&o).contains("Agent Hub") && text(&o).contains("not installed"),
         "{}",
         text(&o)
     );
@@ -349,7 +351,7 @@ fn agent_hub_commands_read_the_cache_and_change_nothing() {
     let out = text(&o);
     assert_eq!(o.status.code(), Some(3), "{out}");
     assert!(
-        out.contains("нужен ручной шаг") && out.contains("mcp_add"),
+        out.contains("a manual step is needed") && out.contains("mcp_add"),
         "{out}"
     );
     let json_start = out.find('{').expect("the entry");
@@ -375,7 +377,7 @@ fn agent_hub_commands_read_the_cache_and_change_nothing() {
     let before = std::fs::read(hub.join("mcp-registry.json")).unwrap();
     let o = sb.run(&exe, &["agents", "status"]);
     assert!(
-        text(&o).contains("подключён (по кэшу реестра хаба)"),
+        text(&o).contains("connected (from the hub registry cache)"),
         "{}",
         text(&o)
     );
@@ -406,12 +408,12 @@ fn dry_run_shows_the_plan_and_changes_nothing() {
     let o = sb.run(&broker(), &["setup", "--dry-run"]);
     let out = text(&o);
     assert!(o.status.success(), "{out}");
-    assert!(out.contains("[план]"), "{out}");
+    assert!(out.contains("[plan]"), "{out}");
     assert!(
         out.contains("claude mcp add --scope user vaultwarden-mcp-broker --"),
         "{out}"
     );
-    assert!(out.contains("Это план: ничего не изменено"), "{out}");
+    assert!(out.contains("This is a plan: nothing was changed"), "{out}");
     assert!(!sb.install.exists(), "no files");
     assert!(!sb.data.exists(), "no data directory, no daemon");
     assert!(autostart_value(&sb).is_none());
@@ -470,11 +472,11 @@ async fn setup_installs_connects_agents_and_is_idempotent() {
             .unwrap()
             .contains_key("vaultwarden-mcp-broker")
     );
-    assert!(out.contains("Qwen Code: не установлен"), "{out}");
+    assert!(out.contains("Qwen Code: not installed"), "{out}");
     assert!(out.contains("Agent Hub"), "{out}");
     #[cfg(not(target_os = "macos"))]
     {
-        assert!(out.contains(&format!("{SHORTCUT_TITLE}: создан")), "{out}");
+        assert!(out.contains(&format!("{SHORTCUT_TITLE}: created")), "{out}");
         assert!(
             sb.shortcut().is_file(),
             "the shortcut is in the sandbox menu"
@@ -484,11 +486,11 @@ async fn setup_installs_connects_agents_and_is_idempotent() {
     assert_eq!(adds, 2);
     let pid = sb.daemon_pid().unwrap();
 
-    // a second run changes nothing: no [готово], no CLI call, the same daemon
+    // a second run changes nothing: no [done], no CLI call, the same daemon
     let o = sb.run(&exe, &["setup", "--no-open"]);
     let out2 = text(&o);
     assert!(o.status.success(), "{out2}");
-    assert!(!out2.contains("[готово]"), "{out2}");
+    assert!(!out2.contains("[done]"), "{out2}");
     assert_eq!(sb.calls().len(), adds);
     assert_eq!(sb.daemon_pid(), Some(pid));
 
@@ -496,11 +498,11 @@ async fn setup_installs_connects_agents_and_is_idempotent() {
     let o = sb.run(&exe, &["agents", "status"]);
     let st = text(&o);
     assert!(
-        st.contains("Claude Code") && st.contains("подключён"),
+        st.contains("Claude Code") && st.contains("connected"),
         "{st}"
     );
     assert!(
-        st.contains("Qwen Code") && st.contains("не установлен"),
+        st.contains("Qwen Code") && st.contains("not installed"),
         "{st}"
     );
     assert_eq!(sb.calls().len(), adds);
@@ -537,7 +539,7 @@ async fn setup_installs_connects_agents_and_is_idempotent() {
         by("qwen-code")["reason"]
             .as_str()
             .unwrap()
-            .contains("не найдена")
+            .contains("not installed on this computer")
     );
 
     let (code, v) = w
@@ -709,16 +711,10 @@ fn update_replaces_the_file_under_a_running_daemon() {
     );
     let out = text(&o);
     assert!(o.status.success(), "{out}");
-    assert!(
-        out.contains("[готово]") && out.contains("перезапущен"),
-        "{out}"
-    );
+    assert!(out.contains("[done]") && out.contains("restarted"), "{out}");
     // nobody unlocked the vault of this sandbox: the text must not claim a restored key
-    assert!(
-        out.contains("перезапущен, хранилище заблокировано"),
-        "{out}"
-    );
-    assert!(!out.contains("восстановлен"), "{out}");
+    assert!(out.contains("restarted, the vault is locked"), "{out}");
+    assert!(!out.contains("restored"), "{out}");
     assert_eq!(sha(&exe), sha(&newer), "the installed file is the new one");
     wait("the daemon restarts", 20, || {
         sb.daemon_pid().is_some_and(|p| p != pid) && sb.daemon_up(&exe)
@@ -742,7 +738,7 @@ fn update_replaces_the_file_under_a_running_daemon() {
         ],
     );
     assert!(o.status.success());
-    assert!(!text(&o).contains("[готово]"), "{}", text(&o));
+    assert!(!text(&o).contains("[done]"), "{}", text(&o));
 
     // not a broker: refused, the installed file stays
     let junk = sb.root.join("junk.exe");
@@ -758,7 +754,7 @@ fn update_replaces_the_file_under_a_running_daemon() {
         ],
     );
     assert!(!o.status.success());
-    assert!(text(&o).contains("[ОШИБКА]"), "{}", text(&o));
+    assert!(text(&o).contains("[ERROR]"), "{}", text(&o));
     assert_eq!(sha(&exe), sha(&newer));
 }
 
@@ -819,7 +815,7 @@ fn the_shortcut_opens_the_window_and_starts_the_daemon() {
     };
     let out = text(&o);
     assert!(o.status.success(), "{out}");
-    assert!(out.contains("Окно брокера открыто"), "{out}");
+    assert!(out.contains("The broker window is open"), "{out}");
     assert!(
         !out.contains("#token=") && !out.contains("http://127.0.0.1"),
         "no address with a token may be printed: {out}"
@@ -835,7 +831,7 @@ fn uninstall_removes_everything_but_the_data() {
     let out = text(&o);
     assert!(o.status.success(), "{out}");
     assert!(
-        out.contains("Данные и ключ") && out.contains("сохранены"),
+        out.contains("Data and key") && out.contains("kept in"),
         "{out}"
     );
     // agents: the broker's entry is gone and the wrapped server is back to what it was
@@ -863,7 +859,7 @@ fn uninstall_removes_everything_but_the_data() {
     // the shortcut
     #[cfg(not(target_os = "macos"))]
     {
-        assert!(out.contains(&format!("{SHORTCUT_TITLE}: удалён")), "{out}");
+        assert!(out.contains(&format!("{SHORTCUT_TITLE}: removed")), "{out}");
         assert!(!sb.shortcut().exists());
     }
     // the daemon is gone
@@ -962,7 +958,7 @@ fn update_verification_update_with_a_wrong_hash_does_not_start_the_file() {
         );
         let out = text(&o);
         assert!(!o.status.success(), "{out}");
-        assert!(out.contains("[ОШИБКА]"), "{out}");
+        assert!(out.contains("[ERROR]"), "{out}");
         assert!(
             !started(&sb),
             "the file was started although its hash is wrong"
@@ -1064,7 +1060,7 @@ VWTEST version=9.9.9
     // this build holds only the release key: a signature made with the test's own key does not verify
     let o = run(&[], &mpath);
     assert!(!o.status.success(), "{}", text(&o));
-    assert!(text(&o).contains("ключом релизов"), "{}", text(&o));
+    assert!(text(&o).contains("release key"), "{}", text(&o));
     // a development build can trust a key of the test's own
     let o = run(&[("VW_MCP_BROKER_RELEASE_PUBKEY", &pubkey)], &mpath);
     assert!(o.status.success(), "{}", text(&o));
@@ -1082,7 +1078,7 @@ VWTEST version=9.9.9
     std::fs::write(&newer, b"another file").unwrap();
     let o = run(&[("VW_MCP_BROKER_RELEASE_PUBKEY", &pubkey)], &mpath);
     assert!(!o.status.success());
-    assert!(text(&o).contains("не совпал"), "{}", text(&o));
+    assert!(text(&o).contains("does not match"), "{}", text(&o));
 }
 
 // ---------- window access: `open` for an agent ----------
@@ -1114,6 +1110,7 @@ fn window_access_open_is_refused_for_a_caller_that_has_an_agent_among_its_parent
             .env("VW_MCP_BROKER_NO_BROWSER", "1")
             .env("VW_MCP_BROKER_SESSION", "screen")
             .env("VW_MCP_BROKER_KEY_STORE", "file")
+            .env("VW_MCP_BROKER_LANG", "en")
             .env("VW_MCP_BROKER_POLICY", sb.root.join("no-policy.json"))
             .raw_arg(format!("/D /C \"\"{}\" open{extra}\"", exe.display()))
             .stdin(Stdio::null());
@@ -1128,7 +1125,7 @@ fn window_access_open_is_refused_for_a_caller_that_has_an_agent_among_its_parent
         let out = text(&o);
         assert!(!o.status.success(), "{out}");
         assert!(
-            out.contains("Окно нужно открыть самому: меню «Пуск» → «Vaultwarden MCP Broker»"),
+            out.contains(&daemon::proto::window_forbidden_text()),
             "{out}"
         );
         assert!(
@@ -1169,7 +1166,7 @@ fn window_access_open_is_refused_for_a_caller_that_has_an_agent_among_its_parent
         let out = text(&o);
         assert!(!o.status.success(), "{out}");
         assert!(
-            out.contains("Окно нужно открыть самому: меню приложений"),
+            out.contains(&daemon::proto::window_forbidden_text()),
             "{out}"
         );
         assert!(
@@ -1374,7 +1371,12 @@ impl Sb {
 
     fn cmd_up(&self, exe: &Path, srv: &Server, k: &Keys) -> Command {
         let mut c = self.cmd(exe);
-        c.env("VW_MCP_BROKER_UPDATE_URL", srv.url())
+        // The daemon of the sandbox is started by these commands and the default policy is the automatic update:
+        // after its first look (90 seconds by default) it would download and install a valid manifest by itself,
+        // in the middle of a test that is not about the automatic update. On a loaded machine a test lasts that
+        // long. The daemon looks once a day here; the tests of the automatic update set their own tick later.
+        c.env("VW_MCP_BROKER_UPDATE_TICK_MS", "86400000")
+            .env("VW_MCP_BROKER_UPDATE_URL", srv.url())
             .env("VW_MCP_BROKER_RELEASE_PUBKEY", &k.hex);
         c
     }
@@ -1412,7 +1414,7 @@ fn update_check_follows_the_redirect_verifies_and_reports() {
     publish(&srv, &k, &Pub::new(current, b"same".to_vec()));
     let o = sb.run_up(&exe, &srv, &k, &["update", "--check"]);
     assert!(o.status.success(), "{}", text(&o));
-    assert!(text(&o).contains("последняя версия"), "{}", text(&o));
+    assert!(text(&o).contains("latest version"), "{}", text(&o));
     assert!(
         srv.hit("/rel/latest.json.sig"),
         "the signature is fetched next to the manifest"
@@ -1437,7 +1439,7 @@ fn update_check_follows_the_redirect_verifies_and_reports() {
     p.min_version = Some("9.0.0".into());
     publish(&srv, &k, &p);
     let o = sb.run_up(&exe, &srv, &k, &["update", "--check"]);
-    assert!(text(&o).contains("обязательное"), "{}", text(&o));
+    assert!(text(&o).contains("mandatory"), "{}", text(&o));
 }
 
 #[test]
@@ -1454,7 +1456,7 @@ fn update_check_refuses_a_forged_expired_old_or_foreign_manifest() {
     // signed by another key
     publish(&srv, &keys(12), &Pub::new("9.9.9", b"new".to_vec()));
     let (ok, t) = check(&sb);
-    assert!(!ok && t.contains("подпись"), "{t}");
+    assert!(!ok && t.contains("signature"), "{t}");
 
     // changed after signing
     let m = publish(&srv, &k, &Pub::new("9.9.9", b"new".to_vec()));
@@ -1466,7 +1468,7 @@ fn update_check_refuses_a_forged_expired_old_or_foreign_manifest() {
             .into_bytes(),
     );
     let (ok, t) = check(&sb);
-    assert!(!ok && t.contains("подпись"), "{t}");
+    assert!(!ok && t.contains("signature"), "{t}");
 
     // expired
     let mut p = Pub::new("9.9.9", b"new".to_vec());
@@ -1474,24 +1476,24 @@ fn update_check_refuses_a_forged_expired_old_or_foreign_manifest() {
     p.expires_in = -100 * 86_400;
     publish(&srv, &k, &p);
     let (ok, t) = check(&sb);
-    assert!(!ok && t.contains("срок действия"), "{t}");
+    assert!(!ok && t.contains("expired"), "{t}");
 
     // older than the installed version: a replayed manifest
     publish(&srv, &k, &Pub::new("0.0.1", b"old".to_vec()));
     let (ok, t) = check(&sb);
-    assert!(!ok && t.contains("старее"), "{t}");
+    assert!(!ok && t.contains("older"), "{t}");
 
     // no file for this system
     let mut p = Pub::new("9.9.9", b"new".to_vec());
     p.os = if cfg!(windows) { "linux" } else { "windows" }.into();
     publish(&srv, &k, &p);
     let (ok, t) = check(&sb);
-    assert!(!ok && t.contains("нет файла"), "{t}");
+    assert!(!ok && t.contains("no file"), "{t}");
 
     // the server has nothing
     srv.files.lock().unwrap().clear();
     let (ok, t) = check(&sb);
-    assert!(!ok && t.contains("ошибкой (404)"), "{t}");
+    assert!(!ok && t.contains("answered with an error (404)"), "{t}");
     // and the failure is what the window will show
     assert!(sb.update_state()["error"].is_string());
 }
@@ -1512,10 +1514,7 @@ fn update_installs_the_new_version_keeps_the_old_one_and_rolls_back() {
     let o = sb.run_up(&exe, &srv, &k, &["update"]);
     let out = text(&o);
     assert!(o.status.success(), "{out}");
-    assert!(
-        out.contains("обновление") && out.contains("→ 9.9.9"),
-        "{out}"
-    );
+    assert!(out.contains("update") && out.contains("→ 9.9.9"), "{out}");
     assert_eq!(
         std::fs::read(&exe).unwrap(),
         new_bytes,
@@ -1545,7 +1544,7 @@ fn update_installs_the_new_version_keeps_the_old_one_and_rolls_back() {
     // the same version again: nothing to do
     let o = sb.run_up(&exe, &srv, &k, &["update"]);
     assert!(
-        o.status.success() && text(&o).contains("обновлять нечего"),
+        o.status.success() && text(&o).contains("nothing to update"),
         "{}",
         text(&o)
     );
@@ -1581,7 +1580,7 @@ fn a_new_version_that_does_not_start_is_replaced_by_the_old_one() {
     let out = text(&o);
     assert!(!o.status.success(), "{out}");
     assert!(
-        out.contains("Откат на прежнюю версию: прежний файл возвращён"),
+        out.contains("Rolling back to the previous version: the previous file was restored"),
         "{out}"
     );
     assert_eq!(sha(&exe), old_sha, "the old program is back");
@@ -1609,7 +1608,7 @@ fn a_file_that_differs_from_the_manifest_is_not_installed() {
     publish(&srv, &k, &p);
     let o = sb.run_up(&exe, &srv, &k, &["update"]);
     assert!(
-        !o.status.success() && text(&o).contains("хэш файла не совпал"),
+        !o.status.success() && text(&o).contains("The file hash does not match"),
         "{}",
         text(&o)
     );
@@ -1619,7 +1618,7 @@ fn a_file_that_differs_from_the_manifest_is_not_installed() {
     publish(&srv, &k, &p);
     let o = sb.run_up(&exe, &srv, &k, &["update"]);
     assert!(
-        !o.status.success() && text(&o).contains("размер файла"),
+        !o.status.success() && text(&o).contains("The file size"),
         "{}",
         text(&o)
     );
@@ -1629,7 +1628,7 @@ fn a_file_that_differs_from_the_manifest_is_not_installed() {
     publish(&srv, &k, &p);
     let o = sb.run_up(&exe, &srv, &k, &["update"]);
     assert!(
-        !o.status.success() && text(&o).contains("больше ожидаемого"),
+        !o.status.success() && text(&o).contains("larger than expected"),
         "{}",
         text(&o)
     );
@@ -1646,7 +1645,7 @@ fn a_file_that_differs_from_the_manifest_is_not_installed() {
     srv.hits.lock().unwrap().clear();
     let o = sb.run_up(&exe, &srv, &k, &["update", "--dry-run"]);
     assert!(
-        o.status.success() && text(&o).contains("[план]"),
+        o.status.success() && text(&o).contains("[plan]"),
         "{}",
         text(&o)
     );
@@ -1727,7 +1726,7 @@ async fn the_window_checks_and_installs_through_the_helper() {
         sb.update_state()["last_apply"]["detail"]
             .as_str()
             .unwrap()
-            .contains("автоматически")
+            .contains("automatically")
     );
     wait("the replaced file is removed", 30, || {
         sb.leftovers().is_empty()
@@ -1765,7 +1764,7 @@ fn the_automatic_policy_installs_without_being_asked() {
         sb.update_state()["last_apply"]["detail"]
             .as_str()
             .unwrap()
-            .contains("автоматически")
+            .contains("automatically")
     );
 }
 
@@ -1784,7 +1783,7 @@ fn an_update_that_cannot_tell_whether_requests_wait_needs_the_users_word() {
     let o = sb.run_up(&broker(), &srv, &k, &["update"]);
     assert!(!o.status.success(), "{}", text(&o));
     assert!(
-        text(&o).contains("Перезапуск брокера отложен") && text(&o).contains("--yes"),
+        text(&o).contains("Broker restart postponed") && text(&o).contains("--yes"),
         "{}",
         text(&o)
     );

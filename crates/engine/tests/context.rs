@@ -78,15 +78,19 @@ async fn context_reaches_resolver() {
 #[tokio::test]
 async fn refusal_kinds_become_denied_messages() {
     for (kind, needle, status) in [
-        (ErrorKind::Denied, "не разрешил", "denied"),
+        (
+            ErrorKind::Denied,
+            "did not allow the use of the secret",
+            "denied",
+        ),
         (
             ErrorKind::HostDenied,
-            "адрес не разрешён для этой записи",
+            "the address is not allowed for this item",
             "denied",
         ),
         (
             ErrorKind::ApprovalTimeout,
-            "пользователь не ответил",
+            "the user did not answer the request",
             "denied",
         ),
     ] {

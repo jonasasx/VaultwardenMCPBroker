@@ -31,6 +31,7 @@ missing_docs = "warn"
 
 [dependencies]
 engine = { path = "../engine" }
+i18n = { path = "../i18n" }
 vwclient = { path = "../vwclient" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-util", "net", "time", "sync", "fs", "process", "signal"] }
 async-trait = "0.1"
