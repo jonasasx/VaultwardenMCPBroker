@@ -285,6 +285,7 @@ async fn approvals() {
         settings: Some(Settings {
             ask_on_first_use: false,
             bind_host: true,
+            allow_all: false,
         }),
         no_uri: false,
         ..TOpt::default()

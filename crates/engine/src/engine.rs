@@ -620,12 +620,18 @@ impl Lease<'_> {
                 _ => action.to_string(),
             };
             let uris = self.uris.get(&item).map_or(&[][..], Vec::as_slice);
-            if action == ACTION_HTTP && st.bind_host && !uris.is_empty() {
+            // unattended mode keeps the binding a hard check even when the person turned it off: nobody is there to
+            // look at a host that the record does not list
+            if action == ACTION_HTTP && (st.bind_host || st.allow_all) && !uris.is_empty() {
                 if uri_binding_matches(uris, scheme, host) {
                     set_note("uri_match");
                     continue;
                 }
                 return Err(ToolErr::Denied("host"));
+            }
+            if st.allow_all {
+                set_note("allowed_auto");
+                continue;
             }
             if !st.ask_on_first_use {
                 set_note("ask_off");

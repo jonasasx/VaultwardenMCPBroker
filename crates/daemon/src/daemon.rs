@@ -11,6 +11,7 @@ use serde_json::json;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
+use crate::allow_all::AllowAll;
 use crate::app::App;
 use crate::approvals::{Approvals, DEFAULT_TIMEOUT};
 use crate::audit::AuditLog;
@@ -272,6 +273,12 @@ impl Daemon {
             Arc::clone(&audit),
         ));
         approvals.set_headless_grace(cfg.headless_grace);
+        let allow_all = Arc::new(AllowAll::new(
+            Arc::clone(&settings),
+            Arc::clone(&clock),
+            Arc::clone(&audit),
+        ));
+        approvals.set_allow_all(Arc::clone(&allow_all));
         let gate = Gate::new(
             Arc::clone(&vault),
             Arc::clone(&settings),
@@ -280,6 +287,7 @@ impl Daemon {
             Arc::clone(&audit),
             Arc::clone(&window),
             Arc::clone(&clock),
+            Arc::clone(&allow_all),
         );
         let endpoint = cfg.endpoint.unwrap_or_else(|| paths.endpoint());
         let mut app = App::new(
@@ -293,6 +301,7 @@ impl Daemon {
             audit,
             Arc::clone(&window),
             gate,
+            allow_all,
             cfg.allowed_image,
         );
         app.skip_agent_check = cfg.skip_agent_check;
@@ -486,4 +495,53 @@ pub async fn run(cfg: DaemonConfig) -> Result<(), StartError> {
     wait_for_stop().await;
     d.stop().await;
     Ok(())
+}
+
+/// Why the approval mode could not be written without a daemon.
+#[derive(Debug)]
+pub enum OfflineError {
+    /// A daemon runs on these data: the mode is changed through it (`settings set approval_mode`).
+    Running,
+    /// The files could not be written.
+    Io(String),
+}
+
+/// Writes the approval mode into the settings of a data directory while no daemon runs on it (the installer, before
+/// the first start). The write goes through the same store as the daemon's own, so the checksum of the file is
+/// recorded and a start finds it genuine. `duration` ends a timed `allow_all`.
+///
+/// # Errors
+/// [`OfflineError`].
+pub fn set_approval_mode_offline(
+    paths: &Paths,
+    policy_file: &std::path::Path,
+    clock: &dyn Clock,
+    mode: crate::settings::ApprovalMode,
+    duration: Option<Duration>,
+) -> Result<(), OfflineError> {
+    let io_err = |e: io::Error| OfflineError::Io(e.to_string());
+    fsutil::ensure_private_dir(&paths.dir).map_err(io_err)?;
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(paths.lock())
+        .map_err(io_err)?;
+    match lock.try_lock() {
+        Ok(()) => {}
+        Err(std::fs::TryLockError::WouldBlock) => return Err(OfflineError::Running),
+        Err(std::fs::TryLockError::Error(e)) => return Err(io_err(e)),
+    }
+    let policy = Policy::load(policy_file);
+    let protector = platform_protector(&paths.dir.join("integrity.entropy"), Purpose::Integrity);
+    let integrity = Arc::new(Integrity::open(paths, Some(protector)));
+    let (store, _) = SettingsStore::load_checked(paths.settings(), &policy, Some(integrity));
+    let _txn = store.txn();
+    let mut s = store.get();
+    s.approval_mode = mode;
+    s.allow_all_until = match (mode, duration) {
+        (crate::settings::ApprovalMode::AllowAll, Some(d)) => Some(rfc3339(clock.now() + d)),
+        _ => None,
+    };
+    store.set(s).map_err(io_err)
 }

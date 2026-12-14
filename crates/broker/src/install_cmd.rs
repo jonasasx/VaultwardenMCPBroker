@@ -8,11 +8,13 @@ use installer::lifecycle::{self, Report, SetupOpts, UninstallOpts};
 
 use super::{Spec, flag_bool, parse_flags, usage};
 
-const SETUP_FLAGS: [Spec; 4] = [
+const SETUP_FLAGS: [Spec; 6] = [
     ("no-open", true),
     ("no-agents", true),
     ("dry-run", true),
     ("data-dir", false),
+    ("approval-mode", false),
+    ("for", false),
 ];
 const UPDATE_FLAGS: [Spec; 13] = [
     ("from", false),
@@ -95,6 +97,30 @@ pub(crate) async fn setup(args: &[String], have_console: bool, wizard: bool) -> 
         dry_run: flag(&m, "dry-run"),
         ..SetupOpts::default()
     };
+    // the approval mode is written before anything starts: the daemon then reads it as its own
+    if m.contains_key("for") && !m.contains_key("approval-mode") {
+        return bad_flags(have_console, &i18n::t!("cli.args.forNeedsMode"));
+    }
+    if let Some(mode) = m.get("approval-mode")
+        && !opts.dry_run
+    {
+        let mut term = cli::StdTerm::new();
+        let paths = daemon::Paths::new(cfg.data.dir.clone());
+        let chain = daemon::sys::parent_chain(std::process::id(), 10);
+        let skip = daemon::DEV_ENV && std::env::var_os("VW_MCP_BROKER_SKIP_AGENT_CHECK").is_some();
+        let code = cli::commands::install_approval_mode(
+            &mut term,
+            &chain,
+            skip,
+            &paths,
+            &daemon::paths::policy_path(),
+            mode,
+            m.get("for").map_or("", String::as_str),
+        );
+        if code != 0 {
+            return code;
+        }
+    }
     let rep = lifecycle::setup(&cfg, &opts).await;
     let mut text = rep.render();
     if opts.dry_run {

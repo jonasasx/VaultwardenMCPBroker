@@ -13,6 +13,7 @@ use engine::{
 use serde_json::json;
 use vwclient::Secret;
 
+use crate::allow_all::AllowAll;
 use crate::approvals::{Answer, Approvals, AskRequest};
 use crate::audit::AuditLog;
 use crate::clock::Clock;
@@ -41,6 +42,8 @@ pub struct ConnCtx {
     pub id: u64,
     /// Agent found from the process tree (`None` when it is not a known one).
     pub agent: Option<String>,
+    /// Process id of the client (`None` when the system does not tell).
+    pub pid: Option<u32>,
 }
 
 /// A request for a value.
@@ -70,7 +73,8 @@ pub struct ResolveOk {
     pub secret: Secret,
     /// URIs of the record.
     pub uris: Vec<String>,
-    /// What admitted the release: `uri_match`, `ask_off`, `allow_always_stored`, `allow_once`, `allow_always`.
+    /// What admitted the release: `uri_match`, `ask_off`, `allowed_auto`, `allow_always_stored`, `allow_once`,
+    /// `allow_always`.
     pub note: &'static str,
 }
 
@@ -168,6 +172,7 @@ pub struct Gate {
     audit: Arc<AuditLog>,
     window: Arc<Window>,
     clock: Arc<dyn Clock>,
+    allow_all: Arc<AllowAll>,
     grants: Mutex<HashMap<(u64, u64, String), SystemTime>>,
     locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
@@ -175,6 +180,7 @@ pub struct Gate {
 impl Gate {
     /// Builds the gate over the daemon's parts.
     #[must_use]
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         vault: Arc<Vault>,
         settings: Arc<SettingsStore>,
@@ -183,6 +189,7 @@ impl Gate {
         audit: Arc<AuditLog>,
         window: Arc<Window>,
         clock: Arc<dyn Clock>,
+        allow_all: Arc<AllowAll>,
     ) -> Self {
         Gate {
             vault,
@@ -192,6 +199,7 @@ impl Gate {
             audit,
             window,
             clock,
+            allow_all,
             grants: Mutex::new(HashMap::new()),
             locks: Mutex::new(HashMap::new()),
         }
@@ -226,6 +234,38 @@ impl Gate {
         }
     }
 
+    /// The journal entry of a call that the unattended mode decided: who claimed it (the name the client gave, the
+    /// agent found among its processes, its process id) and what it wanted. No values.
+    #[allow(clippy::too_many_arguments)]
+    fn audit_event(
+        &self,
+        conn: &ConnCtx,
+        client: &str,
+        action: &str,
+        host: &str,
+        item: &str,
+        fields: &[String],
+        decision: &str,
+        status: &str,
+    ) {
+        let placeholders: Vec<String> = fields.iter().map(|f| format!("{item}:{f}")).collect();
+        let mut ev = vec![
+            ("client", json!(client)),
+            ("agent", json!(conn.agent)),
+            ("pid", json!(conn.pid)),
+            ("action", json!(action)),
+            ("host", json!(host)),
+            ("placeholders", json!(placeholders)),
+            ("decision", json!(decision)),
+            ("status", json!(status)),
+            ("auto", json!(true)),
+        ];
+        if status == "denied" {
+            ev.push(("error", json!("denied host")));
+        }
+        self.audit.daemon_event("approval", &ev);
+    }
+
     /// Asks the user unless the policy already decided. Returns the note for the audit.
     async fn admit(&self, conn: &ConnCtx, q: Question<'_>) -> Result<&'static str, GateError> {
         let Question {
@@ -240,6 +280,16 @@ impl Gate {
             host_mismatch,
             record_hosts,
         } = q;
+        // unattended mode: nobody is asked. The host binding stays: a record that has URIs is not released to a host
+        // that none of them admits (the same refusal as with the binding on, whatever its setting)
+        if self.allow_all.is_on() {
+            if host_mismatch {
+                self.audit_event(conn, client, action, host, item, fields, "deny", "denied");
+                return Err(GateError::HostDenied);
+            }
+            // the journal entry follows when the value is found (`resolve`) or the question is answered (`approve`)
+            return Ok("allowed_auto");
+        }
         if !self.settings.get().ask_on_first_use {
             return Ok("ask_off");
         }
@@ -322,7 +372,9 @@ impl Gate {
         };
         let st = self.settings.get();
         let scope = scope_of(&r.action, &r.host, &r.scope_name);
-        let note = if r.action == ACTION_HTTP && st.bind_host && !item.uris.is_empty() {
+        // unattended mode keeps the binding for a record that has URIs even when the person turned it off
+        let bound = st.bind_host || self.allow_all.is_on();
+        let note = if r.action == ACTION_HTTP && bound && !item.uris.is_empty() {
             let scheme = if r.details.scheme.is_empty() {
                 "https"
             } else {
@@ -369,6 +421,19 @@ impl Gate {
             .vault
             .field(&item, &r.field)
             .map_err(|e| GateError::from(&e))?;
+        if note == "allowed_auto" {
+            // only a call that gets a value is journalled as allowed
+            self.audit_event(
+                conn,
+                client,
+                &r.action,
+                &r.host,
+                &r.item,
+                std::slice::from_ref(&r.field),
+                "allowed_auto",
+                "ok",
+            );
+        }
         Ok(ResolveOk {
             secret,
             uris: item.uris,
@@ -387,7 +452,16 @@ impl Gate {
         } else {
             r.client.as_str()
         };
-        match self
+        // unattended mode refuses on the daemon's own reading of the item, not on the client's flag
+        let mut host_mismatch = r.host_mismatch;
+        if r.action == ACTION_HTTP
+            && !host_mismatch
+            && self.allow_all.is_on()
+            && let Ok(item) = self.vault.find_item(&r.item).await
+        {
+            host_mismatch = uri_binding_mismatch(&item.uris, details_scheme(&r.details), &r.host);
+        }
+        let note = self
             .admit(
                 conn,
                 Question {
@@ -399,13 +473,26 @@ impl Gate {
                     action: &r.action,
                     scope: &r.scope,
                     details: &r.details,
-                    host_mismatch: r.host_mismatch,
+                    host_mismatch,
                     record_hosts: &r.record_hosts,
                 },
             )
-            .await?
-        {
+            .await?;
+        match note {
             "allow_always" | "allow_always_stored" => Ok(Decision::AllowAlways),
+            "allowed_auto" => {
+                self.audit_event(
+                    conn,
+                    client,
+                    &r.action,
+                    &r.host,
+                    &r.item,
+                    &r.fields,
+                    "allowed_auto",
+                    "ok",
+                );
+                Ok(Decision::AllowOnce)
+            }
             _ => Ok(Decision::AllowOnce),
         }
     }

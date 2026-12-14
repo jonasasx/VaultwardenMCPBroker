@@ -344,6 +344,7 @@ async fn host_binding() {
         settings: Some(Settings {
             ask_on_first_use: false,
             bind_host: false,
+            allow_all: false,
         }),
         no_uri: false,
         ..TOpt::default()
@@ -352,6 +353,86 @@ async fn host_binding() {
         .call("http_request", json!({"method": "GET", "url": format!("{}/bearer", y.srv.a_url), "headers": {"Authorization": "Bearer {{vw:locked:token}}"}}))
         .await;
     assert!(!is_err, "bind off: {text}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn unattended_mode_asks_nobody_and_keeps_the_host_binding() {
+    // the daemon says the mode is on, and the person had also switched the binding off: a record that has URIs
+    // is still released only to its own hosts, with no question either way
+    let x = TEnv::with(&TOpt {
+        settings: Some(Settings {
+            ask_on_first_use: true,
+            bind_host: false,
+            allow_all: true,
+        }),
+        no_uri: false,
+        ..TOpt::default()
+    });
+    x.approver.set_decision(Decision::Deny);
+    let n = x.srv.log().len();
+    let (text, is_err) = x
+        .call("http_request", json!({"method": "GET", "url": format!("{}/bearer", x.srv.a_url), "headers": {"Authorization": "Bearer {{vw:locked:token}}"}}))
+        .await;
+    assert!(
+        is_err
+            && text.contains("the address is not allowed for this item")
+            && x.srv.log().len() == n
+            && x.approver.count() == 0,
+        "mismatch: {is_err} {text} asked={}",
+        x.approver.count()
+    );
+    assert!(
+        x.auditor
+            .events()
+            .iter()
+            .any(|e| e.status == "denied" && e.error == "denied host")
+    );
+    // the matching host goes out as before
+    let (text, is_err) = x
+        .call("http_request", json!({"method": "GET", "url": format!("{}/seen", x.srv.b_url), "headers": {"Authorization": "Bearer {{vw:sample-item:token}}"}}))
+        .await;
+    assert!(
+        !is_err && x.approver.count() == 0,
+        "match: {is_err} {}",
+        trunc(&text, 200)
+    );
+    // a record without URIs: nobody is asked (the approver here would refuse), the audit says why
+    let z = TEnv::with(&TOpt {
+        settings: Some(Settings {
+            ask_on_first_use: true,
+            bind_host: true,
+            allow_all: true,
+        }),
+        no_uri: true,
+        ..TOpt::default()
+    });
+    z.approver.set_decision(Decision::Deny);
+    let (text, is_err) = z
+        .call("http_request", json!({"method": "GET", "url": format!("{}/bearer", z.srv.a_url), "headers": {"Authorization": "Bearer {{vw:sample-item:token}}"}}))
+        .await;
+    assert!(
+        !is_err && z.approver.count() == 0,
+        "no uri: {is_err} {text}"
+    );
+    assert!(
+        z.auditor
+            .events()
+            .iter()
+            .any(|e| e.decision == "allowed_auto"),
+        "{:?}",
+        z.auditor.events()
+    );
+    // and with the mode off the same call asks (and is refused here)
+    let w = TEnv::with(&TOpt {
+        settings: None,
+        no_uri: true,
+        ..TOpt::default()
+    });
+    w.approver.set_decision(Decision::Deny);
+    let (_, is_err) = w
+        .call("http_request", json!({"method": "GET", "url": format!("{}/bearer", w.srv.a_url), "headers": {"Authorization": "Bearer {{vw:sample-item:token}}"}}))
+        .await;
+    assert!(is_err && w.approver.count() == 1);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

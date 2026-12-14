@@ -8,6 +8,7 @@ use std::time::{Duration, SystemTime};
 
 use serde::Serialize;
 
+use crate::allow_all::AllowAll;
 use crate::approvals::Approvals;
 use crate::audit::AuditLog;
 use crate::clock::{Clock, rfc3339};
@@ -104,6 +105,8 @@ pub struct App {
     pub window: Arc<Window>,
     /// The gate.
     pub gate: Gate,
+    /// The unattended mode.
+    pub allow_all: Arc<AllowAll>,
     /// Only a client running this image may use the IPC (`None`: no check, tests only).
     pub allowed_image: Option<PathBuf>,
     /// Limits `POST /api/unlock`.
@@ -150,6 +153,7 @@ impl App {
         audit: Arc<AuditLog>,
         window: Arc<Window>,
         gate: Gate,
+        allow_all: Arc<AllowAll>,
         allowed_image: Option<PathBuf>,
     ) -> App {
         let started = clock.now();
@@ -164,6 +168,7 @@ impl App {
             audit,
             window,
             gate,
+            allow_all,
             allowed_image,
             unlock_limiter: RateLimiter::new(5, Duration::from_secs(60)),
             check_limiter: RateLimiter::new(12, Duration::from_secs(60)),
@@ -222,6 +227,24 @@ impl App {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    /// A person changed the settings: journals a change of the approval mode and, when the unattended mode has
+    /// just come on, answers the requests that wait.
+    pub fn settings_changed(
+        &self,
+        old: &crate::settings::Settings,
+        new: &crate::settings::Settings,
+        via: &str,
+        agent: Option<&str>,
+    ) {
+        if old.approval_mode == new.approval_mode && old.allow_all_until == new.allow_all_until {
+            return;
+        }
+        self.allow_all.journal_change(old, new, via, agent);
+        if self.allow_all.is_on() {
+            self.approvals.auto_resolve_pending();
+        }
     }
 
     /// Plugs in the agents and wrapping (once).

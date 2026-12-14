@@ -19,6 +19,7 @@ const UNLOCK_FLAGS: [Spec; 5] = [
     ("data-dir", false),
 ];
 const DATA_ONLY: [Spec; 1] = [("data-dir", false)];
+const SETTINGS_FLAGS: [Spec; 2] = [("for", false), ("data-dir", false)];
 const LOG_FLAGS: [Spec; 7] = [
     ("since", false),
     ("follow", true),
@@ -256,7 +257,7 @@ async fn decisions(args: &[String], term: &mut StdTerm) -> i32 {
 }
 
 async fn settings(args: &[String], term: &mut StdTerm) -> i32 {
-    let (flags, words, _) = match split(args, &[&DATA_ONLY]) {
+    let (flags, words, _) = match split(args, &[&SETTINGS_FLAGS]) {
         Ok(x) => x,
         Err(e) => return usage(term, &e),
     };
@@ -268,7 +269,10 @@ async fn settings(args: &[String], term: &mut StdTerm) -> i32 {
     {
         [] | ["get"] => SettingsCmd::Get(None),
         ["get", k] => SettingsCmd::Get(Some((*k).to_string())),
-        ["set", k, v] => SettingsCmd::Set((*k).to_string(), (*v).to_string()),
+        ["set", k, v] => match flags.get("for") {
+            Some(d) => SettingsCmd::SetFor((*k).to_string(), (*v).to_string(), d.clone()),
+            None => SettingsCmd::Set((*k).to_string(), (*v).to_string()),
+        },
         _ => return usage(term, &i18n::t!("cli.args.settings")),
     };
     let c = daemon_client(&flags, &data_paths(&flags), true);

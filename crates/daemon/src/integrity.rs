@@ -138,6 +138,20 @@ impl Integrity {
         }
     }
 
+    /// Whether a checksum of this very content is on record: the daemon wrote it (the key is not guessable and
+    /// a record that was removed cannot be made up). Unlike [`Integrity::check`] a file without a record is `false`.
+    #[must_use]
+    pub fn is_recorded(&self, name: &str, content: &[u8]) -> bool {
+        if self.untrusted {
+            return false;
+        }
+        let rec = self.rec.lock().unwrap_or_else(PoisonError::into_inner);
+        let (Some(recorded), Some(m)) = (rec.macs.get(name), self.mac(name, content)) else {
+            return false;
+        };
+        constant_eq(m.as_bytes(), recorded.as_bytes())
+    }
+
     /// Records the checksum of a file the daemon has just written.
     pub fn record(&self, name: &str, content: &[u8]) {
         let Some(m) = self.mac(name, content) else {

@@ -222,6 +222,7 @@ fn build_engine(m: &HashMap<String, String>) -> Result<Built, String> {
     let settings = Settings {
         ask_on_first_use: flag_bool(m, "ask", true)?,
         bind_host: flag_bool(m, "bind-host", true)?,
+        allow_all: false,
     };
     let mut cfg = Config {
         client: m.get("client").cloned().unwrap_or_default(),

@@ -160,6 +160,19 @@ pub async fn status(client: &Arc<DaemonClient>, term: &mut dyn Term) -> i32 {
             count = s.get("clients").and_then(Value::as_u64).unwrap_or(0)
         )
     ));
+    let approval = s.get("approval").cloned().unwrap_or(Value::Null);
+    if s_of(&approval, "mode") == "allow_all" {
+        o.push_str(&styled(&i18n::t!("cli.status.unattendedOn"), w, |l| {
+            st.alarm(l)
+        }));
+        o.push_str(&match approval.get("until").and_then(Value::as_str) {
+            Some(t) => format!(
+                "{}\n",
+                i18n::t!("cli.status.unattendedUntil", time = human_time(t))
+            ),
+            None => format!("{}\n", i18n::t!("cli.status.unattendedForever")),
+        });
+    }
     let prot = s.get("protection").cloned().unwrap_or(Value::Null);
     if !b_of(&prot, "ask_on_first_use") || !b_of(&prot, "bind_host") {
         o.push_str(&styled(
@@ -526,6 +539,11 @@ fn setting_rows(v: &Value) -> Vec<(&'static str, String, String)> {
             desc("idle_lock_minutes"),
         ),
         (
+            "approval_mode",
+            s_of(&s, "approval_mode").to_string(),
+            desc("approval_mode"),
+        ),
+        (
             "headless",
             s_of(&s, "headless").to_string(),
             desc("headless"),
@@ -550,6 +568,19 @@ pub enum SettingsCmd {
     Get(Option<String>),
     /// Changes one.
     Set(String, String),
+    /// Changes one that takes a duration (`approval_mode allow_all --for 1h`).
+    SetFor(String, String, String),
+}
+
+impl SettingsCmd {
+    /// The key, the value and the duration of a `set`.
+    fn set_parts(&self) -> Option<(&str, &str, Option<&str>)> {
+        match self {
+            SettingsCmd::Get(_) => None,
+            SettingsCmd::Set(k, v) => Some((k, v, None)),
+            SettingsCmd::SetFor(k, v, d) => Some((k, v, Some(d))),
+        }
+    }
 }
 
 /// `vaultwarden-mcp-broker settings [get [<key>]|set <key> <value>]`.
@@ -585,13 +616,30 @@ pub async fn settings(client: &Arc<DaemonClient>, term: &mut dyn Term, cmd: &Set
             if b_of(&r, "headless_now") {
                 term.out(&format!("{}\n", i18n::t!("cli.settings.headlessNow")));
             }
+            if let Some(t) = r
+                .get("approval")
+                .and_then(|a| a.get("until"))
+                .and_then(Value::as_str)
+            {
+                term.out(&styled(
+                    &i18n::t!("cli.settings.allowAllUntil", time = human_time(t)),
+                    w,
+                    |l| st.alarm(l),
+                ));
+            }
             EXIT_OK
         }
-        SettingsCmd::Set(key, value) => {
+        SettingsCmd::Set(..) | SettingsCmd::SetFor(..) => {
+            let Some((key, value, duration)) = cmd.set_parts() else {
+                return EXIT_USAGE;
+            };
             if let Err(f) = require_terminal(term) {
                 return report(term, &f);
             }
             let mut params = json!({"key": key, "value": value});
+            if let (Some(d), Some(o)) = (duration, params.as_object_mut()) {
+                o.insert("for".into(), json!(d));
+            }
             let mut phrase_sent = false;
             loop {
                 match call(client, term, "cli_settings_set", params.clone()).await {
@@ -664,6 +712,107 @@ pub async fn settings(client: &Arc<DaemonClient>, term: &mut dyn Term, cmd: &Set
                     Err(f) => return report(term, &f),
                 }
             }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- install-time approval mode
+
+/// `setup --approval-mode ask|allow_all [--for 1h|24h|7d]`: sets the mode in the data of a program that is not running
+/// yet. Turning the unattended mode on is a weakening of the protection and follows the rules of `settings set`: a
+/// terminal, no recognised agent among the parents of the process (`chain`; `skip_agent_check` is the debug switch of
+/// the tests) and the typed phrase. `ask` needs none of that.
+pub fn install_approval_mode(
+    term: &mut dyn Term,
+    chain: &[daemon::sys::ProcInfo],
+    skip_agent_check: bool,
+    paths: &daemon::Paths,
+    policy_file: &std::path::Path,
+    mode_text: &str,
+    for_text: &str,
+) -> i32 {
+    use daemon::settings::{ApprovalMode, parse_allow_all_for};
+    let st = Style::new(term.color());
+    let w = term.width();
+    let Some(mode) = ApprovalMode::parse(mode_text) else {
+        term.err(&para(&i18n::t!("daemon.cli.approvalModeValues"), w));
+        return EXIT_USAGE;
+    };
+    let Ok(duration) = parse_allow_all_for(for_text) else {
+        term.err(&para(&i18n::t!("daemon.cli.allowAllForValues"), w));
+        return EXIT_USAGE;
+    };
+    if mode == ApprovalMode::AllowAll {
+        let agent = daemon::ipc_server::window_open_allowed(chain).is_err();
+        if require_terminal(term).is_err() || (agent && !skip_agent_check) {
+            return report(term, &Fail::Human);
+        }
+        let Some((phrase, risk)) = daemon::cli_api::weaken_phrase("approval_mode") else {
+            return EXIT_FAIL;
+        };
+        term.out(&styled(
+            &i18n::t!("cli.settings.protectionWeakened"),
+            w,
+            |l| st.alarm(l),
+        ));
+        term.out(&para(&risk, w));
+        term.out(&para(
+            &i18n::t!("cli.settings.confirmPhrase", phrase = phrase),
+            w,
+        ));
+        term.out("> ");
+        let typed = match term.read_line(None) {
+            Line::Text(t) => t,
+            _ => return EXIT_FAIL,
+        };
+        let norm = |s: &str| {
+            s.split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_lowercase()
+        };
+        if norm(&typed) != norm(&phrase) {
+            term.err(&styled(&i18n::t!("daemon.cli.phraseMismatch"), w, |l| {
+                st.alarm(l)
+            }));
+            return EXIT_FAIL;
+        }
+    }
+    let clock = daemon::clock::SystemClock;
+    match daemon::daemon::set_approval_mode_offline(paths, policy_file, &clock, mode, duration) {
+        Ok(()) => {
+            match mode {
+                ApprovalMode::Ask => {
+                    term.out(&format!("{}\n", i18n::t!("cli.setup.approvalAsk")));
+                }
+                ApprovalMode::AllowAll => {
+                    term.out(&styled(&i18n::t!("cli.status.unattendedOn"), w, |l| {
+                        st.alarm(l)
+                    }));
+                    term.out(&match duration {
+                        Some(d) => format!(
+                            "{}\n",
+                            i18n::t!(
+                                "cli.status.unattendedUntil",
+                                time = human_time(&rfc3339(SystemTime::now() + d))
+                            )
+                        ),
+                        None => format!("{}\n", i18n::t!("cli.status.unattendedForever")),
+                    });
+                }
+            }
+            EXIT_OK
+        }
+        Err(daemon::daemon::OfflineError::Running) => {
+            term.err(&para(&i18n::t!("cli.setup.daemonRunning"), w));
+            EXIT_FAIL
+        }
+        Err(daemon::daemon::OfflineError::Io(e)) => {
+            term.err(&para(
+                &format!("{}: {e}", i18n::t!("daemon.msg.saveFailed")),
+                w,
+            ));
+            EXIT_FAIL
         }
     }
 }

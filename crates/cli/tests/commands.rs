@@ -1055,6 +1055,122 @@ async fn settings_show_and_change() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_unattended_mode_is_switched_on_with_the_phrase_and_a_duration_and_shows_in_the_status()
+{
+    let e = unlocked(Opts::default()).await;
+    let c = client(&e);
+    let (mut term, io) = FakeTerm::new();
+    let on = |d: &str| SettingsCmd::SetFor("approval_mode".into(), "allow_all".into(), d.into());
+    // the settings list names it
+    assert_eq!(
+        cli::commands::settings(
+            &c,
+            &mut term,
+            &SettingsCmd::Get(Some("approval_mode".into()))
+        )
+        .await,
+        EXIT_OK
+    );
+    assert_eq!(io.output(), "ask\n");
+    // a wrong phrase: nothing changes; the risk text is shown
+    io.clear();
+    io.type_line("sure");
+    assert_eq!(
+        cli::commands::settings(&c, &mut term, &on("1h")).await,
+        EXIT_FAIL
+    );
+    let s = io.screen();
+    assert!(
+        s.contains("type the phrase: turn on unattended mode"),
+        "{s}"
+    );
+    assert!(s.contains("prompt injection"), "{s}");
+    assert_eq!(e.app().settings.get().approval_mode.as_str(), "ask");
+    // a duration that does not exist is a usage error before the phrase
+    io.clear();
+    assert_eq!(
+        cli::commands::settings(&c, &mut term, &on("3h")).await,
+        EXIT_USAGE
+    );
+    assert!(
+        io.errors().contains("1h, 24h, 7d or forever"),
+        "{}",
+        io.errors()
+    );
+    // the right phrase, for one hour
+    io.clear();
+    io.type_line("turn on unattended mode");
+    assert_eq!(
+        cli::commands::settings(&c, &mut term, &on("1h")).await,
+        EXIT_OK
+    );
+    let s = e.app().settings.get();
+    assert_eq!(s.approval_mode.as_str(), "allow_all");
+    assert!(s.allow_all_until.is_some());
+    // `status` and `settings` show it, with the end
+    io.clear();
+    assert_eq!(cli::commands::status(&c, &mut term).await, EXIT_OK);
+    let out = io.output();
+    assert!(
+        out.contains("Unattended mode is on: agents get secrets without asking you.")
+            && out.contains("  until "),
+        "{out}"
+    );
+    io.clear();
+    assert_eq!(
+        cli::commands::settings(&c, &mut term, &SettingsCmd::Get(None)).await,
+        EXIT_OK
+    );
+    let out = io.output();
+    assert!(
+        out.contains("approval_mode: allow_all") && out.contains("Unattended mode ends "),
+        "{out}"
+    );
+    // no end at all says how to turn it off
+    io.clear();
+    io.type_line("turn on unattended mode");
+    assert_eq!(
+        cli::commands::settings(
+            &c,
+            &mut term,
+            &SettingsCmd::Set("approval_mode".into(), "allow_all".into())
+        )
+        .await,
+        EXIT_OK
+    );
+    io.clear();
+    assert_eq!(cli::commands::status(&c, &mut term).await, EXIT_OK);
+    assert!(
+        io.output().contains(
+            "until you turn it off: vaultwarden-mcp-broker settings set approval_mode ask"
+        ),
+        "{}",
+        io.output()
+    );
+    // turning it off needs no phrase
+    io.clear();
+    assert_eq!(
+        cli::commands::settings(
+            &c,
+            &mut term,
+            &SettingsCmd::Set("approval_mode".into(), "ask".into())
+        )
+        .await,
+        EXIT_OK
+    );
+    assert_eq!(e.app().settings.get().approval_mode.as_str(), "ask");
+    assert!(e.app().settings.get().allow_all_until.is_none());
+    // a pipe instead of a terminal: refused, nothing changes
+    let (mut t2, io2) = FakeTerm::with(true, false, 80, false);
+    assert_eq!(
+        cli::commands::settings(&c, &mut t2, &on("1h")).await,
+        EXIT_HUMAN
+    );
+    assert!(io2.errors().starts_with(HUMAN_TEXT));
+    assert_eq!(e.app().settings.get().approval_mode.as_str(), "ask");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn weakening_the_protection_asks_to_type_the_phrase_that_names_the_risk() {
     let e = unlocked(Opts::default()).await;
     let c = client(&e);
@@ -1221,4 +1337,176 @@ async fn status_tells_the_key_the_mode_the_viewers_and_the_warnings() {
         "{}",
         io.errors()
     );
+}
+
+// ---------------------------------------------------------------- install-time approval mode
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn setup_sets_the_approval_mode_with_the_phrase_and_the_daemon_that_starts_next_reads_it_as_its_own()
+ {
+    let mut e = Env::new(Opts::default()).await;
+    e.stop().await;
+    let paths = daemon::Paths::new(e.data_dir());
+    let policy = e.dir.join("policy.json");
+    let no_chain: Vec<ProcInfo> = vec![proc("bash.exe")];
+    let agent_chain: Vec<ProcInfo> = vec![proc("node.exe"), proc("claude.exe")];
+    let mode_now = |e: &Env| e.app().settings.get().approval_mode.as_str();
+
+    // an agent among the parents, or a pipe: refused, nothing is written
+    let (mut term, io) = FakeTerm::new();
+    io.type_line("turn on unattended mode");
+    assert_eq!(
+        cli::commands::install_approval_mode(
+            &mut term,
+            &agent_chain,
+            false,
+            &paths,
+            &policy,
+            "allow_all",
+            "1h"
+        ),
+        EXIT_HUMAN
+    );
+    let (mut pipe, io_pipe) = FakeTerm::with(true, false, 80, false);
+    assert_eq!(
+        cli::commands::install_approval_mode(
+            &mut pipe,
+            &no_chain,
+            false,
+            &paths,
+            &policy,
+            "allow_all",
+            "1h"
+        ),
+        EXIT_HUMAN
+    );
+    assert!(io_pipe.errors().starts_with(HUMAN_TEXT));
+    assert!(!paths.settings().exists(), "nothing written");
+    // wrong values are usage errors
+    let (mut t, io) = FakeTerm::new();
+    assert_eq!(
+        cli::commands::install_approval_mode(
+            &mut t,
+            &no_chain,
+            false,
+            &paths,
+            &policy,
+            "sometimes",
+            ""
+        ),
+        EXIT_USAGE
+    );
+    assert_eq!(
+        cli::commands::install_approval_mode(
+            &mut t,
+            &no_chain,
+            false,
+            &paths,
+            &policy,
+            "allow_all",
+            "3h"
+        ),
+        EXIT_USAGE
+    );
+    // a wrong phrase: nothing is written
+    io.type_line("sure");
+    assert_eq!(
+        cli::commands::install_approval_mode(
+            &mut t,
+            &no_chain,
+            false,
+            &paths,
+            &policy,
+            "allow_all",
+            "24h"
+        ),
+        EXIT_FAIL
+    );
+    assert!(
+        io.screen()
+            .contains("type the phrase: turn on unattended mode"),
+        "{}",
+        io.screen()
+    );
+    assert!(!paths.settings().exists());
+    // the right phrase
+    io.clear();
+    io.type_line("turn on unattended mode");
+    assert_eq!(
+        cli::commands::install_approval_mode(
+            &mut t,
+            &no_chain,
+            false,
+            &paths,
+            &policy,
+            "allow_all",
+            "24h"
+        ),
+        EXIT_OK
+    );
+    assert!(
+        io.output().contains("Unattended mode is on"),
+        "{}",
+        io.output()
+    );
+    // the daemon that starts next takes the file as genuine: the mode is on, with an end, and no notice
+    e.start().await;
+    assert_eq!(mode_now(&e), "allow_all");
+    assert!(e.app().allow_all.is_on());
+    assert!(e.app().settings.get().allow_all_until.is_some());
+    assert!(
+        e.app().tamper_notice().is_none(),
+        "{:?}",
+        e.app().tamper_notice()
+    );
+    // a daemon is running: the mode is changed through it, not under it
+    io.clear();
+    assert_eq!(
+        cli::commands::install_approval_mode(&mut t, &no_chain, false, &paths, &policy, "ask", ""),
+        EXIT_FAIL
+    );
+    assert!(io.errors().contains("already running"), "{}", io.errors());
+    // `ask` needs no terminal and no phrase; it ends a timed mode
+    e.stop().await;
+    assert_eq!(
+        cli::commands::install_approval_mode(
+            &mut pipe,
+            &agent_chain,
+            false,
+            &paths,
+            &policy,
+            "ask",
+            ""
+        ),
+        EXIT_OK
+    );
+    e.start().await;
+    assert_eq!(mode_now(&e), "ask");
+    assert!(e.app().settings.get().allow_all_until.is_none());
+    // the debug switch of the tests lets an agent chain through the check, not the missing terminal
+    e.stop().await;
+    let (mut t2, io2) = FakeTerm::new();
+    io2.type_line("turn on unattended mode");
+    assert_eq!(
+        cli::commands::install_approval_mode(
+            &mut t2,
+            &agent_chain,
+            true,
+            &paths,
+            &policy,
+            "allow_all",
+            ""
+        ),
+        EXIT_OK
+    );
+    e.start().await;
+    assert_eq!(mode_now(&e), "allow_all");
+    assert!(
+        e.app().settings.get().allow_all_until.is_none(),
+        "no --for: no end"
+    );
+    // a restart (what an update does to the daemon) keeps the mode and its end
+    e.restart().await;
+    assert_eq!(mode_now(&e), "allow_all");
+    assert!(e.app().tamper_notice().is_none());
 }

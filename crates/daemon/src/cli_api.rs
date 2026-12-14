@@ -22,10 +22,13 @@ use zeroize::Zeroizing;
 
 use crate::app::App;
 use crate::clock::{parse_rfc3339, rfc3339};
+use crate::http::allow_all_widened;
 use crate::ipc::PeerInfo;
 use crate::ipc_server::window_open_allowed;
 use crate::proto::{code, human_required_text, message};
-use crate::settings::{HeadlessMode, RETENTION_CHOICES, UpdatePolicy};
+use crate::settings::{
+    ApprovalMode, HeadlessMode, RETENTION_CHOICES, UpdatePolicy, parse_allow_all_for,
+};
 use crate::vault::{Factor, UnlockOutcome, UnlockRequest, VaultError};
 
 /// A refused call: the code, the text for the person and data for the client (always an object, so that the
@@ -79,6 +82,10 @@ pub fn weaken_phrase(key: &str) -> Option<(String, String)> {
         "bind_host" => Some((
             i18n::t!("daemon.cli.phraseBindHost"),
             i18n::t!("daemon.cli.riskBindHost"),
+        )),
+        "approval_mode" => Some((
+            i18n::t!("daemon.cli.phraseAllowAll"),
+            i18n::t!("daemon.cli.riskAllowAll"),
         )),
         _ => None,
     }
@@ -217,6 +224,7 @@ fn human(
 /// The state shown by `vaultwarden-mcp-broker status` and the first screen of the other commands.
 #[must_use]
 pub fn status_json(app: &App) -> Value {
+    let _ = app.allow_all.is_on();
     let v = app.vault.status();
     let s = app.settings.get();
     json!({
@@ -243,6 +251,8 @@ pub fn status_json(app: &App) -> Value {
             "shows_ui": app.window.shows_ui(),
         },
         "protection": {"ask_on_first_use": s.ask_on_first_use, "bind_host": s.bind_host},
+        "approval": app.allow_all.state_json(),
+        "approval_default": crate::settings::DEFAULT_APPROVAL_MODE.as_str(),
         "default_retention_days": s.retention_days,
         "policy": {
             "max_retention_days": app.policy.max_retention_days,
@@ -257,6 +267,7 @@ pub fn status_json(app: &App) -> Value {
 }
 
 fn settings_view(app: &App) -> Value {
+    let _ = app.allow_all.is_on();
     let s = app.settings.get();
     json!({
         "settings": {
@@ -269,7 +280,10 @@ fn settings_view(app: &App) -> Value {
             "headless": s.headless.as_str(),
             "update_policy": s.update_policy.as_str(),
             "language": s.language,
+            "approval_mode": s.approval_mode.as_str(),
+            "allow_all_until": s.allow_all_until,
         },
+        "approval": app.allow_all.state_json(),
         "headless_now": app.window.is_headless(),
         "policy": {
             "max_retention_days": app.policy.max_retention_days,
@@ -476,6 +490,10 @@ fn settings_set(app: &App, peer: &PeerInfo, params: &Value) -> Reply {
     human(app, peer, params, "settings_set", HUMAN)?;
     let key = str_of(params, "key");
     let value = str_of(params, "value");
+    // a timed unattended mode that has run out is closed first, so that `old` is what is in force
+    let _ = app.allow_all.is_on();
+    // read, change, save: one writer at a time
+    let txn = app.settings.txn();
     let mut s = app.settings.get();
     let old = s.clone();
     let bool_of = |what: &str| {
@@ -494,6 +512,25 @@ fn settings_set(app: &App, peer: &PeerInfo, params: &Value) -> Reply {
         "ask_on_first_use" => s.ask_on_first_use = bool_of("ask_on_first_use")?,
         "bind_host" => s.bind_host = bool_of("bind_host")?,
         "idle_lock_minutes" => s.idle_lock_minutes = number("idle_lock_minutes")?,
+        "approval_mode" => match ApprovalMode::parse(&value) {
+            Some(ApprovalMode::AllowAll) => {
+                let dur = parse_allow_all_for(&str_of(params, "for")).map_err(|()| {
+                    CliFail::field("for", i18n::t!("daemon.cli.allowAllForValues"))
+                })?;
+                s.approval_mode = ApprovalMode::AllowAll;
+                s.allow_all_until = dur.map(|d| app.allow_all.end_after(d));
+            }
+            Some(ApprovalMode::Ask) => {
+                s.approval_mode = ApprovalMode::Ask;
+                s.allow_all_until = None;
+            }
+            None => {
+                return Err(CliFail::field(
+                    "approval_mode",
+                    i18n::t!("daemon.cli.approvalModeValues"),
+                ));
+            }
+        },
         "headless" => {
             s.headless = HeadlessMode::parse(&value)
                 .ok_or_else(|| CliFail::field("headless", i18n::t!("daemon.cli.headlessValues")))?;
@@ -541,12 +578,16 @@ fn settings_set(app: &App, peer: &PeerInfo, params: &Value) -> Reply {
         ));
     }
     // a change that takes protection away: a phrase typed in the terminal that names the risk
-    let weakens = (old.ask_on_first_use && !s.ask_on_first_use) || (old.bind_host && !s.bind_host);
+    let weakens = (old.ask_on_first_use && !s.ask_on_first_use)
+        || (old.bind_host && !s.bind_host)
+        || allow_all_widened(&old, &s);
     if weakens {
         let which = if old.ask_on_first_use && !s.ask_on_first_use {
             "ask_on_first_use"
-        } else {
+        } else if old.bind_host && !s.bind_host {
             "bind_host"
+        } else {
+            "approval_mode"
         };
         let Some((phrase, risk)) = weaken_phrase(which) else {
             return Err(CliFail::of(code::INTERNAL));
@@ -591,6 +632,9 @@ fn settings_set(app: &App, peer: &PeerInfo, params: &Value) -> Reply {
             )],
         );
     }
+    drop(txn);
+    let initiator = window_open_allowed(&app.parent_chain_of(peer.pid)).err();
+    app.settings_changed(&old, &s, "cli", initiator.as_deref());
     if s.headless != old.headless {
         app.audit.daemon_event(
             "settings",

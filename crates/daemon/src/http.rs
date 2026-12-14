@@ -609,6 +609,8 @@ fn status_json(app: &App, session: Option<&SessionInfo>) -> Value {
         "policy": policy_json(app),
         "window": {"port": app.window.port()},
         "protection": {"ask_on_first_use": s.ask_on_first_use, "bind_host": s.bind_host},
+        "approval": app.allow_all.state_json(),
+        "approval_default": crate::settings::DEFAULT_APPROVAL_MODE.as_str(),
     })
 }
 
@@ -622,6 +624,8 @@ fn policy_json(app: &App) -> Value {
 }
 
 fn settings_json(app: &App) -> Value {
+    // a timed mode that has run out is closed first, so that the settings below say what is in force
+    let _ = app.allow_all.is_on();
     let s = app.settings.get();
     json!({
         "settings": {
@@ -634,7 +638,10 @@ fn settings_json(app: &App) -> Value {
             "headless": s.headless.as_str(),
             "update_policy": s.update_policy.as_str(),
             "language": s.language,
+            "approval_mode": s.approval_mode.as_str(),
+            "allow_all_until": s.allow_all_until,
         },
+        "approval": app.allow_all.state_json(),
         "policy": policy_json(app),
         "retention_choices": RETENTION_CHOICES,
     })
@@ -661,6 +668,28 @@ fn require_user_window(app: &App, info: &SessionInfo) -> Result<(), Resp> {
         ));
     }
     Ok(())
+}
+
+/// Whether `new` puts the unattended mode on, or moves its end further away than `old` had it.
+#[must_use]
+pub fn allow_all_widened(old: &crate::settings::Settings, new: &crate::settings::Settings) -> bool {
+    use crate::settings::ApprovalMode::AllowAll;
+    if new.approval_mode != AllowAll {
+        return false;
+    }
+    if old.approval_mode != AllowAll {
+        return true;
+    }
+    let end = |s: &crate::settings::Settings| {
+        s.allow_all_until
+            .as_deref()
+            .map(crate::clock::parse_rfc3339)
+    };
+    match (end(old), end(new)) {
+        (Some(Some(a)), Some(Some(b))) => b > a,
+        (None, None) | (None, Some(Some(_))) => false, // an end where there was none is narrower
+        _ => true, // no end at all is the widest; an end that cannot be read is not trusted
+    }
 }
 
 /// `POST /api/settings/confirm`: a one-time code for a change that weakens the protection. The window shows it
@@ -698,6 +727,8 @@ async fn put_settings(
         headless: Option<String>,
         update_policy: Option<String>,
         language: Option<String>,
+        approval_mode: Option<String>,
+        allow_all_for: Option<String>,
         confirm_code: Option<String>,
         confirm_server_change: Option<bool>,
     }
@@ -709,6 +740,10 @@ async fn put_settings(
         b.confirm_code.clone().unwrap_or_default(),
         b.confirm_server_change.unwrap_or(false),
     );
+    // a timed unattended mode that has run out is closed first, so that `old` is what is in force
+    let _ = app.allow_all.is_on();
+    // read, change, save: one writer at a time (no `await` below)
+    let txn = app.settings.txn();
     let mut s = app.settings.get();
     let old = s.clone();
     if let Some(v) = b.server {
@@ -754,6 +789,32 @@ async fn put_settings(
     if let Some(v) = &b.language {
         s.language = v.trim().to_string();
     }
+    if let Some(v) = &b.approval_mode {
+        match crate::settings::ApprovalMode::parse(v) {
+            Some(crate::settings::ApprovalMode::AllowAll) => {
+                let Ok(dur) =
+                    crate::settings::parse_allow_all_for(b.allow_all_for.as_deref().unwrap_or(""))
+                else {
+                    return invalid_resp(&Invalid {
+                        field: "allow_all_for",
+                        message: i18n::t!("daemon.http.allowAllForValues"),
+                    });
+                };
+                s.approval_mode = crate::settings::ApprovalMode::AllowAll;
+                s.allow_all_until = dur.map(|d| app.allow_all.end_after(d));
+            }
+            Some(crate::settings::ApprovalMode::Ask) => {
+                s.approval_mode = crate::settings::ApprovalMode::Ask;
+                s.allow_all_until = None;
+            }
+            None => {
+                return invalid_resp(&Invalid {
+                    field: "approval_mode",
+                    message: i18n::t!("daemon.http.approvalModeValues"),
+                });
+            }
+        }
+    }
     if let Err(i) = s.validate(&app.policy) {
         return invalid_resp(&i);
     }
@@ -781,7 +842,10 @@ async fn put_settings(
         }
     }
     // a change that takes protection away: a window the user opened, a fresh session, a code from the window
-    let weakens = (old.ask_on_first_use && !s.ask_on_first_use) || (old.bind_host && !s.bind_host);
+    // the unattended mode counts too: turning it on, or moving its end further away
+    let weakens = (old.ask_on_first_use && !s.ask_on_first_use)
+        || (old.bind_host && !s.bind_host)
+        || allow_all_widened(&old, &s);
     if weakens {
         if let Err(r) = require_user_window(app, info) {
             return r;
@@ -823,6 +887,8 @@ async fn put_settings(
             )],
         );
     }
+    drop(txn);
+    app.settings_changed(&old, &s, "window", info.opened_by_agent.as_deref());
     json_resp(StatusCode::OK, &settings_json(app))
 }
 

@@ -1,7 +1,7 @@
 //! The queue of approval requests the user answers in the window.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use engine::Decision;
@@ -9,6 +9,7 @@ use serde::Serialize;
 use serde_json::json;
 use tokio::sync::oneshot;
 
+use crate::allow_all::AllowAll;
 use crate::audit::AuditLog;
 use crate::clock::{Clock, rfc3339};
 use crate::fsutil;
@@ -113,6 +114,8 @@ struct Entry {
     info: Pending,
     deadline: SystemTime,
     tx: Option<oneshot::Sender<Decision>>,
+    /// Answered by the unattended mode, not by a person.
+    auto: bool,
 }
 
 /// The queue.
@@ -123,6 +126,8 @@ pub struct Approvals {
     headless_grace: Mutex<Duration>,
     window: Arc<Window>,
     audit: Arc<AuditLog>,
+    /// The unattended mode: a request that arrives while it is on is answered at once (set by the daemon).
+    allow_all: OnceLock<Arc<AllowAll>>,
 }
 
 struct Guard<'a>(&'a Approvals, String);
@@ -149,7 +154,46 @@ impl Approvals {
             headless_grace: Mutex::new(HEADLESS_GRACE),
             window,
             audit,
+            allow_all: OnceLock::new(),
         }
+    }
+
+    /// Plugs in the unattended mode (once).
+    pub fn set_allow_all(&self, a: Arc<AllowAll>) {
+        let _ = self.allow_all.set(a);
+    }
+
+    fn allow_all_on(&self) -> bool {
+        self.allow_all.get().is_some_and(|a| a.is_on())
+    }
+
+    /// Answers a pending request for the unattended mode: allowed once, or refused when the record has URIs and
+    /// none admits the host (nobody is there to look at it). False when the request is gone.
+    fn decide_auto(&self, id: &str) -> bool {
+        let mut g = self.lock();
+        let Some(e) = g.get_mut(id) else {
+            return false;
+        };
+        let d = if e.info.host_mismatch {
+            Decision::Deny
+        } else {
+            Decision::AllowOnce
+        };
+        // marked only when this call is the one that answers (a person may have been a moment earlier)
+        let Some(tx) = e.tx.take() else {
+            return false;
+        };
+        e.auto = true;
+        drop(g);
+        tx.send(d).is_ok()
+    }
+
+    /// The unattended mode was switched on: answers every request that waits (see `decide_auto`). Returns how
+    /// many were answered. A request that arrives later checks the mode itself, after it is queued, so none is
+    /// left waiting between the two.
+    pub fn auto_resolve_pending(&self) -> usize {
+        let ids: Vec<String> = self.lock().keys().cloned().collect();
+        ids.iter().filter(|id| self.decide_auto(id)).count()
     }
 
     /// How long a request on a machine without a screen waits for a viewer (tests shorten it).
@@ -197,13 +241,19 @@ impl Approvals {
                 },
                 deadline,
                 tx: Some(tx),
+                auto: false,
             },
         );
-        let _guard = Guard(self, id);
-        // the notification outside the browser first: the window may be open in a tab nobody looks at
-        let who = req.agent.as_deref().unwrap_or(&req.client);
-        self.window.notify_pending(who, &req.item);
-        self.window.request_open("approvals");
+        let _guard = Guard(self, id.clone());
+        // the unattended mode is checked after the request is queued: the switch answers what is queued, so a
+        // request is answered either here or by the switch
+        let auto_now = self.allow_all_on() && self.decide_auto(&id);
+        if !auto_now {
+            // the notification outside the browser first: the window may be open in a tab nobody looks at
+            let who = req.agent.as_deref().unwrap_or(&req.client);
+            self.window.notify_pending(who, &req.item);
+            self.window.request_open("approvals");
+        }
         let to_answer = |r: Result<Decision, oneshot::error::RecvError>| match r {
             Ok(Decision::Deny) | Err(_) => Answer::Deny,
             Ok(d) => Answer::Allow(d),
@@ -232,8 +282,10 @@ impl Approvals {
                 Err(_) => Answer::Timeout,
             }
         };
+        let auto = self.lock().get(&id).is_some_and(|e| e.auto);
         let (decision, status) = match answer {
             Answer::Allow(Decision::AllowAlways) => ("allow_always", "ok"),
+            Answer::Allow(_) if auto => ("allowed_auto", "ok"),
             Answer::Allow(_) => ("allow_once", "ok"),
             Answer::Deny => ("deny", "denied"),
             Answer::Timeout => ("timeout", "timeout"),
@@ -244,19 +296,21 @@ impl Approvals {
             .iter()
             .map(|f| format!("{}:{f}", req.item))
             .collect();
-        self.audit.daemon_event(
-            "approval",
-            &[
-                ("client", json!(req.client)),
-                ("agent", json!(req.agent)),
-                ("action", json!(req.action)),
-                ("host", json!(req.host)),
-                ("placeholders", json!(placeholders)),
-                ("decision", json!(decision)),
-                ("status", json!(status)),
-                ("note", json!(req.scope)),
-            ],
-        );
+        let mut fields = vec![
+            ("client", json!(req.client)),
+            ("agent", json!(req.agent)),
+            ("action", json!(req.action)),
+            ("host", json!(req.host)),
+            ("placeholders", json!(placeholders)),
+            ("decision", json!(decision)),
+            ("status", json!(status)),
+            ("note", json!(req.scope)),
+        ];
+        if auto {
+            // answered by the unattended mode (a request that was waiting when a person switched it on)
+            fields.push(("auto", json!(true)));
+        }
+        self.audit.daemon_event("approval", &fields);
         answer
     }
 

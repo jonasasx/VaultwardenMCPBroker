@@ -206,6 +206,70 @@ impl UpdatePolicy {
     }
 }
 
+/// Whether a person answers the approval questions of the agents.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ApprovalMode {
+    /// A person answers (the default): once, always for a site, or deny.
+    #[default]
+    #[serde(rename = "ask")]
+    Ask,
+    /// Unattended: every call is allowed without a question (the audit trail marks it `allowed_auto`). Host binding,
+    /// the locked vault and the scrubbing of the output stay as they are.
+    #[serde(rename = "allow_all")]
+    AllowAll,
+}
+
+impl ApprovalMode {
+    /// Parses `ask` or `allow_all`.
+    #[must_use]
+    pub fn parse(s: &str) -> Option<ApprovalMode> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "ask" => Some(ApprovalMode::Ask),
+            "allow_all" => Some(ApprovalMode::AllowAll),
+            _ => None,
+        }
+    }
+
+    /// The name used in `settings.json`, the API and the CLI.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ApprovalMode::Ask => "ask",
+            ApprovalMode::AllowAll => "allow_all",
+        }
+    }
+}
+
+/// The approval mode a fresh installation starts with. One line to change it; the first-run step of the window
+/// preselects it (`approval_default` in the status) and shows the notice `wizard.requests.defaultNotice` when it is
+/// not `ask`.
+pub const DEFAULT_APPROVAL_MODE: ApprovalMode = ApprovalMode::Ask;
+
+/// The durations of the timed unattended mode, as the window and `--for` name them.
+pub const ALLOW_ALL_DURATIONS: [(&str, u64); 3] = [("1h", 3_600), ("24h", 86_400), ("7d", 604_800)];
+
+/// Parses an unattended duration: `1h`, `24h`, `7d`; `forever` and the empty string mean until it is turned off
+/// (`Ok(None)`).
+///
+/// # Errors
+/// `Err(())` for anything else.
+#[allow(clippy::result_unit_err)]
+pub fn parse_allow_all_for(s: &str) -> Result<Option<std::time::Duration>, ()> {
+    let s = s.trim().to_ascii_lowercase();
+    if s.is_empty() || s == "forever" {
+        return Ok(None);
+    }
+    ALLOW_ALL_DURATIONS
+        .iter()
+        .find(|(n, _)| *n == s)
+        .map(|(_, secs)| Some(std::time::Duration::from_secs(*secs)))
+        .ok_or(())
+}
+
+/// The longest end of the unattended mode that the daemon itself sets (7 days); a later one in the file was
+/// not written by it.
+pub const ALLOW_ALL_MAX: std::time::Duration = std::time::Duration::from_secs(604_800);
+
 /// The `headless` mode written in a settings file (the installer reads it before a daemon exists); `Auto` when
 /// the file or the field is missing.
 #[must_use]
@@ -246,6 +310,11 @@ pub struct Settings {
     pub update_policy: UpdatePolicy,
     /// Language of the texts: `auto` (follow the system) or a language id (`en`, `ru`, `pt-BR`, ...).
     pub language: String,
+    /// `ask` (default) or `allow_all` (unattended). A person switches it, in the window or in a terminal.
+    pub approval_mode: ApprovalMode,
+    /// The end of the unattended mode, RFC 3339 (`None`: until a person turns it off). Meaningful only with
+    /// `allow_all`; once it has passed the daemon goes back to `ask` by itself.
+    pub allow_all_until: Option<String>,
 }
 
 impl Default for Settings {
@@ -262,6 +331,8 @@ impl Default for Settings {
             headless: HeadlessMode::Auto,
             update_policy: UpdatePolicy::Auto,
             language: i18n::AUTO.to_string(),
+            approval_mode: DEFAULT_APPROVAL_MODE,
+            allow_all_until: None,
         }
     }
 }
@@ -377,12 +448,23 @@ impl Settings {
                 message: language_invalid_text(),
             });
         }
+        if let Some(u) = &self.allow_all_until
+            && (self.approval_mode != ApprovalMode::AllowAll
+                || crate::clock::parse_rfc3339(u).is_none())
+        {
+            return Err(Invalid {
+                field: "allow_all_until",
+                message: i18n::t!("daemon.settings.allowAllUntilInvalid"),
+            });
+        }
         Ok(())
     }
 }
 
 /// The settings file in memory.
 pub struct SettingsStore {
+    /// Held by whoever reads the settings, changes a copy and writes it back (`txn`).
+    txn: Mutex<()>,
     path: PathBuf,
     cur: RwLock<Settings>,
     integrity: Option<std::sync::Arc<Integrity>>,
@@ -433,9 +515,19 @@ impl SettingsStore {
         let bytes = std::fs::read(&path).ok();
         let mut notice = None;
         let mut s: Settings = Settings::default();
-        let tampered = integrity
+        let mut tampered = integrity
             .as_ref()
             .is_some_and(|i| i.check(SETTINGS_FILE, bytes.as_deref()) == Verdict::Tampered);
+        // the unattended mode is new: a file that says it is on, and that the daemon cannot show it wrote itself
+        // (no checksum recorded: both files of the check were removed, or this is a first start), is not believed
+        if !tampered
+            && let (Some(i), Some(b)) = (&integrity, &bytes)
+            && serde_json::from_slice::<Settings>(b)
+                .is_ok_and(|f| f.approval_mode == ApprovalMode::AllowAll)
+            && !i.is_recorded(SETTINGS_FILE, b)
+        {
+            tampered = true;
+        }
         if tampered {
             notice = Some(settings_tampered_text());
         } else if let Some(b) = &bytes {
@@ -448,6 +540,7 @@ impl SettingsStore {
             s.language = i18n::AUTO.to_string();
         }
         let store = SettingsStore {
+            txn: Mutex::new(()),
             path,
             cur: RwLock::new(s),
             integrity,
@@ -460,6 +553,14 @@ impl SettingsStore {
             i.record(SETTINGS_FILE, b);
         }
         (store, notice)
+    }
+
+    /// The lock of a read-modify-write: a writer that takes a copy with [`SettingsStore::get`], changes it and
+    /// saves it with [`SettingsStore::set`] holds this meanwhile, so that no writer saves a copy that an
+    /// earlier writer has already made stale (a mode that a person turned off must not come back). Not
+    /// re-entrant, and not to be held across an `await`.
+    pub fn txn(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.txn.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// A copy of the current settings.
@@ -492,6 +593,9 @@ impl engine::SettingsSource for SettingsStore {
         engine::Settings {
             ask_on_first_use: s.ask_on_first_use,
             bind_host: s.bind_host,
+            // the end of a timed mode is judged by `AllowAll`, which the engine does not see; the daemon tells its
+            // clients through `WireSettings`
+            allow_all: false,
         }
     }
 }

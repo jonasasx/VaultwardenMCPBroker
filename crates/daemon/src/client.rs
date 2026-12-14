@@ -272,6 +272,7 @@ impl DaemonClient {
             settings: RwLock::new(WireSettings {
                 ask_on_first_use: true,
                 bind_host: true,
+                allow_all: false,
             }),
             grants: LocalGrants::default(),
         })
@@ -608,6 +609,7 @@ impl SettingsSource for DaemonSettings {
         Settings {
             ask_on_first_use: s.ask_on_first_use,
             bind_host: s.bind_host,
+            allow_all: s.allow_all,
         }
     }
 }

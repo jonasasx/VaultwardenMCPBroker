@@ -382,7 +382,9 @@ impl Web {
         if method == "PUT"
             && path == "/api/settings"
             && let Some(b) = body.as_mut()
-            && (b["ask_on_first_use"] == json!(false) || b["bind_host"] == json!(false))
+            && (b["ask_on_first_use"] == json!(false)
+                || b["bind_host"] == json!(false)
+                || b["approval_mode"] == json!("allow_all"))
             && b.get("confirm_code").is_none()
         {
             let (st, v, _) = self

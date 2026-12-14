@@ -226,6 +226,9 @@ pub struct WireSettings {
     pub ask_on_first_use: bool,
     /// Bind to the record's host.
     pub bind_host: bool,
+    /// The unattended mode is on: no question is asked (a daemon that does not know the field means `false`).
+    #[serde(default)]
+    pub allow_all: bool,
 }
 
 /// Result of `hello`.

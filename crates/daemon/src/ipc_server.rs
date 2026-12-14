@@ -34,6 +34,7 @@ fn wire_settings(app: &App) -> WireSettings {
     WireSettings {
         ask_on_first_use: s.ask_on_first_use,
         bind_host: s.bind_host,
+        allow_all: app.allow_all.is_on(),
     }
 }
 
@@ -379,6 +380,7 @@ fn hello(
     st.ctx = Some(ConnCtx {
         id: conn_id,
         agent: agent.clone(),
+        pid: peer.pid,
     });
     to_bytes(&HelloResult {
         protocol: PROTOCOL_VERSION,

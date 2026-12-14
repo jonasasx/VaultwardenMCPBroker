@@ -12,6 +12,7 @@
 pub const DEV_ENV: bool = cfg!(any(test, feature = "dev-env"));
 
 pub mod agent;
+pub mod allow_all;
 pub mod app;
 pub mod approvals;
 pub mod assets;

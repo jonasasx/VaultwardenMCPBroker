@@ -427,6 +427,50 @@ fn dry_run_shows_the_plan_and_changes_nothing() {
     assert!(!sb.install.exists());
 }
 
+#[test]
+fn setup_approval_mode_allow_all_needs_a_person_and_ask_is_written() {
+    let sb = Sb::new(&["claude"]);
+    sb.run(&broker(), &["version"]);
+    // the unattended mode from a process without a terminal (an agent's pipes, a script): refused before anything
+    // is installed or written
+    let o = sb.run(
+        &broker(),
+        &[
+            "setup",
+            "--no-open",
+            "--approval-mode",
+            "allow_all",
+            "--for",
+            "1h",
+        ],
+    );
+    let out = text(&o);
+    assert_eq!(o.status.code(), Some(3), "{out}");
+    assert!(out.contains("This action is for a person"), "{out}");
+    assert!(!sb.install.exists(), "nothing installed: {out}");
+    assert!(!sb.data.join("settings.json").exists(), "nothing written");
+    // wrong values and a stray --for
+    for args in [
+        ["setup", "--approval-mode", "sometimes"].as_slice(),
+        ["setup", "--approval-mode", "allow_all", "--for", "3h"].as_slice(),
+    ] {
+        let o = sb.run(&broker(), args);
+        assert_eq!(o.status.code(), Some(2), "{args:?}: {}", text(&o));
+    }
+    let o = sb.run(&broker(), &["setup", "--for", "1h", "--dry-run"]);
+    assert_eq!(o.status.code(), Some(2), "{}", text(&o));
+    // `ask` is the strong choice: no terminal needed; the daemon that setup starts reads it as its own
+    let o = sb.run(&broker(), &["setup", "--no-open", "--approval-mode", "ask"]);
+    let out = text(&o);
+    assert!(o.status.success(), "{out}");
+    assert!(out.contains("Approval mode: ask"), "{out}");
+    let settings = std::fs::read_to_string(sb.data.join("settings.json")).unwrap();
+    assert!(
+        settings.contains("\"approval_mode\": \"ask\""),
+        "{settings}"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn setup_installs_connects_agents_and_is_idempotent() {
     let sb = Sb::new(&["claude", "codex"]);

@@ -407,25 +407,30 @@ impl Vault {
     }
 
     fn new_client(&self, server: &str) -> Result<Arc<Client>, VaultError> {
-        let mut s = self.settings.get();
-        if s.device_id.is_empty() {
-            s.device_id = crate::fsutil::random_hex(16)
-                .map(|h| {
-                    format!(
-                        "{}-{}-4{}-8{}-{}",
-                        &h[0..8],
-                        &h[8..12],
-                        &h[13..16],
-                        &h[17..20],
-                        &h[20..32]
-                    )
-                })
-                .map_err(|_| VaultError::Internal("random"))?;
-            let _ = self.settings.set(s.clone());
-        }
+        let device_id = {
+            // one read-modify-write at a time: a stale copy must not undo a change of the approval mode
+            let _txn = self.settings.txn();
+            let mut s = self.settings.get();
+            if s.device_id.is_empty() {
+                s.device_id = crate::fsutil::random_hex(16)
+                    .map(|h| {
+                        format!(
+                            "{}-{}-4{}-8{}-{}",
+                            &h[0..8],
+                            &h[8..12],
+                            &h[13..16],
+                            &h[17..20],
+                            &h[20..32]
+                        )
+                    })
+                    .map_err(|_| VaultError::Internal("random"))?;
+                let _ = self.settings.set(s.clone());
+            }
+            s.device_id
+        };
         let mut cfg = Config::new(server.trim());
         cfg.timeout = Duration::from_secs(30);
-        cfg.device_id = Some(s.device_id);
+        cfg.device_id = Some(device_id);
         cfg.device_name = "vaultwarden-mcp-broker".into();
         // a server that announces a cheap key derivation is refused unless the administrator allows it
         cfg.allow_weak_kdf = self.policy.allow_weak_kdf;
@@ -701,6 +706,7 @@ impl Vault {
         {
             o.lock();
         }
+        let _txn = self.settings.txn();
         let mut s = self.settings.get();
         if s.server != server || s.email != email {
             s.server = server.to_string();
