@@ -221,7 +221,10 @@ pub async fn stop_daemon(cfg: &Config) -> Result<bool, String> {
     }
     terminate(pid);
     for i in 0..40 {
-        if !running(cfg).await && daemon::sys::process_image_path(pid).is_none() {
+        // "ended" is the exit of the process, not the loss of its image name: a process that has ended stays
+        // as an object, with its id and image, while any other process holds a handle to it (the one that
+        // started the daemon, for instance)
+        if !running(cfg).await && !daemon::sys::process_alive(pid) {
             return Ok(true);
         }
         #[cfg(unix)]

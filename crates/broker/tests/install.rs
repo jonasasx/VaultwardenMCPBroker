@@ -802,6 +802,60 @@ fn update_replaces_the_file_under_a_running_daemon() {
     assert_eq!(sha(&exe), sha(&newer));
 }
 
+/// The daemon was started by a process that is still alive and keeps the handle of it (a launcher, a shell tool,
+/// a monitor). On Windows a process that has ended stays in the system, with its id and its image name, until
+/// the last handle to it is closed: the update must take the exit of the daemon for the stop, not the loss of
+/// its image name (found on a real machine: "the broker did not stop", rolled back).
+#[test]
+fn update_stops_a_daemon_whose_starter_still_holds_its_handle() {
+    let sb = Sb::new(&["claude"]);
+    let o = sb.run(&broker(), &["setup", "--no-open"]);
+    assert!(o.status.success(), "{}", text(&o));
+    let exe = sb.installed();
+    kill_pid(sb.daemon_pid().unwrap());
+    wait("the daemon of the setup ends", 20, || !sb.daemon_up(&exe));
+    // a daemon started here; `held` keeps the handle of its process open through the whole update
+    let mut held = {
+        let _g = SPAWN
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        sb.cmd(&exe)
+            .arg("daemon")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap()
+    };
+    let pid = held.id();
+    wait("the daemon started here answers", 20, || {
+        sb.daemon_pid() == Some(pid) && sb.daemon_up(&exe)
+    });
+
+    let newer = sb.root.join("new-vaultwarden-mcp-broker.exe");
+    let mut bytes = std::fs::read(&exe).unwrap();
+    bytes.extend_from_slice(b"new build held-handle");
+    std::fs::write(&newer, &bytes).unwrap();
+    let o = sb.run(
+        &exe,
+        &[
+            "update",
+            "--from",
+            newer.to_str().unwrap(),
+            "--sha256",
+            &sha_hex(&newer),
+        ],
+    );
+    let out = text(&o);
+    assert!(o.status.success(), "{out}");
+    assert!(out.contains("[done]") && out.contains("restarted"), "{out}");
+    assert!(!out.contains("did not stop"), "{out}");
+    assert_eq!(sha(&exe), sha(&newer), "the installed file is the new one");
+    wait("the daemon restarts", 20, || {
+        sb.daemon_pid().is_some_and(|p| p != pid) && sb.daemon_up(&exe)
+    });
+    let _ = held.wait();
+}
+
 fn setup_with_wrap(sb: &Sb) -> PathBuf {
     let o = sb.run(&broker(), &["setup", "--no-open"]);
     assert!(o.status.success(), "{}", text(&o));
