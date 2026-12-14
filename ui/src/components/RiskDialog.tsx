@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
+import { useT } from '@/i18n/runtime';
+import type { MessageKey } from '@/i18n';
 import { api, type ApiError } from '@/lib/api';
 import { useAction } from '@/lib/hooks';
 import { DANGER_BUTTON } from './danger';
@@ -11,28 +13,29 @@ import { Input } from './ui/input';
 
 export type RiskKey = 'ask_on_first_use' | 'bind_host';
 
-export const RISK: Record<RiskKey, { title: string; text: string; confirm: string }> = {
+/** The dictionary keys of the texts of each risky switch. */
+export const RISK_KEYS = {
   ask_on_first_use: {
-    title: 'Отключить вопрос при первом использовании записи?',
-    text: 'Сейчас агент не может воспользоваться записью, пока вы не разрешите. Если отключить вопрос, любой агент на этом компьютере сможет использовать любую запись из хранилища без вашего ведома. Отключайте, только если доверяете всем агентам, которые здесь работают.',
-    confirm: 'Всё равно отключить',
+    title: 'common.risk.askOnFirstUse.title',
+    text: 'common.risk.askOnFirstUse.text',
+    confirm: 'common.risk.askOnFirstUse.confirm',
   },
   bind_host: {
-    title: 'Отключить привязку к адресу записи?',
-    text: 'Сейчас брокер отдаёт пароль сетевому запросу только на сайт, который указан в записи. Если отключить привязку, агент сможет отправить пароль из записи на любой адрес, в том числе на чужой. Отключайте, только если понимаете, зачем это нужно.',
-    confirm: 'Всё равно отключить',
+    title: 'common.risk.bindHost.title',
+    text: 'common.risk.bindHost.text',
+    confirm: 'common.risk.bindHost.confirm',
   },
-};
+} as const satisfies Record<RiskKey, Record<'title' | 'text' | 'confirm', MessageKey>>;
 
-/** «482917» -> «482 917»: код читается и вводится проще. */
+/** "482917" -> "482 917": the code is easier to read and to type. */
 export function spacedCode(code: string): string {
   return code.length === 6 ? `${code.slice(0, 3)} ${code.slice(3)}` : code;
 }
 
 /**
- * Диалог отключения защиты. Брокер выдаёт одноразовый код (POST /api/settings/confirm), окно показывает его, а человек
- * вводит обратно: так отключение нельзя сделать одним случайным нажатием. Код живёт 2 минуты. Если окно открыл агент или
- * сессия старше 10 минут, демон откажет уже на выдаче кода, и диалог скажет, как открыть окно самому.
+ * The dialog that turns a protection off. The broker issues a one-time code (POST /api/settings/confirm), the window shows it and the person
+ * types it back: so the protection cannot be turned off by one accidental click. The code lives 2 minutes. If an agent opened the window or
+ * the session is older than 10 minutes, the daemon refuses already at the code, and the dialog says how to open the window yourself.
  */
 export function RiskDialog({
   kind,
@@ -41,9 +44,10 @@ export function RiskDialog({
 }: {
   kind: RiskKey | null;
   onCancel: () => void;
-  /** Отправляет изменение с кодом; ошибка возвращается значением. */
+  /** Sends the change with the code; an error is returned as the value. */
   apply: (code: string) => Promise<ApiError | null>;
 }) {
+  const t = useT();
   const [code, setCode] = useState<string | null>(null);
   const [typed, setTyped] = useState('');
   const [refused, setRefused] = useState<ApiError | null>(null);
@@ -89,25 +93,25 @@ export function RiskDialog({
     setError(err);
   }
 
-  const info = kind ? RISK[kind] : null;
+  const info = kind ? RISK_KEYS[kind] : null;
   return (
     <Dialog open={kind !== null} onOpenChange={(o: boolean) => !o && !busy && onCancel()}>
       <DialogPopup>
         <DialogHeader>
-          <DialogTitle>{info?.title ?? ''}</DialogTitle>
+          <DialogTitle>{info ? t(info.title) : ''}</DialogTitle>
         </DialogHeader>
         <DialogBody className="flex flex-col gap-4">
-          <p className="text-sm leading-relaxed">{info?.text}</p>
+          <p className="text-sm leading-relaxed">{info ? t(info.text) : ''}</p>
           {refused ? (
             <ErrorNotice error={refused} />
           ) : (
             <div className="flex flex-col gap-3 rounded-lg bg-muted px-3 py-3" data-testid="risk-code-block">
-              <p className="text-sm">Чтобы подтвердить, что это делаете вы, введите код, который показан ниже. Код действует 2 минуты.</p>
-              {fresh && <p className="text-sm font-medium">Прежний код устарел или введён неверно. Показан новый.</p>}
-              <p className="text-center font-mono text-3xl font-semibold tracking-[0.2em]" aria-label="Код подтверждения" data-testid="risk-code">
+              <p className="text-sm">{t('common.risk.explain')}</p>
+              {fresh && <p className="text-sm font-medium">{t('common.risk.stale')}</p>}
+              <p className="text-center font-mono text-3xl font-semibold tracking-[0.2em]" aria-label={t('common.risk.codeLabel')} data-testid="risk-code">
                 {code ? spacedCode(code) : '…'}
               </p>
-              <Field id="risk-typed" label="Введите код" error={null}>
+              <Field id="risk-typed" label={t('common.risk.enterCode')} error={null}>
                 <Input
                   id="risk-typed"
                   inputMode="numeric"
@@ -125,11 +129,11 @@ export function RiskDialog({
           {error && <ErrorNotice error={error} compact />}
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
             <Button variant="outline" onClick={onCancel} disabled={busy} autoFocus>
-              Оставить включённым
+              {t('common.risk.keep')}
             </Button>
             <Button variant="outline" className={DANGER_BUTTON} onClick={() => void confirm()} disabled={busy || !match || refused !== null}>
               {busy && <Loader2 className="size-4 animate-spin" aria-hidden />}
-              {info?.confirm ?? ''}
+              {info ? t(info.confirm) : ''}
             </Button>
           </div>
         </DialogBody>

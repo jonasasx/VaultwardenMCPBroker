@@ -1,12 +1,12 @@
 import { expect, test, type Page } from '@playwright/test';
 
-// Гейты UI-kit на витрине /kit (pages/KitPage.tsx). Гоняются в проектах light и dark (colorScheme).
-// В preview нет api: /api/me отвечает заглушка.
+// UI-kit gates on the /kit showcase (pages/KitPage.tsx). They run in the light and dark projects (colorScheme).
+// The preview has no api: /api/me is answered by a stub.
 async function signedIn(page: Page) {
   await page.route('**/api/me', (route) => route.fulfill({ json: { uid: 'user', name: 'Test User', email: null, groups: [] } }));
 }
 
-test('тема применена, на 360 px нет горизонтального скролла', async ({ page }, info) => {
+test('the theme is applied, no horizontal scroll at 360 px', async ({ page }, info) => {
   await signedIn(page);
   await page.setViewportSize({ width: 360, height: 740 });
   await page.goto('/kit');
@@ -16,15 +16,15 @@ test('тема применена, на 360 px нет горизонтально
   expect(overflow).toBeLessThanOrEqual(0);
 });
 
-// Контракт контролов: поле, выбор и кнопка в одном ряду — одной высоты и шрифта.
-// Разъехались — чинить control.ts / button.tsx, а не отдельный экземпляр.
-test('поле, выбор и кнопка одной высоты и шрифта', async ({ page }) => {
+// Control contract: a field, a select and a button in one row have the same height and font.
+// If they drift apart, fix control.ts / button.tsx, not a single instance.
+test('field, select and button have the same height and font', async ({ page }) => {
   await signedIn(page);
   await page.goto('/kit');
   const row = page.getByTestId('kit-controls');
   await expect(row).toBeVisible();
   const styles = await row.evaluate((el) =>
-    // Base UI кладёт рядом со списком скрытый input формы — меряются только видимые контролы кита.
+    // Base UI puts a hidden form input next to the list: only the visible kit controls are measured.
     Array.from(el.querySelectorAll('[data-slot="input"], [data-slot="select-trigger"], [data-slot="button"]')).map((c) => {
       const s = getComputedStyle(c);
       return { tag: c.tagName, height: c.getBoundingClientRect().height, font: `${s.fontSize} ${s.fontFamily}` };

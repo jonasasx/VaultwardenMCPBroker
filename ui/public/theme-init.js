@@ -1,6 +1,6 @@
-// Тема без мигания: класс .dark ставится синхронно до первой отрисовки.
-// stored: 'light' | 'dark' | отсутствует (= системная, как в ThemeToggle.tsx).
-// Отдельный файл, а не инлайн-скрипт: CSP script-src 'self' (nginx.conf) инлайн не пропускает.
+// The theme without a flash: the .dark class is set synchronously before the first paint.
+// stored: 'light' | 'dark' | absent (= system, as in ThemeToggle.tsx).
+// A separate file and not an inline script: the CSP script-src 'self' (nginx.conf) does not allow inline scripts.
 (function () {
   var stored = null;
   try { stored = localStorage.getItem('theme'); } catch (e) {}

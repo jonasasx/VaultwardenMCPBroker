@@ -1,12 +1,14 @@
 import type { ReactNode } from 'react';
 import { AlertTriangle, Inbox, Loader2 } from 'lucide-react';
+import { useT } from '@/i18n/runtime';
 import { Button } from './ui/button';
 
-export function LoadingState({ label = 'Загрузка…' }: { label?: string }) {
+export function LoadingState({ label }: { label?: string }) {
+  const t = useT();
   return (
     <div role="status" className="flex items-center gap-2 py-10 text-sm text-muted-foreground justify-center">
       <Loader2 className="size-4 animate-spin" aria-hidden />
-      {label}
+      {label ?? t('common.loading')}
     </div>
   );
 }
@@ -22,20 +24,21 @@ export function EmptyState({ title, children }: { title: string; children?: Reac
 }
 
 export function ErrorState({ message, onRetry }: { message: string; onRetry?: () => void }) {
+  const t = useT();
   return (
     <div role="alert" className="flex flex-col items-center gap-3 py-10 text-center">
       <AlertTriangle className="size-6 text-destructive" aria-hidden />
       <p className="max-w-md text-sm">{message}</p>
       {onRetry && (
         <Button variant="outline" size="sm" onClick={onRetry}>
-          Повторить
+          {t('common.retry')}
         </Button>
       )}
     </div>
   );
 }
 
-/** Сообщение внутри формы/страницы: ошибка, предупреждение или справка. */
+/** A message inside a form or a page: an error, a warning or a reference. */
 export function Notice({ tone, children }: { tone: 'error' | 'warning' | 'info'; children: ReactNode }) {
   const cls =
     tone === 'error'

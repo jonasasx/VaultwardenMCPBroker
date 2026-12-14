@@ -5,9 +5,9 @@ import { Input as InputPrimitive } from "@base-ui/react/input"
 import { cn } from "@/lib/utils"
 import { CONTROL_BASE } from "@/components/ui/control"
 
-// Input собран из общего контракта контрола (CONTROL_BASE) — высота/шрифт/радиус едины
-// с Select by construction. Своё: горизонтальные отступы, file/placeholder и
-// расширенные disabled/aria-invalid состояния.
+// Input is built from the shared control contract (CONTROL_BASE): the height/font/radius are the same
+// as in Select by construction. Its own: the horizontal paddings, file/placeholder and
+// the extended disabled/aria-invalid states.
 function Input({ className, type, ...props }: React.ComponentProps<"input">) {
   return (
     <InputPrimitive

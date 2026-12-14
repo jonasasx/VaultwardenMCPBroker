@@ -1,5 +1,5 @@
 // UI kit (base-ui, cva, tailwind). Change the contract, not an instance: see docs/ui.md.
-// Таблица прокручивается внутри своего контейнера, страница по горизонтали — нет (web-ui).
+// The table scrolls inside its own container, the page does not scroll horizontally (web-ui).
 import * as React from "react"
 
 import { cn } from "@/lib/utils"

@@ -8,8 +8,8 @@ export interface RadioOption<T extends string> {
 }
 
 /**
- * Выбор одного из нескольких способов (U-19, U-37): role=radiogroup, у каждого role=radio и aria-checked,
- * в порядке Tab попадает только выбранный, между вариантами — стрелки (WAI-ARIA), выбранный отмечен галочкой.
+ * A choice of one of several ways (U-19, U-37): role=radiogroup, each option has role=radio and aria-checked,
+ * only the selected one is in the Tab order, the arrows move between the options (WAI-ARIA), the selected one has a check mark.
  */
 export function RadioGroup<T extends string>({
   options,

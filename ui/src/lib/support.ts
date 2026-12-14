@@ -1,8 +1,9 @@
-// Сведения для поддержки (U-34): что скопировать, когда окно показывает ошибку без понятного следующего шага.
-// В текст не попадают пароли, коды, тела запросов и значения записей: только версия, время, код и запрос.
+// Details for support (U-34): what to copy when the window shows an error without a clear next step.
+// The text holds no passwords, codes, request bodies or item values: only the version, the time, the code and the request.
+// It is a diagnostic block that a person pastes to support, so its field labels are English in every language.
 import type { ApiError } from './api';
 
-/** Ошибке нечем помочь пользователю самому: показываем кнопку «Скопировать сведения для поддержки». */
+/** The user cannot fix this error alone: we show the "Copy details for support" button. */
 export function needsSupport(e: Pick<ApiError, 'code' | 'status'>): boolean {
   return e.code === 'internal' || e.status === 0 || e.status >= 500;
 }
@@ -10,11 +11,11 @@ export function needsSupport(e: Pick<ApiError, 'code' | 'status'>): boolean {
 export function supportDetails(e: Pick<ApiError, 'code' | 'status' | 'message' | 'request'>, version?: string): string {
   return [
     `Vaultwarden MCP Broker${version ? ` ${version}` : ''}`,
-    `Время: ${new Date().toISOString()}`,
-    `Код: ${e.code}`,
-    `HTTP: ${e.status || 'нет ответа'}`,
-    e.request ? `Запрос: ${e.request}` : null,
-    `Сообщение: ${e.message}`,
+    `Time: ${new Date().toISOString()}`,
+    `Code: ${e.code}`,
+    `HTTP: ${e.status || 'no response'}`,
+    e.request ? `Request: ${e.request}` : null,
+    `Message: ${e.message}`,
   ]
     .filter(Boolean)
     .join('\n');

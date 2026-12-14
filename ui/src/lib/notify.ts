@@ -1,13 +1,15 @@
-// Сигнал о новом запросе агента, когда окно не на виду (U-08): звук, уведомление браузера и точка на значке вкладки.
-// Нативное уведомление Windows показывает сам демон, когда окно закрыто; здесь — случай, когда вкладка открыта,
-// но человек в другом окне. Настройки хранятся в localStorage (это не секрет): две галочки на странице «Настройки».
+// A signal about a new agent request when the window is not in view (U-08): a sound, a browser notification and a dot on the tab icon.
+// The native Windows notification is shown by the daemon itself when the window is closed; this covers the case when the tab is open
+// but the person is in another window. The preferences are kept in localStorage (they are not a secret): two checkboxes on the Settings page.
+
+import { t } from '@/i18n/runtime';
 
 const KEY = 'sb-signals';
 
 export interface SignalPrefs {
-  /** Уведомление браузера (нужно разрешение). */
+  /** A browser notification (needs a permission). */
   notification: boolean;
-  /** Короткий звук. */
+  /** A short sound. */
   sound: boolean;
 }
 
@@ -19,7 +21,7 @@ export function loadPrefs(): SignalPrefs {
       return { notification: p.notification === true, sound: p.sound !== false };
     }
   } catch {
-    /* хранилище недоступно: значения по умолчанию */
+    /* storage is unavailable: the defaults */
   }
   return { notification: false, sound: true };
 }
@@ -28,7 +30,7 @@ export function savePrefs(p: SignalPrefs): void {
   try {
     localStorage.setItem(KEY, JSON.stringify(p));
   } catch {
-    /* не страшно */
+    /* not critical */
   }
 }
 
@@ -36,7 +38,7 @@ export function notificationState(): NotificationPermission | 'unsupported' {
   return typeof Notification === 'undefined' ? 'unsupported' : Notification.permission;
 }
 
-/** Просит разрешение на уведомления; вызывать из обработчика нажатия. */
+/** Asks for the permission to notify; call it from a click handler. */
 export async function askNotificationPermission(): Promise<NotificationPermission | 'unsupported'> {
   if (typeof Notification === 'undefined') return 'unsupported';
   try {
@@ -48,7 +50,7 @@ export async function askNotificationPermission(): Promise<NotificationPermissio
 
 let audio: AudioContext | null = null;
 
-/** Два коротких тона. Браузер может не дать играть, пока человек не нажал на странице: тогда звука нет, это нормально. */
+/** Two short tones. The browser may refuse to play until the person has clicked on the page: then there is no sound, and that is fine. */
 export function beep(): void {
   try {
     const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -69,14 +71,14 @@ export function beep(): void {
       osc.stop(t0 + i * 0.18 + 0.17);
     });
   } catch {
-    /* без звука */
+    /* no sound */
   }
 }
 
 const ICON =
   '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#1aa3ad"/><rect x="9" y="14" width="14" height="10" rx="2" fill="#06232a"/><path d="M12 14v-3a4 4 0 0 1 8 0v3" fill="none" stroke="#06232a" stroke-width="2.4"/>';
 
-/** Красная точка на значке вкладки, пока есть запросы без ответа. */
+/** A red dot on the tab icon while there are unanswered requests. */
 export function setFaviconDot(on: boolean): void {
   const link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
   if (!link) return;
@@ -84,20 +86,20 @@ export function setFaviconDot(on: boolean): void {
   link.href = on ? `data:image/svg+xml,${encodeURIComponent(`${ICON}<circle cx="25" cy="7" r="6.5" fill="#e5484d" stroke="#fff" stroke-width="2"/></svg>`)}` : link.dataset.plain;
 }
 
-/** Новый запрос: звук и (если вкладка не на виду и разрешено) уведомление. */
+/** A new request: a sound and, if the tab is hidden and it is allowed, a notification. */
 export function signalNewApproval(text: string, onClick?: () => void): void {
   const p = loadPrefs();
   if (p.sound) beep();
   if (p.notification && document.hidden && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
     try {
-      const n = new Notification('Агент ждёт вашего ответа', { body: text, tag: 'sb-approval', requireInteraction: true });
+      const n = new Notification(t('shell.notify.title'), { body: text, tag: 'sb-approval', requireInteraction: true });
       n.onclick = () => {
         window.focus();
         onClick?.();
         n.close();
       };
     } catch {
-      /* уведомление не показалось */
+      /* the notification was not shown */
     }
   }
 }

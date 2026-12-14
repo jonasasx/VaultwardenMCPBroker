@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { createT, loadMessages } from '@/i18n';
+import { initLocale } from '@/i18n/runtime';
 import type { UpdateInfo } from './types';
-import { canApply, needsBanner, POLICY_HELP, POLICY_OPTIONS, resultLine, statusLine } from './updates';
-import { FORBIDDEN_KEY, FORBIDDEN_WORDS } from './texts';
+import { canApply, needsBanner, policyHelp, policyOptions, resultLine, statusLine } from './updates';
 
 const base: UpdateInfo = {
   enabled: true,
@@ -19,32 +20,39 @@ const base: UpdateInfo = {
   can_rollback: false,
 };
 
-describe('раздел «Обновления»', () => {
-  it('строка состояния для каждого состояния', () => {
-    expect(statusLine({ ...base, state: 'unchecked', checked_at: null })).toBe('Проверка ещё не выполнялась.');
-    expect(statusLine(base)).toContain('Установлена последняя версия.');
-    expect(statusLine({ ...base, state: 'available', latest: '0.2.0' })).toContain('Доступна версия 0.2.0.');
-    expect(statusLine({ ...base, state: 'available', latest: '0.2.0', forced: true })).toContain('обязательна');
-    expect(statusLine({ ...base, state: 'applying', latest: '0.2.0' })).toContain('Идёт обновление до версии 0.2.0');
-    expect(statusLine({ ...base, state: 'error' })).toContain('Не удалось проверить обновления');
+// words the plain interface text must not contain (docs/ui-glossary.md)
+const FORBIDDEN = /master password|MCP|Playwright|\bKDF\b|terminal/i;
+
+describe('Updates section', () => {
+  afterEach(() => initLocale('en'));
+
+  it('the state line for every state', () => {
+    expect(statusLine({ ...base, state: 'unchecked', checked_at: null })).toBe('No check has been made yet.');
+    expect(statusLine(base)).toContain('You have the latest version.');
+    expect(statusLine(base)).toContain('Checked 13 December 2026');
+    expect(statusLine({ ...base, state: 'up_to_date', checked_at: null })).toBe('You have the latest version.');
+    expect(statusLine({ ...base, state: 'available', latest: '0.2.0' })).toContain('Version 0.2.0 is available.');
+    expect(statusLine({ ...base, state: 'available', latest: '0.2.0', forced: true })).toContain('It is required');
+    expect(statusLine({ ...base, state: 'applying', latest: '0.2.0' })).toContain('Updating to version 0.2.0');
+    expect(statusLine({ ...base, state: 'error' })).toContain('Could not check for updates');
   });
 
-  it('итог обновления: готово, откат, ошибка', () => {
+  it('the result of an update: done, rolled back, failed', () => {
     const r = { at: '2026-12-13T10:00:00Z', from: '0.1.1', to: '0.2.0', detail: '' };
-    expect(resultLine({ ...r, outcome: 'applied' })).toContain('обновлено с версии 0.1.1 до 0.2.0');
-    expect(resultLine({ ...r, outcome: 'rolled_back', detail: 'Не запустился.' })).toMatch(/возвращена версия 0\.1\.1\. Не запустился\./);
-    expect(resultLine({ ...r, outcome: 'failed' })).toContain('не удалось');
+    expect(resultLine({ ...r, outcome: 'applied' })).toContain('updated from version 0.1.1 to 0.2.0');
+    expect(resultLine({ ...r, outcome: 'rolled_back', detail: 'It did not start.' })).toMatch(/version 0\.1\.1 was restored\. It did not start\./);
+    expect(resultLine({ ...r, outcome: 'failed' })).toContain('failed');
   });
 
-  it('кнопка «Обновить сейчас»: только при доступной версии и без неотвеченных запросов', () => {
+  it('"Update now" is offered only for an available version and no waiting requests', () => {
     expect(canApply(base)).toBe(false);
     expect(canApply({ ...base, state: 'available', latest: '0.2.0' })).toBe(true);
     expect(canApply({ ...base, state: 'available', latest: '0.2.0', blocked: 'approvals_pending' })).toBe(false);
-    // согласие на блокировку спрашивается в диалоге: кнопка доступна
+    // the consent to the lock is asked in a dialog: the button is available
     expect(canApply({ ...base, state: 'available', latest: '0.2.0', blocked: 'consent_required' })).toBe(true);
   });
 
-  it('плашка на главной: «Только сообщать» и обязательное обновление', () => {
+  it('the banner on the home page: "Only notify" and a required update', () => {
     const av = { ...base, state: 'available' as const, latest: '0.2.0' };
     expect(needsBanner(null)).toBe(false);
     expect(needsBanner(av)).toBe(false);
@@ -54,9 +62,29 @@ describe('раздел «Обновления»', () => {
     expect(needsBanner({ ...base, policy: 'notify' })).toBe(false);
   });
 
-  it('тексты не содержат запрещённых слов словаря', () => {
-    const all = [...POLICY_OPTIONS.map((o) => o.label), ...Object.values(POLICY_HELP), statusLine({ ...base, state: 'available', latest: '1', forced: true })].join(' ');
-    expect(all).not.toMatch(FORBIDDEN_WORDS);
-    expect(all).not.toMatch(FORBIDDEN_KEY);
+  it('the glossary terms and no forbidden words', () => {
+    expect(policyOptions().map((o) => o.label)).toEqual(['Install automatically', 'Only notify', 'Do not check']);
+    const all = [...policyOptions().map((o) => o.label), policyHelp('auto'), policyHelp('notify'), policyHelp('off'), statusLine({ ...base, state: 'available', latest: '1', forced: true })].join(' ');
+    expect(all).not.toMatch(FORBIDDEN);
+  });
+
+  it('Russian: texts, version and date in the language of the window', async () => {
+    await initLocale('ru');
+    expect(statusLine({ ...base, state: 'available', latest: '0.2.0' })).toBe('Доступна версия 0.2.0. Проверено 13 декабря 2026, 13:00.');
+    expect(policyOptions().map((o) => o.label)).toEqual(['Ставить автоматически', 'Только сообщать', 'Не проверять']);
+    expect(resultLine({ at: '2026-12-13T10:00:00Z', from: '0.1.1', to: '0.2.0', detail: 'Не запустился.', outcome: 'rolled_back' })).toMatch(
+      /возвращена версия 0\.1\.1\. Не запустился\.$/,
+    );
+  });
+
+  it('Russian: plural forms of the number of agents', async () => {
+    const t = createT('ru', await loadMessages('ru'));
+    expect([1, 2, 5, 21, 11].map((count) => t('home.status.agentsOnline', { count }))).toEqual([
+      'на связи 1 агент',
+      'на связи 2 агента',
+      'на связи 5 агентов',
+      'на связи 21 агент',
+      'на связи 11 агентов',
+    ]);
   });
 });

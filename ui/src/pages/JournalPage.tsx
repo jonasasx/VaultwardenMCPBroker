@@ -10,8 +10,9 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { t as translate, useT } from '@/i18n/runtime';
 import { api } from '@/lib/api';
-import { describeEvent, endOfLocalDayMs, OUTCOME_LABEL, startOfLocalDayUtc, type EventView, type Outcome } from '@/lib/format';
+import { describeEvent, endOfLocalDayMs, OUTCOMES, outcomeLabel, startOfLocalDayUtc, type EventView } from '@/lib/format';
 import { useAsync } from '@/lib/hooks';
 import type { AuditEvent } from '@/lib/types';
 
@@ -32,7 +33,7 @@ export interface Filters {
   query: string;
 }
 
-/** Фильтры журнала. Нижняя граница даты уходит на сервер (`since`), остальное применяется к загруженному. */
+/** Journal filters. The lower date bound goes to the server (`since`), the rest applies to what is loaded. */
 export function filterRows(rows: Row[], f: Filters): Row[] {
   const until = f.toDay ? endOfLocalDayMs(f.toDay) : undefined;
   const words = f.query.toLowerCase().split(/\s+/).filter(Boolean);
@@ -49,14 +50,16 @@ const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart
 
 export type Preset = 'today' | 'yesterday' | 'week' | 'month';
 
-export const PRESETS: { id: Preset; label: string }[] = [
-  { id: 'today', label: 'Сегодня' },
-  { id: 'yesterday', label: 'Вчера' },
-  { id: 'week', label: '7 дней' },
-  { id: 'month', label: '30 дней' },
-];
+export const PRESETS: { id: Preset }[] = [{ id: 'today' }, { id: 'yesterday' }, { id: 'week' }, { id: 'month' }];
 
-/** Границы пресета в местных сутках: «Вчера» — вчера целиком, «7 дней» — со дня недельной давности по сегодня. */
+const PRESET_KEY = {
+  today: 'journal.period.today',
+  yesterday: 'journal.period.yesterday',
+  week: 'journal.period.week',
+  month: 'journal.period.month',
+} as const;
+
+/** Preset bounds in local days: "Yesterday" is the whole of yesterday, "7 days" runs from six days ago to today. */
 export function presetRange(p: Preset, now = new Date()): [string, string] {
   const day = (back: number) => {
     const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - back);
@@ -68,19 +71,29 @@ export function presetRange(p: Preset, now = new Date()): [string, string] {
   return [day(29), day(0)];
 }
 
-/** Метка порядка байтов: Excel читает кириллицу в UTF-8 правильно. */
+/** Byte order mark: Excel reads UTF-8 (Cyrillic, CJK) correctly. */
 const BOM = String.fromCharCode(0xfeff);
 
 const csvCell = (v: string | number | null) => `"${String(v ?? '').replace(/"/g, '""')}"`;
 
-/** Журнал в CSV: то, что видно в таблице, без значений секретов (их в журнале нет). */
+/** The log as CSV: what the table shows, without secret values (the log has none). */
 export function toCsv(rows: Row[]): string {
-  const head = ['Время', 'Агент', 'Запись', 'Адрес', 'Действие', 'Результат', 'HTTP', 'Подробности'];
+  const head = [
+    translate('journal.csv.time'),
+    translate('journal.csv.agent'),
+    translate('journal.csv.item'),
+    translate('journal.csv.address'),
+    translate('journal.csv.action'),
+    translate('journal.csv.result'),
+    translate('journal.csv.http'),
+    translate('journal.csv.details'),
+  ];
   const lines = rows.map(({ e, v }) => [e.t, v.agent, v.record, v.address, v.action, v.result, v.httpStatus, v.detail].map(csvCell).join(','));
   return `${BOM}${[head.map(csvCell).join(','), ...lines].join('\r\n')}\r\n`;
 }
 
 export default function JournalPage() {
+  const t = useT();
   const [limit, setLimit] = useState(FIRST_LIMIT);
   const [shown, setShown] = useState(PAGE);
   const [fromDay, setFromDay] = useState('');
@@ -137,34 +150,34 @@ export default function JournalPage() {
     const url = URL.createObjectURL(new Blob([toCsv(filtered)], { type: 'text/csv;charset=utf-8' }));
     const a = document.createElement('a');
     a.href = url;
-    a.download = `журнал-брокера-${ymd(new Date())}.csv`;
+    a.download = t('journal.csv.fileName', { date: ymd(new Date()) });
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  const outcomeOptions = [{ value: ALL, label: 'Все результаты' }, ...(Object.keys(OUTCOME_LABEL) as Outcome[]).map((o) => ({ value: o, label: OUTCOME_LABEL[o] }))];
+  const outcomeOptions = [{ value: ALL, label: t('journal.filter.allResults') }, ...OUTCOMES.map((o) => ({ value: o, label: outcomeLabel(o) }))];
 
   return (
     <PageContainer
-      title="Журнал"
+      title={t('journal.title')}
       actions={
         <Button variant="outline" onClick={downloadCsv} disabled={filtered.length === 0}>
           <Download className="size-4" aria-hidden />
-          Скачать CSV
+          {t('journal.download')}
         </Button>
       }
     >
       <div className="flex flex-col gap-4">
-        <p className="text-sm text-muted-foreground">Что и когда делали агенты с записями из хранилища. Значения паролей и тела запросов в журнал не попадают.</p>
+        <p className="text-sm text-muted-foreground">{t('journal.intro')}</p>
         <Card>
           <CardContent className="flex flex-col gap-3">
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor="journal-search">Поиск</Label>
+              <Label htmlFor="journal-search">{t('journal.search.label')}</Label>
               <Input
                 id="journal-search"
                 type="search"
                 autoComplete="off"
-                placeholder="Запись, адрес, агент, результат"
+                placeholder={t('journal.search.placeholder')}
                 value={query}
                 onChange={(e) => {
                   setQuery(e.target.value);
@@ -172,16 +185,16 @@ export default function JournalPage() {
                 }}
               />
             </div>
-            <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Период">
+            <div className="flex flex-wrap items-center gap-2" role="group" aria-label={t('journal.period.group')}>
               {PRESETS.map((p) => (
                 <Button key={p.id} type="button" size="sm" variant={activePreset === p.id ? 'default' : 'outline'} aria-pressed={activePreset === p.id} onClick={() => applyPreset(p.id)}>
-                  {p.label}
+                  {t(PRESET_KEY[p.id])}
                 </Button>
               ))}
             </div>
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[repeat(4,minmax(0,12rem))_auto] lg:items-end">
               <div className="flex flex-col gap-1.5">
-                <Label htmlFor="from-day">С даты</Label>
+                <Label htmlFor="from-day">{t('journal.filter.fromDate')}</Label>
                 <Input
                   id="from-day"
                   type="date"
@@ -194,7 +207,7 @@ export default function JournalPage() {
                 />
               </div>
               <div className="flex flex-col gap-1.5">
-                <Label htmlFor="to-day">По дату</Label>
+                <Label htmlFor="to-day">{t('journal.filter.toDate')}</Label>
                 <Input
                   id="to-day"
                   type="date"
@@ -207,7 +220,7 @@ export default function JournalPage() {
                 />
               </div>
               <div className="flex flex-col gap-1.5">
-                <Label htmlFor="agent-filter">Агент</Label>
+                <Label htmlFor="agent-filter">{t('journal.filter.agent')}</Label>
                 <ChoiceSelect
                   id="agent-filter"
                   value={agent}
@@ -215,11 +228,11 @@ export default function JournalPage() {
                     setAgent(v);
                     setShown(PAGE);
                   }}
-                  options={[{ value: ALL, label: 'Все агенты' }, ...agents.map((a) => ({ value: a, label: a }))]}
+                  options={[{ value: ALL, label: t('journal.filter.allAgents') }, ...agents.map((a) => ({ value: a, label: a }))]}
                 />
               </div>
               <div className="flex flex-col gap-1.5">
-                <Label htmlFor="outcome-filter">Результат</Label>
+                <Label htmlFor="outcome-filter">{t('journal.filter.result')}</Label>
                 <ChoiceSelect
                   id="outcome-filter"
                   value={outcome}
@@ -232,7 +245,7 @@ export default function JournalPage() {
               </div>
               {filtersOn && (
                 <Button variant="ghost" onClick={reset}>
-                  Сбросить фильтры
+                  {t('journal.filter.reset')}
                 </Button>
               )}
             </div>
@@ -250,13 +263,13 @@ export default function JournalPage() {
         ) : filtered.length === 0 ? (
           <Card>
             <CardContent>
-              <EmptyState title={filtersOn ? 'По этим фильтрам ничего не нашлось' : 'В журнале пока ничего нет'}>
+              <EmptyState title={filtersOn ? t('journal.empty.filtered') : t('journal.empty.none')}>
                 {filtersOn ? (
                   <Button variant="outline" size="sm" onClick={reset}>
-                    Сбросить фильтры
+                    {t('journal.filter.reset')}
                   </Button>
                 ) : (
-                  'Записи появятся, когда агенты начнут пользоваться хранилищем.'
+                  t('journal.empty.hint')
                 )}
               </EmptyState>
             </CardContent>
@@ -265,15 +278,15 @@ export default function JournalPage() {
           <>
             <Card className="hidden md:block">
               <CardContent>
-                <Table aria-label="Журнал действий" className="table-fixed">
+                <Table aria-label={t('journal.table.aria')} className="table-fixed">
                   <TableHeader>
                     <TableRow>
-                      <TableHead className="w-36">Время</TableHead>
-                      <TableHead className="w-28">Агент</TableHead>
-                      <TableHead>Запись</TableHead>
-                      <TableHead>Адрес</TableHead>
-                      <TableHead className="w-36">Действие</TableHead>
-                      <TableHead className="w-48">Результат</TableHead>
+                      <TableHead className="w-36">{t('journal.table.time')}</TableHead>
+                      <TableHead className="w-28">{t('journal.table.agent')}</TableHead>
+                      <TableHead>{t('journal.table.item')}</TableHead>
+                      <TableHead>{t('journal.table.address')}</TableHead>
+                      <TableHead className="w-36">{t('journal.table.action')}</TableHead>
+                      <TableHead className="w-48">{t('journal.table.result')}</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody data-testid="journal-rows">
@@ -294,7 +307,7 @@ export default function JournalPage() {
                           <Badge variant={v.tone} className="h-auto whitespace-normal py-0.5 text-left">
                             {v.result}
                           </Badge>
-                          {v.httpStatus !== null && <div className="mt-1 text-sm text-muted-foreground">Ответ сайта: {v.httpStatus}</div>}
+                          {v.httpStatus !== null && <div className="mt-1 text-sm text-muted-foreground">{t('journal.siteReply', { status: v.httpStatus })}</div>}
                           {v.detail && <div className="mt-1 text-sm text-muted-foreground">{v.detail}</div>}
                         </TableCell>
                       </TableRow>
@@ -322,7 +335,7 @@ export default function JournalPage() {
                       </p>
                       {v.record !== '—' && <p className="break-words text-sm">{v.record}</p>}
                       {v.address !== '—' && <p className="break-all text-sm text-muted-foreground">{v.address}</p>}
-                      {v.httpStatus !== null && <p className="text-sm text-muted-foreground">Ответ сайта: {v.httpStatus}</p>}
+                      {v.httpStatus !== null && <p className="text-sm text-muted-foreground">{t('journal.siteReply', { status: v.httpStatus })}</p>}
                       {v.detail && <p className="text-sm text-muted-foreground">{v.detail}</p>}
                     </CardContent>
                   </Card>
@@ -332,15 +345,14 @@ export default function JournalPage() {
 
             <div className="flex flex-col items-center gap-2">
               <p className="text-sm text-muted-foreground" aria-live="polite">
-                Показано {visible.length} из {filtered.length}
-                {canFetchMore ? ' загруженных' : ''}
+                {t(canFetchMore ? 'journal.shownLoaded' : 'journal.shown', { shown: visible.length, total: filtered.length })}
               </p>
               {hasMore ? (
                 <Button variant="outline" onClick={more}>
-                  Показать ещё
+                  {t('journal.showMore')}
                 </Button>
               ) : (
-                <p className="text-sm text-muted-foreground">Дальше записей нет</p>
+                <p className="text-sm text-muted-foreground">{t('journal.noMore')}</p>
               )}
             </div>
           </>

@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-/** Единая ширина контента страниц — та же, что у шапки (SiteHeader). */
+/** One content width for the pages: the same as the header (SiteHeader). */
 export default function PageContainer({ title, actions, children }: { title: string; actions?: ReactNode; children: ReactNode }) {
   return (
     <main className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6">

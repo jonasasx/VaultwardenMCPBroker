@@ -1,1 +1,25 @@
-export default {};
+export default {
+  'common.close': 'Close',
+  'common.cancel': 'Cancel',
+  'common.retry': 'Retry',
+  'common.loading': 'Loading…',
+  'common.expertTitle': 'For advanced users',
+  'common.password.show': 'Show password',
+  'common.password.hide': 'Hide password',
+  'common.support.copy': 'Copy details for support',
+  'common.support.copied': 'Details copied',
+  'common.support.copyFailed': 'Could not copy. Tell your administrator: "{code}".',
+  'common.risk.askOnFirstUse.title': 'Turn off the question on first use of an item?',
+  'common.risk.askOnFirstUse.text':
+    'Right now an agent cannot use an item until you allow it. If you turn the question off, any agent on this computer can use any item from the vault without your knowledge. Turn it off only if you trust every agent that runs here.',
+  'common.risk.askOnFirstUse.confirm': 'Turn off anyway',
+  'common.risk.bindHost.title': "Turn off binding to the item's address?",
+  'common.risk.bindHost.text':
+    'Right now the broker gives the password to a network request only for the site listed in the item. If you turn the binding off, an agent can send the password from the item to any address, including one that is not yours. Turn it off only if you understand why you need it.',
+  'common.risk.bindHost.confirm': 'Turn off anyway',
+  'common.risk.explain': 'To confirm that it is you, enter the code shown below. The code is valid for 2 minutes.',
+  'common.risk.stale': 'The previous code expired or was entered wrongly. A new one is shown.',
+  'common.risk.codeLabel': 'Confirmation code',
+  'common.risk.enterCode': 'Enter the code',
+  'common.risk.keep': 'Keep it on',
+};

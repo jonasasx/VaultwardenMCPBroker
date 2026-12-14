@@ -2,7 +2,7 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/* Custom data-state variants, которые используют компоненты @base-ui/react. */
+/* Custom data-state variants that the @base-ui/react components use. */
 @custom-variant data-open {
   &:where([data-state='open']),
   &:where([data-open]:not([data-open='false'])) {
@@ -22,8 +22,8 @@
   }
 }
 
-/* Токены темы: светлая — :root, тёмная — .dark. Компоненты берут только семантические токены
-   (bg-card, text-muted-foreground, bg-primary), литеральные цвета ломают тёмную тему. */
+/* Theme tokens: light is :root, dark is .dark. Components take only semantic tokens
+   (bg-card, text-muted-foreground, bg-primary); literal colours break the dark theme. */
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -78,8 +78,8 @@
   --success-foreground: #ffffff;
   --warning: #e5a54b;
   --warning-foreground: #1f2328;
-  /* Текст предупреждения НА ФОНЕ, а не на заливке бейджа: #e5a54b на белом даёт 2,14:1.
-     Найдено повторным дизайн-ревью на объяснении, почему выключено применение по плану. */
+  /* The warning text ON THE BACKGROUND, not on the fill of a badge: #e5a54b on white gives 2.14:1.
+     Found by a repeated design review on the explanation of why applying by the plan is off. */
   --warning-strong: #8a5a04;
   --info: #0969da;
   --info-foreground: #ffffff;
@@ -109,7 +109,7 @@
   --success-foreground: #07242a;
   --warning: #e5a54b;
   --warning-foreground: #0d1117;
-  /* В тёмной теме заливочный оттенок читается на фоне сам (8,2:1). */
+  /* In the dark theme the fill shade reads on the background by itself (8.2:1). */
   --warning-strong: #e5a54b;
   --info: #58a6ff;
   --info-foreground: #07242a;
@@ -120,8 +120,8 @@
 
 @layer base {
   html {
-    /* Скроллбар всегда резервирует свою полосу — иначе переход со страницы без скролла на
-       страницу со скроллом (или наоборот) сдвигает контент по горизонтали на ширину полосы. */
+    /* The scrollbar always reserves its strip: otherwise a move from a page without scroll to a
+       page with scroll (or back) shifts the content horizontally by the width of the strip. */
     overflow-y: scroll;
   }
   * {
@@ -130,10 +130,10 @@
   body {
     @apply bg-background text-foreground;
   }
-  /* Tailwind v4 Preflight не ставит cursor:pointer на <button> (нативный дефолт браузера —
-     cursor:default) — без этого правила все кнопки, включая общий Button-компонент, показывают
-     обычную стрелку. Ссылки (<a>) уже получают pointer от браузера сами, здесь не тронуты.
-     [role="button"] — для кликабельных элементов не на <button> (см. ClinicLabel.tsx). */
+  /* Tailwind v4 Preflight does not set cursor:pointer on <button> (the native browser default is
+     cursor:default); without this rule all buttons, including the shared Button component, show
+     a plain arrow. Links (<a>) already get the pointer from the browser themselves and are not touched here.
+     [role="button"] is for clickable elements that are not a <button> (see ClinicLabel.tsx). */
   button:not(:disabled),
   [role='button']:not([aria-disabled='true']) {
     cursor: pointer;

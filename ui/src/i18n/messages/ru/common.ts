@@ -1,3 +1,27 @@
 import type { Dict } from '../../index';
 
-export default {} satisfies Dict;
+export default {
+  'common.close': 'Закрыть',
+  'common.cancel': 'Отмена',
+  'common.retry': 'Повторить',
+  'common.loading': 'Загрузка…',
+  'common.expertTitle': 'Для опытных',
+  'common.password.show': 'Показать пароль',
+  'common.password.hide': 'Скрыть пароль',
+  'common.support.copy': 'Скопировать сведения для поддержки',
+  'common.support.copied': 'Сведения скопированы',
+  'common.support.copyFailed': 'Не получилось скопировать. Сообщите администратору: «{code}».',
+  'common.risk.askOnFirstUse.title': 'Отключить вопрос при первом использовании записи?',
+  'common.risk.askOnFirstUse.text':
+    'Сейчас агент не может воспользоваться записью, пока вы не разрешите. Если отключить вопрос, любой агент на этом компьютере сможет использовать любую запись из хранилища без вашего ведома. Отключайте, только если доверяете всем агентам, которые здесь работают.',
+  'common.risk.askOnFirstUse.confirm': 'Всё равно отключить',
+  'common.risk.bindHost.title': 'Отключить привязку к адресу записи?',
+  'common.risk.bindHost.text':
+    'Сейчас брокер отдаёт пароль сетевому запросу только на сайт, который указан в записи. Если отключить привязку, агент сможет отправить пароль из записи на любой адрес, в том числе на чужой. Отключайте, только если понимаете, зачем это нужно.',
+  'common.risk.bindHost.confirm': 'Всё равно отключить',
+  'common.risk.explain': 'Чтобы подтвердить, что это делаете вы, введите код, который показан ниже. Код действует 2 минуты.',
+  'common.risk.stale': 'Прежний код устарел или введён неверно. Показан новый.',
+  'common.risk.codeLabel': 'Код подтверждения',
+  'common.risk.enterCode': 'Введите код',
+  'common.risk.keep': 'Оставить включённым',
+} satisfies Dict;

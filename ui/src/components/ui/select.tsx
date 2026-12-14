@@ -1,9 +1,9 @@
 // UI kit (base-ui, cva, tailwind). Change the contract, not an instance: see docs/ui.md.
 //
-// Не нативный <select>: поповер нативного select не следует теме страницы надёжно — Chromium
-// рисует список опций светлым фоном независимо от `color-scheme` — ни унаследованный, ни явно
-// объявленный на select `color-scheme` не помогает. Base UI Select рисует
-// поповер обычным DOM-элементом — тема берётся из тех же CSS-токенов, что и весь остальной UI.
+// Not a native <select>: the popover of a native select does not follow the page theme reliably. Chromium
+// draws the option list on a light background regardless of `color-scheme`, and neither an inherited nor an explicitly
+// declared `color-scheme` on the select helps. Base UI Select draws
+// the popover as a regular DOM element, so the theme comes from the same CSS tokens as the rest of the UI.
 import * as React from "react"
 import { Select as SelectPrimitive } from "@base-ui/react/select"
 import { Check, ChevronDown } from "lucide-react"
@@ -15,8 +15,8 @@ function Select({ ...props }: SelectPrimitive.Root.Props<any>) {
   return <SelectPrimitive.Root data-slot="select" {...props} />
 }
 
-// Поле выбора собрано из того же контракта, что Input (CONTROL_BASE): высота, шрифт и радиус
-// у них не расходятся. Шеврон — часть триггера; значение — <SelectValue />.
+// The select field is built from the same contract as Input (CONTROL_BASE): the height, the font and the radius
+// do not drift apart. The chevron is a part of the trigger; the value is <SelectValue />.
 function SelectTrigger({ className, children, ...props }: SelectPrimitive.Trigger.Props) {
   return (
     <SelectPrimitive.Trigger

@@ -3,8 +3,8 @@ import path from 'node:path';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
-// Dev: `npm run mock` поднимает мок-демон на 4780, Vite проксирует на него /api.
-// Прод: `npm run build` кладёт сборку в dist; crates/daemon встраивает её (docs/ui.md).
+// Dev: `npm run mock` starts the mock daemon on 4780, Vite proxies /api to it.
+// Prod: `npm run build` puts the build in dist; crates/daemon embeds it (docs/ui.md).
 export default defineConfig({
   plugins: [react()],
   resolve: { alias: { '@': path.resolve(__dirname, 'src') } },
@@ -15,5 +15,7 @@ export default defineConfig({
     setupFiles: ['src/test/setup.ts'],
     include: ['src/**/*.test.{ts,tsx}'],
     css: false,
+    // the dictionary tests import ten languages through the transformer; a loaded CI machine needs more than 5 s
+    testTimeout: 30_000,
   },
 });

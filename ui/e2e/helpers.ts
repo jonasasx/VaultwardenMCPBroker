@@ -3,7 +3,7 @@ import { expect, type APIRequestContext, type Page } from '@playwright/test';
 export const PASSWORD = 'correct-horse';
 export const CODE = '123456';
 
-/** Сбрасывает мок-демон в сценарий (поля — как в mock/server.mjs, defaults()). */
+/** Resets the mock daemon to a scenario (the fields are those of defaults() in mock/server.mjs). */
 export async function scenario(request: APIRequestContext, scn: Record<string, unknown> = {}) {
   const r = await request.post('/__mock/reset', { data: scn });
   expect(r.ok()).toBeTruthy();
@@ -25,16 +25,16 @@ export async function addApproval(request: APIRequestContext, a: Record<string, 
   expect(r.ok()).toBeTruthy();
 }
 
-/** Открывает окно так, как это делает `vaultwarden-mcp-broker open`: токен во фрагменте адреса. */
+/** Opens the window the way `vaultwarden-mcp-broker open` does: the token is in the address fragment. */
 export async function openWindow(page: Page, view = '', path = '/') {
   await page.goto(`${path}#token=good-token${view ? `&view=${view}` : ''}`);
 }
 
-/** Нарушения CSP и ошибки консоли собираются в массив. */
+/** CSP violations and console errors are collected into an array. */
 export function watchConsole(page: Page): string[] {
   const bad: string[] = [];
   page.on('console', (m) => {
-    if (/failed to load resource/i.test(m.text())) return; // ожидаемые 4xx API
+    if (/failed to load resource/i.test(m.text())) return; // expected 4xx answers of the API
     if (m.type() === 'error' || /content security policy/i.test(m.text())) bad.push(m.text());
   });
   page.on('pageerror', (e) => bad.push(String(e)));
@@ -46,13 +46,13 @@ export async function noHorizontalScroll(page: Page) {
   expect(overflow).toBeLessThanOrEqual(0);
 }
 
-/** Сессия окна мока — то, что мок возвращает в теле POST /api/session. */
+/** The window session of the mock: what the mock returns in the body of POST /api/session. */
 export const MOCK_SESSION = 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90';
 export const CONFIRM_CODE = '482917';
 
 /**
- * Текст страницы без блока «Для опытных» (`[data-expert]`): по нему проверяется единый словарь (U-40).
- * Берётся весь текст в разметке, в том числе скрытый (таблица на узком экране, подписи для скринридеров): проверка строже видимого.
+ * The page text without the "For advanced users" block (`[data-expert]`): the single glossary (U-40) is checked against it.
+ * It takes all the text in the markup, hidden text included (the table on a narrow screen, labels for screen readers): stricter than what is visible.
  */
 export async function visibleText(page: Page): Promise<string> {
   return page.evaluate(() => {
@@ -72,19 +72,24 @@ export async function visibleText(page: Page): Promise<string> {
   });
 }
 
-/** Слова, запрещённые вне блока «Для опытных». «ключ» разрешён только в одной подписи срока хранения (U-14, дословно из ревью). */
-export const FORBIDDEN = /мастер-пароль|MCP|Playwright|\bKDF\b|терминал|vaultwarden-mcp-broker/i;
+/**
+ * Words that are forbidden outside the "For advanced users" block (docs/ui-glossary.md): master password, MCP, Playwright, KDF,
+ * terminal, the command name, and the words the glossary replaces (client, bot, secret, placeholder, token).
+ * "key" is allowed only in one retention-period label (U-14, verbatim from the review): see KEY_SENTENCE.
+ */
+export const FORBIDDEN = /master password|\bMCP\b|Playwright|\bKDF\b|terminal|vaultwarden-mcp-broker|\bclients?\b|\bbots?\b|\bsecrets?\b|\bplaceholders?\b|\btoken\b/i;
 export const PRODUCT_NAME = 'Vaultwarden MCP Broker';
-export const KEY_SENTENCE = 'Пароль брокер не хранит, а запоминает зашифрованный ключ доступа в защищённом хранилище Windows. Пока ключ действует, ваши агенты могут пользоваться паролями без повторного ввода. Чем короче срок, тем безопаснее.';
+export const KEY_SENTENCE =
+  'The broker does not store the password. It remembers an encrypted access key in the protected storage of Windows. While the key is valid, your agents can use passwords without entering them again. The shorter the period, the safer.';
 
 export async function expectVocabulary(page: Page, where: string) {
-  // the product name contains «MCP»: it is allowed as a name, not as a term
+  // the product name contains "MCP": it is allowed as a name, not as a term
   const text = (await visibleText(page)).split(KEY_SENTENCE).join('').split(PRODUCT_NAME).join('');
-  const bad = text.match(FORBIDDEN) ?? text.match(/(^|[^а-яё])ключ/i);
-  expect(bad?.[0] ?? null, `запрещённое слово на «${where}»`).toBeNull();
+  const bad = text.match(FORBIDDEN) ?? text.match(/(^|[^a-z])key\b/i);
+  expect(bad?.[0] ?? null, `forbidden word on "${where}"`).toBeNull();
 }
 
-/** Контраст (WCAG) цвета границы элемента к фону под ним; фон складывается из прозрачных слоёв предков. */
+/** The WCAG contrast of an element border color to the background under it; the background is composed of the transparent layers of the ancestors. */
 export async function borderContrast(page: Page, selector: string): Promise<{ n: number; ratio: number }[]> {
   return page.evaluate((sel) => {
     const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true }) as CanvasRenderingContext2D;
@@ -94,7 +99,7 @@ export async function borderContrast(page: Page, selector: string): Promise<{ n:
       ctx.fillStyle = css;
       ctx.fillRect(0, 0, 1, 1);
       const d = ctx.getImageData(0, 0, 1, 1).data;
-      // getImageData отдаёт предумноженный на альфу результат закраски по прозрачному: восстанавливаем исходные значения
+      // getImageData returns the alpha-premultiplied result of painting over transparent: restore the original values
       const a = (d[3] ?? 0) / 255;
       return a === 0 ? [0, 0, 0, 0] : [(d[0] ?? 0) / a, (d[1] ?? 0) / a, (d[2] ?? 0) / a, a];
     };
@@ -129,8 +134,8 @@ export async function borderContrast(page: Page, selector: string): Promise<{ n:
 }
 
 /**
- * Переход между экранами без перезагрузки страницы: сессия окна живёт только в памяти вкладки, поэтому
- * `page.goto` после входа её теряет (это и проверяется отдельно). Меняем адрес и сообщаем роутеру.
+ * Moves between screens without reloading the page: the window session lives only in the memory of the tab, so
+ * `page.goto` after signing in loses it (this is checked separately). We change the address and tell the router.
  */
 export async function spaGo(page: Page, path: string) {
   await page.evaluate((p) => {

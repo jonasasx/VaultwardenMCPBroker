@@ -1,9 +1,8 @@
-// Форматирование дат, времени и событий журнала для людей.
-import { agentName, DECISION_LABEL, placeholderLabel, scopeLabel, secretPhrase } from './texts';
+// Formatting of dates, times and log events for people. Dates and times use Intl in the current language.
+import type { MessageKey } from '@/i18n';
+import { currentLocale, t } from '@/i18n/runtime';
+import { agentName, decisionLabel, placeholderLabel, scopeLabel, secretPhrase } from './texts';
 import type { Approval, AuditEvent, StoredDecision } from './types';
-
-const MONTHS_GEN = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
-const MONTHS_SHORT = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
 
 const two = (n: number) => String(n).padStart(2, '0');
 
@@ -11,31 +10,57 @@ function toDate(v: string | Date): Date {
   return typeof v === 'string' ? new Date(v) : v;
 }
 
-/** «19 декабря 2026» (местное время браузера, без «г.»). */
+/** English is written "19 December 2026" (day first), so the English interface formats with en-GB; the clock is 24-hour everywhere. */
+function intlLocale(): string {
+  const l = currentLocale();
+  return l === 'en' ? 'en-GB' : l;
+}
+
+const formatters = new Map<string, Intl.DateTimeFormat>();
+
+function dtf(options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+  const locale = intlLocale();
+  const key = `${locale}|${JSON.stringify(options)}`;
+  let f = formatters.get(key);
+  if (!f) {
+    f = new Intl.DateTimeFormat(locale, { hourCycle: 'h23', ...options });
+    formatters.set(key, f);
+  }
+  return f;
+}
+
+/** "19 December 2026" (local time of the browser). Russian drops the trailing year mark, the other languages follow Intl. */
 export function formatDate(v: string | Date): string {
   const d = toDate(v);
   if (Number.isNaN(d.getTime())) return '';
-  return `${two(d.getDate())} ${MONTHS_GEN[d.getMonth()]} ${d.getFullYear()}`;
+  const parts = dtf({ day: 'numeric', month: 'long', year: 'numeric' }).formatToParts(d);
+  if (currentLocale() === 'ru') {
+    const last = parts[parts.length - 1];
+    if (last?.type === 'literal') parts.pop();
+  }
+  return parts.map((p) => p.value).join('');
 }
 
 export function formatTime(v: string | Date, seconds = false): string {
   const d = toDate(v);
   if (Number.isNaN(d.getTime())) return '';
-  return `${two(d.getHours())}:${two(d.getMinutes())}${seconds ? `:${two(d.getSeconds())}` : ''}`;
+  return dtf(seconds ? { hour: '2-digit', minute: '2-digit', second: '2-digit' } : { hour: '2-digit', minute: '2-digit' }).format(d);
 }
 
-/** Для таблицы журнала: «12 дек, 18:10:09». */
+/** For the log table: "12 Dec, 18:10:09". */
 export function formatStamp(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
-  return `${two(d.getDate())} ${MONTHS_SHORT[d.getMonth()]}, ${formatTime(d, true)}`;
+  return t('format.stamp', { date: dtf({ day: 'numeric', month: 'short' }).format(d), time: formatTime(d, true) });
 }
 
 export function formatDateTime(iso: string): string {
-  return `${formatDate(iso)}, ${formatTime(iso)}`;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return t('format.dateTime', { date: formatDate(d), time: formatTime(d) });
 }
 
-/** «1:37» из секунд. */
+/** "1:37" from seconds. */
 export function formatCountdown(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds));
   return `${Math.floor(s / 60)}:${two(s % 60)}`;
@@ -46,7 +71,7 @@ function parseYmd(ymd: string): [number, number, number] | null {
   return m ? [Number(m[1]), Number(m[2]) - 1, Number(m[3])] : null;
 }
 
-/** Начало локальных суток даты `YYYY-MM-DD` в RFC 3339 UTC (параметр `since`). */
+/** The start of the local day of a `YYYY-MM-DD` date in RFC 3339 UTC (parameter `since`). */
 export function startOfLocalDayUtc(ymd: string): string | undefined {
   const p = parseYmd(ymd);
   if (!p) return undefined;
@@ -55,7 +80,7 @@ export function startOfLocalDayUtc(ymd: string): string | undefined {
   return d.toISOString().replace(/\.\d{3}Z$/, 'Z');
 }
 
-/** Конец локальных суток даты `YYYY-MM-DD` включительно, в миллисекундах. */
+/** The end of the local day of a `YYYY-MM-DD` date, inclusive, in milliseconds. */
 export function endOfLocalDayMs(ymd: string): number | undefined {
   const p = parseYmd(ymd);
   if (!p) return undefined;
@@ -63,8 +88,8 @@ export function endOfLocalDayMs(ymd: string): number | undefined {
 }
 
 /**
- * Заголовок запроса агента (U-05): «Claude Code просит отправить запрос на tracker.example.test с вашим паролем «Tracker PAT»».
- * `agent` выделяется в карточке жирным, `rest` — остальная фраза.
+ * The title of an agent request (U-05): "Claude Code asks to send a request to tracker.example.test with your password "Tracker PAT"".
+ * `agent` is shown in bold in the card, `rest` is the rest of the phrase.
  */
 export function approvalSentence(a: Pick<Approval, 'client' | 'item' | 'action' | 'host' | 'scope'> & { agent?: string | null; fields?: string[] }): {
   agent: string;
@@ -74,24 +99,24 @@ export function approvalSentence(a: Pick<Approval, 'client' | 'item' | 'action' 
   const tool = a.scope.replace(/^mcp:/, '');
   const rest =
     a.action === 'http_request'
-      ? `просит отправить запрос на ${a.host || 'сайт'} с ${what}`
+      ? t('format.approval.http', { host: a.host || t('format.approval.siteFallback'), what })
       : a.action === 'exec'
-        ? `просит запустить команду с ${what}`
+        ? t('format.approval.exec', { what })
         : a.action === 'write_file'
-          ? `просит записать файл с ${what}`
+          ? t('format.approval.writeFile', { what })
           : a.action === 'mcp_tool'
-            ? `просит вызвать инструмент «${tool}» с ${what}`
-            : `просит использовать ${what}`;
-  // агент назвался неопределённо, а демон его узнал по процессам: называем найденного
+            ? t('format.approval.mcpTool', { tool, what })
+            : t('format.approval.other', { what });
+  // the agent gave no clear name and the daemon found it among the processes: name the one that was found
   const unnamed = !a.client || a.client === 'unknown';
   const name = agentName(unnamed && a.agent && a.agent !== 'unknown' ? a.agent : a.client);
-  // Agent Hub запускает брокера для сессий других агентов: называем обоих
-  return { agent: runsInHub(a) ? `${name} (через Agent Hub)` : name, rest };
+  // Agent Hub starts the broker for the sessions of other agents: name both
+  return { agent: runsInHub(a) ? t('format.approval.viaHub', { agent: name }) : name, rest };
 }
 
 const HUB_ID = 'agent-hub';
 
-/** Агент назвался Claude Code, Codex или Qwen Code, а брокера запустил процесс Agent Hub: так и устроен Agent Hub. */
+/** The agent called itself Claude Code, Codex or Qwen Code and the broker was started by an Agent Hub process: that is how Agent Hub works. */
 function runsInHub(a: { client: string; agent?: string | null }): boolean {
   if (!a.client || a.agent !== HUB_ID) return false;
   return ['Claude Code', 'Codex', 'Qwen Code'].includes(agentName(a.client));
@@ -103,8 +128,8 @@ export interface TrustNote {
 }
 
 /**
- * Имя агента самозаявленное (U-04): без подтверждения демоном или при расхождении показываем жёлтую плашку,
- * а «Всегда» прячем.
+ * The agent's name is self-declared (U-04): without a confirmation by the daemon, or when they disagree, we show a
+ * yellow note and hide "Always".
  */
 export function agentTrustNote(a: Pick<Approval, 'client' | 'agent'>): TrustNote | null {
   const named = a.client && a.client !== 'unknown';
@@ -112,29 +137,22 @@ export function agentTrustNote(a: Pick<Approval, 'client' | 'agent'>): TrustNote
   if (!found) {
     return {
       kind: 'unverified',
-      text: named
-        ? `Агент назвался «${agentName(a.client)}», но брокер не смог это проверить. Если вы не просили агента об этом, нажмите «Запретить».`
-        : 'Агент не назвался, и брокер не смог его определить. Если вы не просили об этом, нажмите «Запретить».',
+      text: named ? t('format.trust.unverifiedNamed', { name: agentName(a.client) }) : t('format.trust.unverifiedAnonymous'),
     };
   }
   if (named && agentName(found) !== agentName(a.client) && !runsInHub(a)) {
-    return {
-      kind: 'mismatch',
-      text: `Агент назвался «${agentName(a.client)}», а брокер нашёл запущенным «${agentName(found)}». Если вы не просили об этом, нажмите «Запретить».`,
-    };
+    return { kind: 'mismatch', text: t('format.trust.mismatch', { name: agentName(a.client), found: agentName(found) }) };
   }
   return null;
 }
 
-/** Текст о несовпадении адреса (U-06). */
+/** The text about an address that does not match (U-06). */
 export function hostMismatchText(a: Pick<Approval, 'host' | 'record_hosts'>): string {
   const rec = (a.record_hosts ?? []).join(', ');
-  return rec
-    ? `Адрес запроса ${a.host || ''} не совпадает с адресом записи: ${rec}. Разрешайте, только если вы это ожидали.`
-    : `Адрес запроса ${a.host || ''} не совпадает с адресом записи. Разрешайте, только если вы это ожидали.`;
+  return rec ? t('format.hostMismatch.withRecord', { host: a.host || '', hosts: rec }) : t('format.hostMismatch.noRecord', { host: a.host || '' });
 }
 
-/** «Что именно»: строка запроса или команды, файл и начало содержимого. */
+/** "What exactly": the request or command line, the file and the start of the content. */
 export interface WhatLine {
   label: string;
   text: string;
@@ -145,12 +163,12 @@ export function approvalWhat(a: Approval): WhatLine[] {
   const out: WhatLine[] = [];
   if (a.action === 'http_request') {
     const line = [a.method, `${a.host ?? ''}${a.path ?? ''}`].filter(Boolean).join(' ');
-    if (line) out.push({ label: 'Запрос', text: line, mono: true });
+    if (line) out.push({ label: t('format.what.request'), text: line, mono: true });
   } else if (a.command_preview) {
-    out.push({ label: a.action === 'mcp_tool' ? 'Вызов инструмента' : 'Команда', text: a.command_preview, mono: true });
+    out.push({ label: a.action === 'mcp_tool' ? t('format.what.toolCall') : t('format.what.command'), text: a.command_preview, mono: true });
   }
-  if (a.file_path) out.push({ label: 'Файл', text: a.file_path, mono: true });
-  if (a.template_preview) out.push({ label: 'Начало содержимого', text: a.template_preview, mono: true });
+  if (a.file_path) out.push({ label: t('format.what.file'), text: a.file_path, mono: true });
+  if (a.template_preview) out.push({ label: t('format.what.contentStart'), text: a.template_preview, mono: true });
   return out;
 }
 
@@ -163,96 +181,101 @@ export interface EventView {
   action: string;
   result: string;
   tone: 'success' | 'destructive' | 'warning' | 'secondary';
-  /** Для фильтра по результату. */
+  /** For the filter by result. */
   outcome: Outcome;
-  /** Статус ответа сайта, если был. */
+  /** The status of the site's answer, if there was one. */
   httpStatus: number | null;
   detail: string;
-  /** Всё видимое в строке в нижнем регистре: для поиска. */
+  /** Everything visible in the row, lower case: for search. */
   haystack: string;
 }
 
 export type Outcome = 'ok' | 'denied' | 'error' | 'timeout' | 'locked' | 'info';
 
-export const OUTCOME_LABEL: Record<Outcome, string> = {
-  ok: 'Выполнено',
-  denied: 'Отказано',
-  error: 'Ошибка',
-  timeout: 'Пользователь не ответил',
-  locked: 'Хранилище было заблокировано',
-  info: 'Служебные события',
-};
+/** The outcomes in the order the filter lists them. */
+export const OUTCOMES: readonly Outcome[] = ['ok', 'denied', 'error', 'timeout', 'locked', 'info'];
 
-/** Событие журнала — отказ из-за заблокированного хранилища (агент остановился). */
+const OUTCOME_KEYS = {
+  ok: 'format.outcome.ok',
+  denied: 'format.outcome.denied',
+  error: 'format.outcome.error',
+  timeout: 'format.outcome.timeout',
+  locked: 'format.outcome.locked',
+  info: 'format.outcome.info',
+} as const satisfies Record<Outcome, MessageKey>;
+
+export function outcomeLabel(o: Outcome): string {
+  return t(OUTCOME_KEYS[o]);
+}
+
+/** A log event that is a refusal because the vault is locked (the agent stopped). */
 export function isLockedRefusal(e: AuditEvent): boolean {
   return e.error === 'secret locked';
 }
 
-const TOOL_ACTION: Record<string, string> = {
-  http_request: 'Запрос по сети',
-  exec: 'Запуск команды',
-  write_file: 'Запись в файл',
-};
-
 function vaultAction(note: string | undefined): string {
   const n = note ?? '';
-  if (n.startsWith('unlock_failed')) return 'Неудачная попытка разблокировки';
-  if (n.startsWith('unlock')) return 'Хранилище разблокировано';
-  if (n === 'lock') return 'Хранилище заблокировано';
-  if (n === 'expired') return 'Срок хранения пароля истёк';
-  if (n === 'auth_failed') return 'Сервер не принял сохранённый вход';
-  if (n === 'idle_lock') return 'Блокировка после бездействия';
-  if (n === 'tampered') return 'Сохранённый вход повреждён';
-  if (n === 'restored') return 'Вход восстановлен после перезапуска';
-  if (n.startsWith('restore')) return 'Не удалось восстановить вход после перезапуска';
-  if (n.startsWith('retention')) return 'Срок хранения сокращён';
-  if (n === 'save_failed') return 'Пароль не удалось запомнить на диске';
-  return 'Хранилище';
+  if (n.startsWith('unlock_failed')) return t('format.vault.unlockFailed');
+  if (n.startsWith('unlock')) return t('format.vault.unlocked');
+  if (n === 'lock') return t('format.vault.locked');
+  if (n === 'expired') return t('format.vault.expired');
+  if (n === 'auth_failed') return t('format.vault.authFailed');
+  if (n === 'idle_lock') return t('format.vault.idleLock');
+  if (n === 'tampered') return t('format.vault.tampered');
+  if (n === 'restored') return t('format.vault.restored');
+  if (n.startsWith('restore')) return t('format.vault.restoreFailed');
+  if (n.startsWith('retention')) return t('format.vault.retentionShortened');
+  if (n === 'save_failed') return t('format.vault.saveFailed');
+  return t('format.vault.other');
 }
 
-/** Человеческое представление события журнала для таблицы и ленты «Последние действия». */
+/** The human view of a log event for the table and the "Recent activity" feed. */
 export function describeEvent(e: AuditEvent): EventView {
   const system = ['vault', 'daemon', 'settings', 'ipc'].includes(e.tool);
-  const agent = system ? 'Брокер' : agentName(e.client && e.client !== 'unknown' ? e.client : e.agent);
+  const agent = system ? t('format.broker') : agentName(e.client && e.client !== 'unknown' ? e.client : e.agent);
   const record = (e.placeholders ?? []).map(placeholderLabel).join(', ');
   let address = '';
   if (e.host) address = `${e.host}${e.path ?? ''}`;
   else if (e.tool === 'approval' && e.note) address = scopeLabel(e.note);
 
-  let action = TOOL_ACTION[e.tool] ?? '';
-  if (e.tool === 'http_request' && e.method) action = `Запрос по сети (${e.method})`;
-  if (e.tool === 'approval') action = 'Ответ на запрос агента';
-  if (e.tool === 'vault') action = vaultAction(e.note);
-  if (e.tool === 'settings') action = 'Изменение настроек';
-  if (e.tool === 'ipc') action = 'Отказ постороннему процессу';
-  if (e.tool === 'daemon') action = e.note === 'stop' ? 'Брокер остановлен' : 'Брокер запущен';
-  if (!action) action = `Вызов «${e.tool}»`;
+  let action = '';
+  if (e.tool === 'http_request') action = e.method ? t('format.action.networkMethod', { method: e.method }) : t('format.action.network');
+  else if (e.tool === 'exec') action = t('format.action.exec');
+  else if (e.tool === 'write_file') action = t('format.action.writeFile');
+  else if (e.tool === 'approval') action = t('format.action.approval');
+  else if (e.tool === 'vault') action = vaultAction(e.note);
+  else if (e.tool === 'settings') action = t('format.action.settings');
+  else if (e.tool === 'ipc') action = t('format.action.ipc');
+  else if (e.tool === 'daemon') action = e.note === 'stop' ? t('format.action.daemonStop') : t('format.action.daemonStart');
+  if (!action) action = t('format.action.tool', { tool: e.tool });
 
-  let result = 'Выполнено';
+  let result = outcomeLabel('ok');
   let tone: EventView['tone'] = 'success';
   let outcome: Outcome = 'ok';
   if (isLockedRefusal(e)) {
-    result = 'Хранилище было заблокировано';
+    result = outcomeLabel('locked');
     tone = 'warning';
     outcome = 'locked';
   } else if (e.status === 'denied' || e.decision === 'deny') {
-    result = 'Отказано';
+    result = outcomeLabel('denied');
     tone = 'destructive';
     outcome = 'denied';
   } else if (e.status === 'timeout' || e.decision === 'timeout') {
-    result = 'Пользователь не ответил';
+    result = outcomeLabel('timeout');
     tone = 'warning';
     outcome = 'timeout';
   } else if (e.status === 'error' || e.error) {
-    result = 'Ошибка';
+    result = outcomeLabel('error');
     tone = 'destructive';
     outcome = 'error';
   } else if (system && e.tool !== 'vault') {
-    result = 'Готово';
+    result = t('format.result.done');
     tone = 'secondary';
     outcome = 'info';
   }
-  const decision = e.decision ? (DECISION_LABEL[e.decision] ?? '') : '';
+  const decisionText = e.decision ? decisionLabel(e.decision) : '';
+  // an unknown decision code has no text for a person
+  const decision = e.decision && decisionText !== e.decision ? decisionText : '';
   const httpStatus = typeof e.http_status === 'number' && e.http_status > 0 ? e.http_status : null;
   const recordText = record || (isLockedRefusal(e) && e.ref ? placeholderLabel(e.ref) : '');
   return {
@@ -271,7 +294,7 @@ export function describeEvent(e: AuditEvent): EventView {
   };
 }
 
-/** Последнее использование разрешения «всегда» по журналу: событие того же агента, записи и области (U-29). */
+/** The last use of an "always" permission by the log: an event of the same agent, item and scope (U-29). */
 export function lastUsed(d: StoredDecision, events: AuditEvent[]): string | null {
   let best: string | null = null;
   for (const e of events) {

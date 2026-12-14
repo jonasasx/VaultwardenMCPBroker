@@ -1,50 +1,62 @@
-// Тексты и правила раздела «Обновления»: чистые функции, без запросов.
+// Texts and rules of the "Updates" section: pure functions, no requests.
+import { t } from '@/i18n/runtime';
 import { formatDateTime } from './format';
 import type { UpdateInfo, UpdatePolicy, UpdateResult } from './types';
 
-export const POLICY_OPTIONS: { value: UpdatePolicy; label: string }[] = [
-  { value: 'auto', label: 'Ставить автоматически' },
-  { value: 'notify', label: 'Только сообщать' },
-  { value: 'off', label: 'Не проверять' },
-];
+/** The ways to update, in the language of the window at the moment of the call. */
+export function policyOptions(): { value: UpdatePolicy; label: string }[] {
+  return [
+    { value: 'auto', label: t('updates.policy.auto') },
+    { value: 'notify', label: t('updates.policy.notify') },
+    { value: 'off', label: t('updates.policy.off') },
+  ];
+}
 
-export const POLICY_HELP: Record<UpdatePolicy, string> = {
-  auto: 'Брокер сам проверяет обновления, скачивает подписанную версию и ставит её, когда нет неотвеченных запросов агентов.',
-  notify: 'Брокер проверяет обновления и сообщает о них. Ставить версию вы будете сами кнопкой «Обновить сейчас». Обязательные обновления ставятся сами.',
-  off: 'Брокер не обращается за обновлениями. Проверить вручную можно кнопкой «Проверить сейчас».',
-};
-
-/** Строка состояния под заголовком раздела. */
-export function statusLine(u: UpdateInfo): string {
-  const when = u.checked_at ? ` Проверено ${formatDateTime(u.checked_at)}.` : '';
-  switch (u.state) {
-    case 'unchecked':
-      return 'Проверка ещё не выполнялась.';
-    case 'up_to_date':
-      return `Установлена последняя версия.${when}`;
-    case 'available':
-      return u.forced ? `Доступна версия ${u.latest ?? ''}. Она обязательна: ваша версия больше не поддерживается.` : `Доступна версия ${u.latest ?? ''}.${when}`;
-    case 'applying':
-      return `Идёт обновление до версии ${u.latest ?? ''}. Брокер перезапустится, окно на несколько секунд потеряет связь.`;
-    case 'error':
-      return `Не удалось проверить обновления.${when}`;
+export function policyHelp(policy: UpdatePolicy): string {
+  switch (policy) {
+    case 'auto':
+      return t('updates.policy.autoHelp');
+    case 'notify':
+      return t('updates.policy.notifyHelp');
+    case 'off':
+      return t('updates.policy.offHelp');
   }
 }
 
-/** Итог последнего обновления одной фразой. */
-export function resultLine(r: UpdateResult): string {
-  const at = formatDateTime(r.at);
-  if (r.outcome === 'applied') return `${at}: обновлено с версии ${r.from} до ${r.to}.`;
-  if (r.outcome === 'rolled_back') return `${at}: обновление до версии ${r.to} не удалось, возвращена версия ${r.from}.${r.detail ? ` ${r.detail}` : ''}`;
-  return `${at}: обновление до версии ${r.to} не удалось.${r.detail ? ` ${r.detail}` : ''}`;
+/** The state line under the section heading. */
+export function statusLine(u: UpdateInfo): string {
+  const date = u.checked_at ? formatDateTime(u.checked_at) : null;
+  const version = u.latest ?? '';
+  switch (u.state) {
+    case 'unchecked':
+      return t('updates.status.unchecked');
+    case 'up_to_date':
+      return date ? t('updates.status.upToDateChecked', { date }) : t('updates.status.upToDate');
+    case 'available':
+      if (u.forced) return t('updates.status.availableForced', { version });
+      return date ? t('updates.status.availableChecked', { version, date }) : t('updates.status.available', { version });
+    case 'applying':
+      return t('updates.status.applying', { version });
+    case 'error':
+      return date ? t('updates.status.errorChecked', { date }) : t('updates.status.error');
+  }
 }
 
-/** Можно ли предложить кнопку «Обновить сейчас». */
+/** The result of the last update in one sentence. The `detail` comes from the daemon in its language and is shown as is. */
+export function resultLine(r: UpdateResult): string {
+  const date = formatDateTime(r.at);
+  const detail = r.detail ? ` ${r.detail}` : '';
+  if (r.outcome === 'applied') return t('updates.result.applied', { date, from: r.from, to: r.to });
+  if (r.outcome === 'rolled_back') return `${t('updates.result.rolledBack', { date, from: r.from, to: r.to })}${detail}`;
+  return `${t('updates.result.failed', { date, to: r.to })}${detail}`;
+}
+
+/** Whether the "Update now" button can be offered. */
 export function canApply(u: UpdateInfo): boolean {
   return u.state === 'available' && u.blocked !== 'approvals_pending';
 }
 
-/** Нужна ли плашка на главной: версия есть, а брокер сам её не поставит. */
+/** Whether the home page needs the banner: a version exists and the broker will not install it by itself. */
 export function needsBanner(u: UpdateInfo | null): boolean {
   return Boolean(u && u.enabled && u.state === 'available' && (u.policy === 'notify' || u.forced));
 }

@@ -1,1 +1,25 @@
-export default {};
+export default {
+  'permissions.title': 'Permissions',
+  'permissions.intro':
+    'These are the answers you gave with "Always allow". For a website, a permission covers one agent, one item and one address. After you revoke it, the broker asks again.',
+  'permissions.revoked': 'Permission revoked: {agent}, item "{item}". The broker will ask again next time.',
+  'permissions.revokedAll': 'All permissions revoked. The broker will ask about every item again next time.',
+  'permissions.notInLog': 'Not found in the log',
+  'permissions.revokeAll': 'Revoke all',
+  'permissions.empty.title': 'You have not allowed anything "always" yet',
+  'permissions.empty.hint': 'When an agent asks to use an item and you choose "Always allow", the permission appears here.',
+  'permissions.table.aria': '"Always allow" permissions',
+  'permissions.table.agent': 'Agent',
+  'permissions.table.item': 'Item',
+  'permissions.table.scope': 'Address or action',
+  'permissions.table.given': 'Given',
+  'permissions.table.lastUsed': 'Last used',
+  'permissions.table.actions': 'Actions',
+  'permissions.card.given': 'Given: {date}',
+  'permissions.card.lastUsed': 'Last used: {date}',
+  'permissions.revoke': 'Revoke',
+  'permissions.revoking': 'Revoking…',
+  'permissions.revokeAria': 'Revoke: {agent}, {item}',
+  'permissions.dialog.title': 'Revoke all permissions?',
+  'permissions.dialog.body': 'The broker will forget all "Always allow" answers ({count}). Agents will have to ask you again about every item.',
+};

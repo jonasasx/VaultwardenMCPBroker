@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { Check, Copy, Loader2 } from 'lucide-react';
+import type { MessageKey } from '@/i18n';
+import { useT } from '@/i18n/runtime';
 import { api } from '@/lib/api';
 import { useAction, useAsync } from '@/lib/hooks';
 import { useStatus } from '@/lib/StatusContext';
@@ -11,7 +13,7 @@ import { ErrorState, Notice } from './StateViews';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 
-// Agent Hub подключают вручную в самом Agent Hub: окно показывает состояние и запись, но не меняет его.
+// Agent Hub is connected by hand in Agent Hub itself: the window shows the state and the entry, but does not change it.
 const HUB_ID = 'agent-hub';
 
 const WANTED = ['claude-code', 'codex', 'qwen-code', 'agent-hub'];
@@ -19,19 +21,19 @@ const WANTED = ['claude-code', 'codex', 'qwen-code', 'agent-hub'];
 // An agent that is not in the list goes after the known ones.
 const rank = (id: string) => (WANTED.includes(id) ? WANTED.indexOf(id) : WANTED.length);
 
-// «Найден» само по себе выглядит как успех (U-20), поэтому у неподключённого агента сказано, чего не хватает.
-const BADGE: Record<ClientState, { label: string; variant: 'success' | 'info' | 'warning' | 'outline' }> = {
-  connected: { label: 'Подключён', variant: 'success' },
-  not_connected: { label: 'Найден, не подключён', variant: 'warning' },
-  repair: { label: 'Нужно починить подключение', variant: 'warning' },
-  not_installed: { label: 'Не найден', variant: 'outline' },
-  manual: { label: 'Нужен ручной шаг', variant: 'warning' },
-  unavailable: { label: 'Недоступно', variant: 'outline' },
+// "Found" alone looks like a success (U-20), so an agent that is not connected says what is missing.
+const BADGE: Record<ClientState, { label: MessageKey; variant: 'success' | 'info' | 'warning' | 'outline' }> = {
+  connected: { label: 'home.agents.state.connected', variant: 'success' },
+  not_connected: { label: 'home.agents.state.notConnected', variant: 'warning' },
+  repair: { label: 'home.agents.state.repair', variant: 'warning' },
+  not_installed: { label: 'home.agents.state.notInstalled', variant: 'outline' },
+  manual: { label: 'home.agents.state.manual', variant: 'warning' },
+  unavailable: { label: 'home.agents.state.unavailable', variant: 'outline' },
 };
 
 /**
- * Агенты на этом компьютере. Если демон умеет подключать (`capabilities.clients`), у каждого своя кнопка;
- * иначе показывается, кто найден: такому агенту остаётся только перезапуститься.
+ * The agents on this computer. If the daemon can connect them (`capabilities.clients`), each has its own button;
+ * otherwise the list shows who was found: such an agent only needs a restart.
  */
 export function AgentsPanel() {
   const { status } = useStatus();
@@ -40,21 +42,22 @@ export function AgentsPanel() {
 }
 
 function FoundList({ agents }: { agents: AgentInfo[] }) {
+  const t = useT();
   const known = new Map(agents.map((a) => [a.id, a]));
   const rows = WANTED.map((id) => known.get(id) ?? { id, name: agentName(id), found: false });
   return (
     <div className="flex flex-col gap-3" data-testid="agents-found">
-      <Notice tone="info">Если агент уже был запущен, перезапустите его: закройте и откройте снова, тогда он увидит брокера.</Notice>
+      <Notice tone="info">{t('home.agents.restartHint')}</Notice>
       <ul className="flex flex-col divide-y divide-border rounded-lg border border-border" data-testid="agent-list">
         {rows.map((a) => (
           <li key={a.id} className="flex items-center justify-between gap-2 px-3 py-3">
             <span className="truncate text-sm font-medium">{agentName(a.id)}</span>
             {a.id === 'agent-hub' && a.found ? (
-              <Badge variant="warning">Нужен ручной шаг</Badge>
+              <Badge variant="warning">{t('home.agents.state.manual')}</Badge>
             ) : a.found ? (
-              <Badge variant="info">Найден, перезапустите агента</Badge>
+              <Badge variant="info">{t('home.agents.foundRestart')}</Badge>
             ) : (
-              <Badge variant="outline">Не найден</Badge>
+              <Badge variant="outline">{t('home.agents.state.notInstalled')}</Badge>
             )}
           </li>
         ))}
@@ -80,6 +83,7 @@ function ConnectList() {
 }
 
 function ClientRow({ client, onChanged }: { client: ClientView; onChanged: (c: ClientView) => void }) {
+  const t = useT();
   const { run, busy } = useAction();
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -104,7 +108,7 @@ function ClientRow({ client, onChanged }: { client: ClientView; onChanged: (c: C
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
-      setError('Не удалось скопировать. Выделите текст вручную и скопируйте его');
+      setError(t('home.agents.copyFailed'));
     }
   }
 
@@ -115,26 +119,26 @@ function ClientRow({ client, onChanged }: { client: ClientView; onChanged: (c: C
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <span className="truncate text-sm font-medium">{client.name}</span>
           {client.version && <span className="text-sm text-muted-foreground">{client.version}</span>}
-          <Badge variant={badge.variant}>{badge.label}</Badge>
+          <Badge variant={badge.variant}>{t(badge.label)}</Badge>
         </div>
         <div className="flex gap-2">
           {canConnect && (
             <Button size="sm" onClick={() => void act('connect')} disabled={busy}>
               {busy && <Loader2 className="size-3.5 animate-spin" aria-hidden />}
-              {client.state === 'repair' ? 'Починить подключение' : 'Подключить'}
+              {client.state === 'repair' ? t('home.agents.repair') : t('home.agents.connect')}
             </Button>
           )}
           {client.state === 'connected' && client.id !== HUB_ID && (
             <Button size="sm" variant="outline" onClick={() => void act('disconnect')} disabled={busy}>
               {busy && <Loader2 className="size-3.5 animate-spin" aria-hidden />}
-              Отключить
+              {t('home.agents.disconnect')}
             </Button>
           )}
         </div>
       </div>
       {client.reason && <p className="text-sm text-muted-foreground">{client.reason}</p>}
       {client.id === HUB_ID && client.state === 'connected' && (
-        <p className="text-sm text-muted-foreground">Состояние определено по списку подключений Agent Hub на этом компьютере. Убрать подключение можно только в самом Agent Hub.</p>
+        <p className="text-sm text-muted-foreground">{t('home.agents.hubNote')}</p>
       )}
       {client.manual && (
         <div className="flex flex-col gap-2 rounded-lg bg-muted p-3">
@@ -142,7 +146,7 @@ function ClientRow({ client, onChanged }: { client: ClientView; onChanged: (c: C
           <div>
             <Button size="sm" variant="outline" onClick={() => void copy()}>
               {copied ? <Check className="size-3.5" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
-              {copied ? 'Скопировано' : 'Скопировать запись'}
+              {copied ? t('home.agents.copied') : t('home.agents.copyConfig')}
             </Button>
           </div>
           <ExpertBlock className="bg-background">

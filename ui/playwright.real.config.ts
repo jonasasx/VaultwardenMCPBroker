@@ -1,9 +1,9 @@
 import { defineConfig } from '@playwright/test';
 
-// E2E против НАСТОЯЩЕГО демона: global-setup собирает и запускает crates/daemon/examples/dev_stack.rs
-// (демон на временном каталоге + поддельный Vaultwarden), печатающий адреса и токен входа.
-// Интерфейс берётся из встроенной сборки (`npm run build`, затем cargo пересобирает демон).
-// Запуск: `npm run e2e:real`. Свой каталог сборки Rust — переменная CARGO_TARGET_DIR, временные файлы — VW_MCP_BROKER_TMP.
+// E2E against the REAL daemon: global-setup builds and starts crates/daemon/examples/dev_stack.rs
+// (the daemon in a temporary directory + a fake Vaultwarden) that prints the addresses and the sign-in token.
+// The interface comes from the embedded build (`npm run build`, then cargo rebuilds the daemon).
+// Run: `npm run e2e:real`. Your own Rust build directory: the variable CARGO_TARGET_DIR, temporary files: VW_MCP_BROKER_TMP.
 export default defineConfig({
   testDir: 'e2e/real',
   fullyParallel: false,
@@ -12,6 +12,6 @@ export default defineConfig({
   expect: { timeout: 10_000 },
   reporter: [['list']],
   globalSetup: './e2e/real/global-setup.ts',
-  use: { locale: 'ru-RU', timezoneId: 'UTC', trace: 'off' },
+  use: { locale: 'en-US', timezoneId: 'UTC', trace: 'off' },
   projects: [{ name: 'light', use: { colorScheme: 'light' } }],
 });

@@ -3,201 +3,201 @@ import { CODE, expectVocabulary, mockState, openWindow, PASSWORD, scenario, watc
 
 const FIRST_RUN = { locked: true, configured: false, server: '', email: '', lock_reason: 'not_unlocked' };
 
-test('мастер: хранилище и пароль в одной форме, проверка адреса до пароля, затем агенты и «Проверьте»', async ({ page, request }) => {
+test('wizard: vault and password in one form, address check before the password, then agents and the "Check" block', async ({ page, request }) => {
   const bad = watchConsole(page);
   await scenario(request, FIRST_RUN);
   await openWindow(page);
 
-  await expect(page.getByRole('heading', { name: 'Подключение брокера', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Connect the broker', level: 1 })).toBeVisible();
   await expect(page).toHaveURL(/\/setup$/);
   expect(await page.evaluate(() => location.hash)).toBe('');
-  // два шага, а не три
-  await expect(page.getByRole('list', { name: 'Шаги настройки' }).getByRole('listitem')).toHaveText(['1. Хранилище и пароль', '2. Агенты']);
-  await expect(page.getByRole('heading', { name: 'Вход в хранилище паролей' })).toBeVisible();
+  // two steps, not three
+  await expect(page.getByRole('list', { name: 'Setup steps' }).getByRole('listitem')).toHaveText(['1. Vault and password', '2. Agents']);
+  await expect(page.getByRole('heading', { name: 'Sign in to the password vault' })).toBeVisible();
 
-  // ошибки полей в одной форме
-  await page.getByRole('button', { name: 'Войти в хранилище' }).click();
-  await expect(page.getByText('Введите адрес хранилища')).toBeVisible();
-  await expect(page.getByText('Введите почту')).toBeVisible();
-  await page.getByLabel('Адрес хранилища').fill('http://vault.example.com');
-  await page.getByLabel('Почта учётной записи').fill('user');
-  await page.getByRole('button', { name: 'Войти в хранилище' }).click();
-  await expect(page.getByText('Адрес сервера должен начинаться с https://')).toBeVisible();
-  await expect(page.getByText('Почта записана неверно')).toBeVisible();
+  // field errors in one form
+  await page.getByRole('button', { name: 'Sign in to the vault' }).click();
+  await expect(page.getByText('Enter the vault address')).toBeVisible();
+  await expect(page.getByText('Enter your email')).toBeVisible();
+  await page.getByLabel('Vault address').fill('http://vault.example.com');
+  await page.getByLabel('Account email').fill('user');
+  await page.getByRole('button', { name: 'Sign in to the vault' }).click();
+  await expect(page.getByText('The server address must start with https://')).toBeVisible();
+  await expect(page.getByText('The email address is not valid')).toBeVisible();
 
-  // пустой пароль не отправляется и адрес не проверяется
-  await page.getByLabel('Адрес хранилища').fill('vault.example.com');
-  await page.getByLabel('Почта учётной записи').fill('user@example.com');
-  await page.getByRole('button', { name: 'Войти в хранилище' }).click();
-  await expect(page.getByText('Введите пароль от хранилища', { exact: true })).toBeVisible();
+  // an empty password is not sent and the address is not checked
+  await page.getByLabel('Vault address').fill('vault.example.com');
+  await page.getByLabel('Account email').fill('user@example.com');
+  await page.getByRole('button', { name: 'Sign in to the vault' }).click();
+  await expect(page.getByText('Enter the vault password', { exact: true })).toBeVisible();
   expect((await mockState(request)).calls.filter((c) => c.path === '/api/server/check')).toHaveLength(0);
 
-  await page.getByLabel('Пароль от хранилища').fill(PASSWORD);
-  await page.getByLabel('Как долго не спрашивать пароль на этом компьютере').click();
-  await page.getByRole('option', { name: '14 дней' }).click();
-  await page.getByRole('button', { name: 'Войти в хранилище' }).click();
+  await page.getByLabel('Vault password').fill(PASSWORD);
+  await page.getByLabel('How long not to ask for the password on this computer').click();
+  await page.getByRole('option', { name: '14 days' }).click();
+  await page.getByRole('button', { name: 'Sign in to the vault' }).click();
 
-  // шаг 2: агенты, без «скоро»
-  await expect(page.getByRole('heading', { name: 'Подключение агентов' })).toBeVisible();
-  await expect(page.getByText('Скоро')).toHaveCount(0);
-  await expect(page.getByText('Подключение агентов кнопкой появится')).toHaveCount(0);
+  // step 2: agents, no "soon"
+  await expect(page.getByRole('heading', { name: 'Connect agents' })).toBeVisible();
+  await expect(page.getByText('Soon')).toHaveCount(0);
+  await expect(page.getByText('Connecting agents with a button will appear')).toHaveCount(0);
   const list = page.getByTestId('agent-list');
   await expect(list.getByText('Claude Code')).toBeVisible();
-  await expect(list.getByText('Claude Code').locator('xpath=ancestor::li')).toContainText('Найден, перезапустите агента');
-  await expect(page.getByRole('button', { name: 'Подключить' })).toHaveCount(0);
-  // Agent Hub подключают вручную: без кнопки, статус говорит о ручном шаге
-  await expect(list.getByText('Agent Hub').locator('xpath=ancestor::li')).toContainText('Нужен ручной шаг');
-  // блок «Проверьте»
+  await expect(list.getByText('Claude Code').locator('xpath=ancestor::li')).toContainText('Found, restart the agent');
+  await expect(page.getByRole('button', { name: 'Connect', exact: true })).toHaveCount(0);
+  // Agent Hub is connected by hand: no button, the status points to a manual step
+  await expect(list.getByText('Agent Hub').locator('xpath=ancestor::li')).toContainText('Manual step needed');
+  // the "Check" block
   const check = page.getByTestId('wizard-check');
-  await expect(check).toContainText('Проверьте, что всё работает');
-  await expect(check).toContainText('Перезапустите агента');
-  await expect(check).toContainText('нажмите «Разрешить один раз»');
-  await expect(page.getByText(/Готово: хранилище разблокировано до/)).toBeVisible();
+  await expect(check).toContainText('Check that everything works');
+  await expect(check).toContainText('Restart the agent');
+  await expect(check).toContainText('click “Allow once”');
+  await expect(page.getByText(/Done: the vault is unlocked until/)).toBeVisible();
 
   const st = await mockState(request);
-  // адрес проверен до пароля: сначала check, потом unlock; на проверку пароль не уходил
+  // the address is checked before the password: check first, then unlock; the password did not go to the check
   const paths = st.calls.map((c) => c.path);
   expect(paths.indexOf('/api/server/check')).toBeGreaterThanOrEqual(0);
   expect(paths.indexOf('/api/server/check')).toBeLessThan(paths.indexOf('/api/unlock'));
   expect(JSON.stringify(st.calls.find((c) => c.path === '/api/server/check')?.body)).not.toContain(PASSWORD);
   expect(st.calls.find((c) => c.path === '/api/server/check')?.body).toEqual({ server: 'https://vault.example.com' });
   expect(st.calls.find((c) => c.path === '/api/unlock')?.body).toMatchObject({ server: 'https://vault.example.com', email: 'user@example.com', retention_days: 14 });
-  await expectVocabulary(page, 'мастер, шаг 2');
+  await expectVocabulary(page, 'wizard, step 2');
 
-  await page.getByRole('button', { name: 'Перейти на главную' }).click();
-  await expect(page.getByRole('heading', { name: /Хранилище разблокировано до/ })).toBeVisible();
+  await page.getByRole('button', { name: 'Go to the home page' }).click();
+  await expect(page.getByRole('heading', { name: /Vault unlocked until/ })).toBeVisible();
   expect(bad).toEqual([]);
 });
 
-test('мастер: адрес предзаполнен из политики администратора, подсказка «Где это взять?»', async ({ page, request }) => {
+test('wizard: the address is prefilled from the administrator policy, the "Where do I find it?" hint', async ({ page, request }) => {
   await scenario(request, { ...FIRST_RUN, policy: { max_retention_days: 30, choices: [0, 1, 3, 7, 14, 30], invalid: false, default_server: 'https://vault.example.com' } });
   await openWindow(page);
-  await expect(page.getByLabel('Адрес хранилища')).toHaveValue('https://vault.example.com');
-  await expect(page.getByText('Адрес предложил администратор')).toBeVisible();
-  await page.getByRole('button', { name: 'Где это взять?' }).click();
-  await expect(page.getByText('Адрес хранилища паролей вам дал администратор')).toBeVisible();
-  // если адрес не задан, поле пустое
+  await expect(page.getByLabel('Vault address')).toHaveValue('https://vault.example.com');
+  await expect(page.getByText('The address was suggested by your administrator')).toBeVisible();
+  await page.getByRole('button', { name: 'Where do I find it?' }).click();
+  await expect(page.getByText('Your administrator gave you the address of the password vault')).toBeVisible();
+  // if no address is set, the field is empty
   await scenario(request, FIRST_RUN);
   await page.goto('/#token=good-token');
-  await expect(page.getByLabel('Адрес хранилища')).toHaveValue('');
+  await expect(page.getByLabel('Vault address')).toHaveValue('');
 });
 
-test('мастер: недоступный адрес и адрес, не похожий на хранилище, останавливают до отправки пароля', async ({ page, request }) => {
+test('wizard: an unreachable address and an address that does not look like a vault stop before the password is sent', async ({ page, request }) => {
   await scenario(request, FIRST_RUN);
   await openWindow(page);
-  await page.getByLabel('Адрес хранилища').fill('https://down.example.com');
-  await page.getByLabel('Почта учётной записи').fill('user@example.com');
-  await page.getByLabel('Пароль от хранилища').fill(PASSWORD);
-  await page.getByRole('button', { name: 'Войти в хранилище' }).click();
-  await expect(page.getByTestId('server-check')).toContainText('Сервер не отвечает. Проверьте адрес и подключение к сети');
-  await expect(page.getByLabel('Адрес хранилища')).toBeFocused();
+  await page.getByLabel('Vault address').fill('https://down.example.com');
+  await page.getByLabel('Account email').fill('user@example.com');
+  await page.getByLabel('Vault password').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Sign in to the vault' }).click();
+  await expect(page.getByTestId('server-check')).toContainText('The server does not respond. Check the address and the network connection');
+  await expect(page.getByLabel('Vault address')).toBeFocused();
   expect((await mockState(request)).calls.filter((c) => c.path === '/api/unlock')).toHaveLength(0);
 
-  await page.getByLabel('Адрес хранилища').fill('https://weird.example.com');
-  await page.getByRole('button', { name: 'Войти в хранилище' }).click();
-  await expect(page.getByTestId('server-check')).toContainText('Сервер отвечает, но не похож на хранилище паролей');
+  await page.getByLabel('Vault address').fill('https://weird.example.com');
+  await page.getByRole('button', { name: 'Sign in to the vault' }).click();
+  await expect(page.getByTestId('server-check')).toContainText('The server responds but does not look like a password vault');
   expect((await mockState(request)).calls.filter((c) => c.path === '/api/unlock')).toHaveLength(0);
-  await page.getByRole('button', { name: 'Всё равно продолжить' }).click();
-  await page.getByLabel('Пароль от хранилища').fill(PASSWORD);
-  await page.getByRole('button', { name: 'Войти в хранилище' }).click();
-  await expect(page.getByRole('heading', { name: 'Подключение агентов' })).toBeVisible();
+  await page.getByRole('button', { name: 'Continue anyway' }).click();
+  await page.getByLabel('Vault password').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Sign in to the vault' }).click();
+  await expect(page.getByRole('heading', { name: 'Connect agents' })).toBeVisible();
 });
 
-test('мастер: смена сохранённого адреса требует подтверждения, пароль до него не уходит', async ({ page, request }) => {
+test('wizard: changing the saved address needs confirmation, the password is not sent before it', async ({ page, request }) => {
   await scenario(request, { locked: true, configured: true, server: 'https://vault.example.com', email: 'user@example.com' });
   await openWindow(page, '', '/setup');
-  await expect(page.getByLabel('Адрес хранилища')).toHaveValue('https://vault.example.com');
-  await page.getByLabel('Адрес хранилища').fill('https://other.example.com');
-  await page.getByLabel('Пароль от хранилища').fill(PASSWORD);
-  await page.getByRole('button', { name: 'Войти в хранилище' }).click();
+  await expect(page.getByLabel('Vault address')).toHaveValue('https://vault.example.com');
+  await page.getByLabel('Vault address').fill('https://other.example.com');
+  await page.getByLabel('Vault password').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Sign in to the vault' }).click();
   const dlg = page.getByRole('dialog');
-  await expect(dlg).toContainText('Вы меняете адрес хранилища: пароль от хранилища уйдёт на «https://other.example.com», а не на «https://vault.example.com»');
-  await expect(page.getByRole('button', { name: 'Отмена' })).toBeFocused();
+  await expect(dlg).toContainText('You are changing the vault address: the vault password will go to “https://other.example.com” instead of “https://vault.example.com”');
+  await expect(page.getByRole('button', { name: 'Cancel' })).toBeFocused();
   expect((await mockState(request)).calls.filter((c) => c.path === '/api/unlock')).toHaveLength(0);
-  await page.getByRole('button', { name: 'Отмена' }).click();
+  await page.getByRole('button', { name: 'Cancel' }).click();
   await expect(dlg).toHaveCount(0);
   expect((await mockState(request)).calls.filter((c) => c.path === '/api/unlock')).toHaveLength(0);
-  await page.getByRole('button', { name: 'Войти в хранилище' }).click();
-  await page.getByRole('button', { name: 'Отправить пароль на новый адрес' }).click();
-  await expect(page.getByRole('heading', { name: 'Подключение агентов' })).toBeVisible();
+  await page.getByRole('button', { name: 'Sign in to the vault' }).click();
+  await page.getByRole('button', { name: 'Send the password to the new address' }).click();
+  await expect(page.getByRole('heading', { name: 'Connect agents' })).toBeVisible();
   expect((await mockState(request)).calls.find((c) => c.path === '/api/unlock')?.body).toMatchObject({ server: 'https://other.example.com', confirm_server_change: true });
 });
 
-test('мастер: подключение агентов кнопками, когда демон их умеет', async ({ page, request }) => {
+test('wizard: connecting agents with buttons when the daemon supports it', async ({ page, request }) => {
   await scenario(request, { ...FIRST_RUN, capabilities: { clients: true, wrap: false } });
   await openWindow(page);
-  await page.getByLabel('Адрес хранилища').fill('https://vault.example.com');
-  await page.getByLabel('Почта учётной записи').fill('user@example.com');
-  await page.getByLabel('Пароль от хранилища').fill(PASSWORD);
-  await page.getByRole('button', { name: 'Войти в хранилище' }).click();
-  await expect(page.getByRole('heading', { name: 'Подключение агентов' })).toBeVisible();
-  // найдены два агента: у каждого кнопка и честный статус; у ненайденного кнопки нет
-  await expect(page.getByRole('button', { name: 'Подключить' })).toHaveCount(2);
-  await expect(page.getByTestId('agent-claude-code')).toContainText('Найден, не подключён');
-  await page.getByTestId('agent-list').getByRole('listitem').filter({ hasText: 'Claude Code' }).getByRole('button', { name: 'Подключить' }).click();
+  await page.getByLabel('Vault address').fill('https://vault.example.com');
+  await page.getByLabel('Account email').fill('user@example.com');
+  await page.getByLabel('Vault password').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Sign in to the vault' }).click();
+  await expect(page.getByRole('heading', { name: 'Connect agents' })).toBeVisible();
+  // two agents are found: each has a button and an honest status; the missing one has no button
+  await expect(page.getByRole('button', { name: 'Connect', exact: true })).toHaveCount(2);
+  await expect(page.getByTestId('agent-claude-code')).toContainText('Found, not connected');
+  await page.getByTestId('agent-list').getByRole('listitem').filter({ hasText: 'Claude Code' }).getByRole('button', { name: 'Connect', exact: true }).click();
   const claude = page.getByTestId('agent-claude-code');
-  await expect(claude.getByText('Подключён', { exact: true })).toBeVisible();
-  await expect(claude).toContainText('Claude Code подключён. Перезапустите агента');
-  await expect(claude.getByRole('button', { name: 'Отключить' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Подключить' })).toHaveCount(1);
-  await expect(page.getByTestId('agent-qwen-code')).toContainText('Не найден');
+  await expect(claude.getByText('Connected', { exact: true })).toBeVisible();
+  await expect(claude).toContainText('Claude Code connected. Restart the agent');
+  await expect(claude.getByRole('button', { name: 'Disconnect' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Connect', exact: true })).toHaveCount(1);
+  await expect(page.getByTestId('agent-qwen-code')).toContainText('Not found');
   const hub = page.getByTestId('agent-agent-hub');
-  await expect(hub).toContainText('Нужен ручной шаг');
-  await expect(hub).toContainText('подтвердите добавление в самом Agent Hub');
+  await expect(hub).toContainText('Manual step needed');
+  await expect(hub).toContainText('confirm the addition in Agent Hub itself');
   await expect(hub).toContainText('"mode": "per-session"');
-  await expect(hub.getByRole('button', { name: 'Подключить' })).toHaveCount(0);
-  await claude.getByRole('button', { name: 'Отключить' }).click();
-  await expect(claude.getByRole('button', { name: 'Подключить' })).toBeVisible();
+  await expect(hub.getByRole('button', { name: 'Connect', exact: true })).toHaveCount(0);
+  await claude.getByRole('button', { name: 'Disconnect' }).click();
+  await expect(claude.getByRole('button', { name: 'Connect', exact: true })).toBeVisible();
 });
 
-test('2FA в мастере: зачем просят код, неверный код и повтор, «Назад к паролю»', async ({ page, request }) => {
+test('2FA in the wizard: why a code is asked, a wrong code and a retry, "Back to password"', async ({ page, request }) => {
   await scenario(request, { ...FIRST_RUN, twofactor: { providers: ['authenticator'], code: CODE } });
   await openWindow(page);
-  await page.getByLabel('Адрес хранилища').fill('https://vault.example.com');
-  await page.getByLabel('Почта учётной записи').fill('user@example.com');
-  await page.getByLabel('Пароль от хранилища').fill(PASSWORD);
-  await page.getByRole('button', { name: 'Войти в хранилище' }).click();
+  await page.getByLabel('Vault address').fill('https://vault.example.com');
+  await page.getByLabel('Account email').fill('user@example.com');
+  await page.getByLabel('Vault password').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Sign in to the vault' }).click();
 
-  await expect(page.getByRole('heading', { name: 'Код подтверждения' })).toBeVisible();
-  await expect(page.getByText('Хранилище просит второй раз подтвердить, что это вы. Это защита вашей учётной записи, а не брокера.')).toBeVisible();
-  await expect(page.getByText('Откройте приложение-аутентификатор')).toBeVisible();
-  await expect(page.getByLabel('Код', { exact: true })).toBeFocused();
-  await expect(page.getByLabel('Пароль от хранилища')).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Verification code' })).toBeVisible();
+  await expect(page.getByText('The vault asks you to confirm a second time that it is you. This protects your account, not the broker.')).toBeVisible();
+  await expect(page.getByText('Open the authenticator app')).toBeVisible();
+  await expect(page.getByLabel('Code', { exact: true })).toBeFocused();
+  await expect(page.getByLabel('Vault password')).toHaveCount(0);
 
-  await page.getByLabel('Код', { exact: true }).fill('abc');
+  await page.getByLabel('Code', { exact: true }).fill('abc');
   await page.keyboard.press('Enter');
-  await expect(page.getByText('Код состоит только из цифр')).toBeVisible();
-  await page.getByLabel('Код', { exact: true }).fill('000000');
+  await expect(page.getByText('The code contains digits only')).toBeVisible();
+  await page.getByLabel('Code', { exact: true }).fill('000000');
   await page.keyboard.press('Enter');
-  await expect(page.getByText('Код не подошёл. Введите код ещё раз. Попытка 2 из 3.')).toBeVisible();
-  await expect(page.getByLabel('Код', { exact: true })).toHaveValue('');
+  await expect(page.getByText('The code did not match. Enter the code again. Attempt 2 of 3.')).toBeVisible();
+  await expect(page.getByLabel('Code', { exact: true })).toHaveValue('');
 
-  // «Назад» ведёт к паролю
-  await page.getByRole('button', { name: 'Назад к паролю' }).click();
-  await expect(page.getByLabel('Пароль от хранилища')).toBeVisible();
-  await page.getByLabel('Пароль от хранилища').fill(PASSWORD);
-  await page.getByRole('button', { name: 'Войти в хранилище' }).click();
-  await page.getByLabel('Код', { exact: true }).fill(CODE);
+  // "Back" leads to the password
+  await page.getByRole('button', { name: 'Back to password' }).click();
+  await expect(page.getByLabel('Vault password')).toBeVisible();
+  await page.getByLabel('Vault password').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Sign in to the vault' }).click();
+  await page.getByLabel('Code', { exact: true }).fill(CODE);
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('heading', { name: 'Подключение агентов' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Connect agents' })).toBeVisible();
 
   const st = await mockState(request);
   expect(st.calls.filter((c) => c.path === '/api/unlock' && 'password' in c.body)).toHaveLength(2);
   expect(st.calls.filter((c) => c.path === '/api/unlock' && !('password' in c.body))).toHaveLength(2);
 });
 
-test('2FA: способ выбирается стрелками, у каждого radio есть aria-checked, код по почте, три неверных кода возвращают к паролю', async ({ page, request }) => {
+test('2FA: the method is chosen with arrows, every radio has aria-checked, code by email, three wrong codes return to the password', async ({ page, request }) => {
   await scenario(request, { locked: true, twofactor: { providers: ['authenticator', 'email'], code: CODE } });
   await openWindow(page);
-  await page.getByLabel('Пароль от хранилища').fill(PASSWORD);
-  await page.getByRole('button', { name: 'Разблокировать' }).click();
-  const group = page.getByRole('radiogroup', { name: 'Способ подтверждения' });
+  await page.getByLabel('Vault password').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Unlock' }).click();
+  const group = page.getByRole('radiogroup', { name: 'Verification method' });
   await expect(group).toBeVisible();
   const radios = group.getByRole('radio');
   await expect(radios).toHaveCount(2);
   for (let i = 0; i < 2; i += 1) expect(['true', 'false']).toContain(await radios.nth(i).getAttribute('aria-checked'));
   await expect(radios.nth(0)).toHaveAttribute('aria-checked', 'true');
-  // в порядке Tab только выбранный
+  // only the selected one is in the Tab order
   await expect(radios.nth(0)).toHaveAttribute('tabindex', '0');
   await expect(radios.nth(1)).toHaveAttribute('tabindex', '-1');
   await radios.nth(0).focus();
@@ -205,25 +205,25 @@ test('2FA: способ выбирается стрелками, у каждог
   await expect(radios.nth(1)).toBeFocused();
   await expect(radios.nth(1)).toHaveAttribute('aria-checked', 'true');
   await expect(radios.nth(0)).toHaveAttribute('aria-checked', 'false');
-  await expect(radios.nth(1)).toHaveText('Код по почте');
+  await expect(radios.nth(1)).toHaveText('Code by email');
   await page.keyboard.press('ArrowLeft');
   await expect(radios.nth(0)).toHaveAttribute('aria-checked', 'true');
   await page.keyboard.press('ArrowDown');
   await expect(radios.nth(1)).toHaveAttribute('aria-checked', 'true');
 
-  await page.getByRole('button', { name: 'Отправить код на почту' }).click();
-  await expect(page.getByText('Код отправлен. Проверьте почту.')).toBeVisible();
+  await page.getByRole('button', { name: 'Send code by email' }).click();
+  await expect(page.getByText('Code sent. Check your email.')).toBeVisible();
   expect((await mockState(request)).emailSent).toBe(1);
 
   for (const n of [2, 3]) {
-    await page.getByLabel('Код', { exact: true }).fill('111111');
+    await page.getByLabel('Code', { exact: true }).fill('111111');
     await page.keyboard.press('Enter');
-    await expect(page.getByText(new RegExp(`Попытка ${n} из 3`))).toBeVisible();
+    await expect(page.getByText(new RegExp(`Attempt ${n} of 3`))).toBeVisible();
   }
-  await page.getByLabel('Код', { exact: true }).fill('111111');
+  await page.getByLabel('Code', { exact: true }).fill('111111');
   await page.keyboard.press('Enter');
-  // после третьей неудачи снова пароль и понятное сообщение
-  await expect(page.getByLabel('Пароль от хранилища')).toBeVisible();
-  await expect(page.getByText('Код не подошёл три раза. Введите пароль от хранилища заново, брокер запросит новый код.')).toBeVisible();
+  // after the third failure the password again and a clear message
+  await expect(page.getByLabel('Vault password')).toBeVisible();
+  await expect(page.getByText('The code was wrong three times. Enter the vault password again, and the broker will request a new code.')).toBeVisible();
   await expectVocabulary(page, '2FA');
 });

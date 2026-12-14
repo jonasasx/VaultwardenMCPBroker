@@ -1,7 +1,10 @@
-// Тексты окна, которые зависят от данных API: названия агентов, полей, причин блокировки, сроков, решений.
-// Остальные тексты лежат рядом с экранами (pages/*.tsx). Единый словарь — docs/ui-glossary.md:
-// «пароль от хранилища», «агент», «запись», «пароль из хранилища». Слова «мастер-пароль», «MCP», «Playwright»,
-// «KDF», «терминал» и «ключ» вне блока «Для опытных» не показываем (проверяет e2e и texts.test.ts).
+// Window texts that depend on API data: names of agents, fields, lock reasons, retention periods, decisions.
+// The other texts live next to the screens (pages/*.tsx). One glossary: docs/ui-glossary.md:
+// "vault password", "agent", "item", "password from the vault". The English interface never shows
+// "master password", "MCP", "Playwright", "KDF", "terminal" or "key" outside the "For advanced users" block
+// (checked by e2e and texts.test.ts). Every text goes through the dictionaries and follows the current language.
+import { fmt, t, tText } from '@/i18n/runtime';
+import { createT, englishMessages, type MessageKey } from '@/i18n';
 import type { LockReason } from './types';
 
 const AGENT_NAMES: Record<string, string> = {
@@ -10,54 +13,55 @@ const AGENT_NAMES: Record<string, string> = {
   codex: 'Codex',
   'qwen-code': 'Qwen Code',
   qwen: 'Qwen Code',
-  // Agent Hub запускает брокера сам; под этим именем он представляется и при проверке записи
+  // Agent Hub starts the broker itself; it introduces itself under this name when it checks an item too
   'agent-hub': 'Agent Hub',
   agent_hub: 'Agent Hub',
   'agent-hub-validator': 'Agent Hub',
-  unknown: 'Неизвестный агент',
 };
 
 export function agentName(id: string | null | undefined): string {
-  if (!id) return 'Неизвестный агент';
+  if (!id || id.toLowerCase() === 'unknown') return t('format.agent.unknown');
   return AGENT_NAMES[id.toLowerCase()] ?? id;
 }
 
-const FIELD_NAMES: Record<string, string> = {
-  password: 'пароль',
-  username: 'логин',
-  totp: 'одноразовый код',
-  notes: 'заметки',
-  uri: 'адрес',
-};
+const FIELD_NAME_KEYS = {
+  password: 'format.field.password',
+  username: 'format.field.username',
+  totp: 'format.field.totp',
+  notes: 'format.field.notes',
+  uri: 'format.field.uri',
+} as const satisfies Record<string, MessageKey>;
+
+const SECRET_KEYS = {
+  password: 'format.secret.password',
+  username: 'format.secret.username',
+  totp: 'format.secret.totp',
+  notes: 'format.secret.notes',
+  uri: 'format.secret.uri',
+} as const satisfies Record<string, MessageKey>;
+
+type KnownField = keyof typeof FIELD_NAME_KEYS;
+const isKnownField = (f: string): f is KnownField => Object.hasOwn(FIELD_NAME_KEYS, f);
 
 export function fieldName(f: string): string {
-  return FIELD_NAMES[f] ?? `поле «${f}»`;
+  return isKnownField(f) ? t(FIELD_NAME_KEYS[f]) : t('format.field.other', { name: f });
 }
 
 export function fieldList(fields: string[]): string {
-  return fields.length === 0 ? 'пароль' : fields.map(fieldName).join(', ');
+  return fields.length === 0 ? t('format.field.password') : fmt.list(fields.map(fieldName));
 }
 
-/** «вашим паролем «Tracker PAT»»: что именно берётся из записи, в творительном падеже. */
-const FIELD_INSTRUMENTAL: Record<string, string> = {
-  password: 'паролем',
-  username: 'логином',
-  totp: 'одноразовым кодом',
-  notes: 'заметками',
-  uri: 'адресом',
-};
-
+/** What is taken from an item, as one phrase: `your password "Tracker PAT"`. */
 export function secretPhrase(fields: string[], item: string): string {
   const list = fields.length === 0 ? ['password'] : fields;
   if (list.length === 1) {
     const f = list[0] as string;
-    const noun = FIELD_INSTRUMENTAL[f];
-    return noun ? `вашим ${noun} «${item}»` : `полем «${f}» записи «${item}»`;
+    return isKnownField(f) ? t(SECRET_KEYS[f], { item }) : t('format.secret.other', { field: f, item });
   }
-  return `данными записи «${item}» (${fieldList(list)})`;
+  return t('format.secret.several', { item, fields: fieldList(list) });
 }
 
-/** Запись и поле из журнала: «Tracker example:password» -> «Tracker example (пароль)». */
+/** An item and a field from the log: "Tracker example:password" -> "Tracker example (password)". */
 export function placeholderLabel(p: string): string {
   const i = p.lastIndexOf(':');
   if (i <= 0) return p;
@@ -66,83 +70,92 @@ export function placeholderLabel(p: string): string {
 
 export function scopeLabel(scope: string): string {
   if (scope.startsWith('http:')) return scope.slice(5);
-  if (scope === 'exec') return 'запуск команд';
-  if (scope === 'write_file') return 'запись в файлы';
-  if (scope.startsWith('mcp:')) return `инструмент «${scope.slice(4)}»`;
+  if (scope === 'exec') return t('format.scope.exec');
+  if (scope === 'write_file') return t('format.scope.writeFile');
+  if (scope.startsWith('mcp:')) return t('format.scope.tool', { name: scope.slice(4) });
   return scope;
 }
 
-/** Что именно разрешено «всегда» (U-29): для сайта — конкретный адрес, для остального — «любые …». */
+/** What exactly "always" allows (U-29): a site is a concrete address, the rest is "any ...". */
 export function scopeReach(scope: string): string | null {
-  if (scope === 'exec') return 'Любые команды';
-  if (scope === 'write_file') return 'Любые файлы';
-  if (scope.startsWith('mcp:')) return 'Любые вызовы этого инструмента';
+  if (scope === 'exec') return t('format.scope.reach.exec');
+  if (scope === 'write_file') return t('format.scope.reach.writeFile');
+  if (scope.startsWith('mcp:')) return t('format.scope.reach.tool');
   return null;
 }
 
-export const LOCK_REASON_TEXT: Record<LockReason, string> = {
-  not_unlocked: 'Введите пароль от хранилища, чтобы агенты могли пользоваться записями.',
-  manual: 'Вы заблокировали хранилище. Агенты не могут пользоваться записями.',
-  expired: 'Срок хранения пароля истёк. Введите пароль от хранилища ещё раз.',
-  auth_failed:
-    'Сервер не принял сохранённый вход: возможно, вы сменили пароль от хранилища или вышли из учётной записи. Введите пароль заново.',
-  idle: 'Хранилище заблокировано после долгого бездействия. Введите пароль от хранилища.',
-  tampered: 'Сохранённый вход оказался повреждён и удалён. Введите пароль от хранилища заново.',
-  server_unreachable: 'Сервер хранилища сейчас недоступен. Брокер повторяет попытку раз в минуту, вводить пароль не нужно.',
-};
+export const LOCK_REASONS: readonly LockReason[] = ['not_unlocked', 'manual', 'expired', 'auth_failed', 'idle', 'tampered', 'server_unreachable'];
 
-function daysWord(days: number): string {
-  const mod10 = days % 10;
-  const mod100 = days % 100;
-  return mod10 === 1 && mod100 !== 11 ? 'день' : mod10 >= 2 && mod10 <= 4 && (mod100 < 10 || mod100 >= 20) ? 'дня' : 'дней';
+const LOCK_REASON_KEYS = {
+  not_unlocked: 'format.lock.not_unlocked',
+  manual: 'format.lock.manual',
+  expired: 'format.lock.expired',
+  auth_failed: 'format.lock.auth_failed',
+  idle: 'format.lock.idle',
+  tampered: 'format.lock.tampered',
+  server_unreachable: 'format.lock.server_unreachable',
+} as const satisfies Record<LockReason, MessageKey>;
+
+export function lockReasonText(r: LockReason): string {
+  return t(LOCK_REASON_KEYS[r]);
 }
 
-/** Срок хранения пароля; подписи выбора — по ревью (U-15). */
+/** Password retention period; the labels come from the UX review (U-15). */
 export function retentionLabel(days: number, withHints = false): string {
-  if (days === 0) return 'Пока не перезагружу компьютер';
-  const base = `${days} ${daysWord(days)}`;
+  if (days === 0) return t('format.retention.untilRestart');
+  const base = t('format.retention.days', { count: days });
   if (!withHints) return base;
-  if (days === 7) return `${base} (рекомендуем)`;
-  if (days >= 30) return `${base} (реже вводить пароль, менее безопасно)`;
+  if (days === 7) return t('format.retention.recommended', { label: base });
+  if (days >= 30) return t('format.retention.longer', { label: base });
   return base;
 }
 
-/** Заголовок выбора срока (U-14). */
-export const RETENTION_LABEL = 'Как долго не спрашивать пароль на этом компьютере';
+/** The title of the retention choice (U-14). */
+export const retentionTitle = (): string => t('format.retention.title');
 
-/** Пояснение под выбором срока (U-14, дословно) и фраза про чужие руки (U-15). */
-export const RETENTION_HELP =
-  'Пароль брокер не хранит, а запоминает зашифрованный ключ доступа в защищённом хранилище Windows. Пока ключ действует, ваши агенты могут пользоваться паролями без повторного ввода. Чем короче срок, тем безопаснее.';
-export const RETENTION_RISK =
-  'Если компьютером пользуется кто-то ещё или он может оказаться в чужих руках, выбирайте короткий срок.';
+/** The help under the retention choice (U-14, verbatim) and the sentence about the wrong hands (U-15). */
+export const retentionHelp = (): string => t('format.retention.help');
+export const retentionRisk = (): string => t('format.retention.risk');
 
-/** Подпись под полем пароля (U-14, дословно). */
-export const PASSWORD_HINT = 'Это пароль, которым вы входите в хранилище. Брокер его не сохраняет и агентам не передаёт';
+/** The hint under the password field (U-14, verbatim). */
+export const passwordHint = (): string => t('format.passwordHint');
 
-export const DECISION_LABEL: Record<string, string> = {
-  allow_once: 'разрешено один раз',
-  allow_always: 'разрешено всегда',
-  allow_always_stored: 'разрешено ранее («всегда»)',
-  uri_match: 'адрес совпал с записью',
-  ask_off: 'вопрос отключён в настройках',
-  deny: 'запрещено',
-  timeout: 'пользователь не ответил',
-  revoked: 'разрешение отозвано',
-  no_secrets: 'без записей',
-};
+const DECISION_KEYS = {
+  allow_once: 'format.decision.allow_once',
+  allow_always: 'format.decision.allow_always',
+  allow_always_stored: 'format.decision.allow_always_stored',
+  uri_match: 'format.decision.uri_match',
+  ask_off: 'format.decision.ask_off',
+  deny: 'format.decision.deny',
+  timeout: 'format.decision.timeout',
+  revoked: 'format.decision.revoked',
+  no_secrets: 'format.decision.no_secrets',
+} as const satisfies Record<string, MessageKey>;
+
+/** How a decision code reads for a person; an unknown code is returned as it is. */
+export function decisionLabel(d: string): string {
+  return Object.hasOwn(DECISION_KEYS, d) ? tText(DECISION_KEYS[d as keyof typeof DECISION_KEYS]) : d;
+}
 
 export const IDLE_CHOICES = [0, 15, 30, 60, 120, 240, 480];
 
 export function idleLabel(minutes: number): string {
-  if (minutes === 0) return 'Выключена';
-  if (minutes < 60) return `Через ${minutes} мин`;
+  if (minutes === 0) return t('format.idle.off');
+  if (minutes < 60) return t('format.idle.minutes', { count: minutes });
   const h = minutes / 60;
-  if (Number.isInteger(h)) return h === 1 ? 'Через 1 час' : `Через ${h} ${h < 5 ? 'часа' : 'часов'}`;
-  return `Через ${minutes} мин`;
+  if (Number.isInteger(h)) return t('format.idle.hours', { count: h });
+  return t('format.idle.minutes', { count: minutes });
 }
 
-/** Слова, которых нет в окне вне блока «Для опытных» (U-40). Проверяют vitest и Playwright. */
-export const FORBIDDEN_WORDS = /мастер-пароль|MCP|Playwright|\bKDF\b|терминал/i;
-export const FORBIDDEN_KEY = /(^|[^а-яё])ключ/i;
-/** Единственное место с «ключом» — подпись срока хранения, дословно из ревью (U-14). */
-export const KEY_ALLOWED = RETENTION_HELP;
+/**
+ * Words that the English window never shows outside the "For advanced users" block (U-40). Vitest and Playwright
+ * check them against the English dictionary, so these are the English definitions.
+ */
+export const FORBIDDEN_WORDS = /master password|MCP|Playwright|\bKDF\b|terminal/i;
+export const FORBIDDEN_KEY = /(^|[^a-z])key\b/i;
+/** The only place with "key" is the retention help, verbatim from the review (U-14). */
+export const KEY_ALLOWED = englishText('format.retention.help');
+
+function englishText(key: MessageKey): string {
+  return createT('en', englishMessages).text(key);
+}

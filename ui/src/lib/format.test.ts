@@ -1,21 +1,45 @@
-import { describe, expect, it } from 'vitest';
-import { agentTrustNote, approvalSentence, approvalWhat, describeEvent, endOfLocalDayMs, formatCountdown, formatDate, formatStamp, hostMismatchText, isLockedRefusal, lastUsed, startOfLocalDayUtc } from './format';
+import { afterEach, describe, expect, it } from 'vitest';
+import { chooseLocale } from '@/i18n/runtime';
+import {
+  agentTrustNote,
+  approvalSentence,
+  approvalWhat,
+  describeEvent,
+  endOfLocalDayMs,
+  formatCountdown,
+  formatDate,
+  formatDateTime,
+  formatStamp,
+  formatTime,
+  hostMismatchText,
+  isLockedRefusal,
+  lastUsed,
+  OUTCOMES,
+  outcomeLabel,
+  startOfLocalDayUtc,
+} from './format';
 
-describe('даты', () => {
-  it('«19 декабря 2026» без «г.», день двумя цифрами', () => {
-    expect(formatDate(new Date(2026, 11, 19, 10, 15))).toBe('19 декабря 2026');
-    expect(formatDate(new Date(2026, 10, 7))).toBe('07 ноября 2026');
-    expect(formatDate('не дата')).toBe('');
+describe('dates', () => {
+  it('"19 December 2026" with the day first, no leading zero', () => {
+    expect(formatDate(new Date(2026, 11, 19, 10, 15))).toBe('19 December 2026');
+    expect(formatDate(new Date(2026, 10, 7))).toBe('7 November 2026');
+    expect(formatDate('not a date')).toBe('');
   });
-  it('метка времени для таблицы', () => {
-    expect(formatStamp(new Date(2026, 11, 12, 18, 10, 9).toISOString())).toBe('12 дек, 18:10:09');
+  it('the time is a 24-hour clock', () => {
+    expect(formatTime(new Date(2026, 11, 12, 18, 5))).toBe('18:05');
+    expect(formatTime(new Date(2026, 11, 12, 18, 5, 9), true)).toBe('18:05:09');
+    expect(formatTime(new Date(2026, 11, 12, 0, 5))).toBe('00:05');
+    expect(formatDateTime(new Date(2026, 11, 19, 18, 10).toISOString())).toBe('19 December 2026, 18:10');
   });
-  it('обратный отсчёт', () => {
+  it('the stamp for the table', () => {
+    expect(formatStamp(new Date(2026, 11, 12, 18, 10, 9).toISOString())).toBe('12 Dec, 18:10:09');
+  });
+  it('countdown', () => {
     expect(formatCountdown(97)).toBe('1:37');
     expect(formatCountdown(5.9)).toBe('0:05');
     expect(formatCountdown(-3)).toBe('0:00');
   });
-  it('границы суток для фильтра журнала', () => {
+  it('day bounds for the log filter', () => {
     const since = startOfLocalDayUtc('2026-12-12');
     expect(since).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00Z$/);
     expect(new Date(since as string).getTime()).toBe(new Date(2026, 11, 12).getTime());
@@ -24,71 +48,87 @@ describe('даты', () => {
   });
 });
 
-describe('запрос агента', () => {
-  it('заголовок: агент просит сделать что-то с вашим паролем (U-05)', () => {
+describe('dates in other languages', () => {
+  afterEach(async () => {
+    await chooseLocale(null);
+  });
+
+  it('Russian: the month is a word in the genitive, no year mark, the 24-hour clock', async () => {
+    await chooseLocale('ru');
+    expect(formatDate(new Date(2026, 11, 19, 10, 15))).toBe('19 декабря 2026');
+    expect(formatTime(new Date(2026, 11, 12, 18, 5))).toBe('18:05');
+    expect(formatDateTime(new Date(2026, 11, 19, 18, 10).toISOString())).toBe('19 декабря 2026, 18:10');
+  });
+  it('Japanese: the order of the language, the 24-hour clock', async () => {
+    await chooseLocale('ja');
+    expect(formatDate(new Date(2026, 11, 19))).toBe('2026年12月19日');
+    expect(formatTime(new Date(2026, 11, 19, 18, 5))).toBe('18:05');
+  });
+});
+
+describe('agent request', () => {
+  it('the title: the agent asks to do something with your password (U-05)', () => {
     const base = { client: 'claude-code', item: 'Tracker PAT', scope: '', fields: ['password'] };
     expect(approvalSentence({ ...base, action: 'http_request', host: 'tracker.example.test' })).toEqual({
       agent: 'Claude Code',
-      rest: 'просит отправить запрос на tracker.example.test с вашим паролем «Tracker PAT»',
+      rest: 'asks to send a request to tracker.example.test with your password "Tracker PAT"',
     });
-    expect(approvalSentence({ ...base, action: 'exec' }).rest).toBe('просит запустить команду с вашим паролем «Tracker PAT»');
-    expect(approvalSentence({ ...base, action: 'write_file' }).rest).toBe('просит записать файл с вашим паролем «Tracker PAT»');
-    expect(approvalSentence({ ...base, action: 'mcp_tool', scope: 'mcp:search' }).rest).toBe('просит вызвать инструмент «search» с вашим паролем «Tracker PAT»');
+    expect(approvalSentence({ ...base, action: 'http_request' }).rest).toBe('asks to send a request to a site with your password "Tracker PAT"');
+    expect(approvalSentence({ ...base, action: 'exec' }).rest).toBe('asks to run a command with your password "Tracker PAT"');
+    expect(approvalSentence({ ...base, action: 'write_file' }).rest).toBe('asks to write a file with your password "Tracker PAT"');
+    expect(approvalSentence({ ...base, action: 'mcp_tool', scope: 'mcp:search' }).rest).toBe('asks to call the tool "search" with your password "Tracker PAT"');
   });
-  it('безымянный агент называется по найденному демоном', () => {
+  it('an agent without a name is called by the one the daemon found', () => {
     const base = { item: 'X', action: 'exec', scope: 'exec' };
     expect(approvalSentence({ ...base, client: 'unknown', agent: 'codex' }).agent).toBe('Codex');
     expect(approvalSentence({ ...base, client: 'my-script', agent: 'codex' }).agent).toBe('my-script');
-    expect(approvalSentence({ ...base, client: 'unknown', agent: 'unknown' }).agent).toBe('Неизвестный агент');
-    expect(approvalSentence({ ...base, client: 'unknown', agent: null }).agent).toBe('Неизвестный агент');
+    expect(approvalSentence({ ...base, client: 'unknown', agent: 'unknown' }).agent).toBe('Unknown agent');
+    expect(approvalSentence({ ...base, client: 'unknown', agent: null }).agent).toBe('Unknown agent');
     expect(approvalSentence({ ...base, client: 'claude-code', agent: null }).agent).toBe('Claude Code');
   });
-  it('имя агента самозаявленное: плашка, когда демон не подтвердил или нашёл другого (U-04)', () => {
+  it('the agent name is self-declared: a note when the daemon did not confirm it or found another (U-04)', () => {
     expect(agentTrustNote({ client: 'claude-code', agent: 'claude-code' })).toBeNull();
     expect(agentTrustNote({ client: 'claude-code', agent: 'claude' })).toBeNull();
     expect(agentTrustNote({ client: 'unknown', agent: 'codex' })).toBeNull();
     expect(agentTrustNote({ client: 'claude-code', agent: null })).toMatchObject({
       kind: 'unverified',
-      text: expect.stringContaining('Агент назвался «Claude Code», но брокер не смог это проверить'),
+      text: expect.stringContaining('The agent called itself "Claude Code", but the broker could not verify this'),
     });
     expect(agentTrustNote({ client: 'unknown', agent: null })?.kind).toBe('unverified');
-    expect(agentTrustNote({ client: 'my-script', agent: 'codex' })).toMatchObject({ kind: 'mismatch', text: expect.stringContaining('нашёл запущенным «Codex»') });
+    expect(agentTrustNote({ client: 'my-script', agent: 'codex' })).toMatchObject({ kind: 'mismatch', text: expect.stringContaining('the broker found "Codex" running') });
   });
-  it('Agent Hub: он запускает брокера для сессий других агентов, это не несовпадение', () => {
+  it('Agent Hub starts the broker for the sessions of other agents: not a mismatch', () => {
     const base = { item: 'X', action: 'exec', scope: 'exec' };
-    // Claude Code, Codex, Qwen Code под Agent Hub: называем обоих, плашки нет
-    expect(approvalSentence({ ...base, client: 'claude-code', agent: 'agent-hub' }).agent).toBe('Claude Code (через Agent Hub)');
-    expect(approvalSentence({ ...base, client: 'codex', agent: 'agent-hub' }).agent).toBe('Codex (через Agent Hub)');
+    expect(approvalSentence({ ...base, client: 'claude-code', agent: 'agent-hub' }).agent).toBe('Claude Code (via Agent Hub)');
+    expect(approvalSentence({ ...base, client: 'codex', agent: 'agent-hub' }).agent).toBe('Codex (via Agent Hub)');
     expect(agentTrustNote({ client: 'claude-code', agent: 'agent-hub' })).toBeNull();
     expect(agentTrustNote({ client: 'qwen-code', agent: 'agent-hub' })).toBeNull();
-    // сам Agent Hub (проверка записи, безымянный запуск)
     expect(approvalSentence({ ...base, client: 'agent-hub-validator', agent: 'agent-hub' }).agent).toBe('Agent Hub');
     expect(approvalSentence({ ...base, client: 'unknown', agent: 'agent-hub' }).agent).toBe('Agent Hub');
     expect(agentTrustNote({ client: 'agent-hub-validator', agent: 'agent-hub' })).toBeNull();
-    // чужое имя под Agent Hub и Agent Hub вместо другого агента остаются подозрительными
-    expect(agentTrustNote({ client: 'my-script', agent: 'agent-hub' })).toMatchObject({ kind: 'mismatch', text: expect.stringContaining('нашёл запущенным «Agent Hub»') });
+    // a foreign name under Agent Hub, and Agent Hub in place of another agent, stay suspicious
+    expect(agentTrustNote({ client: 'my-script', agent: 'agent-hub' })).toMatchObject({ kind: 'mismatch', text: expect.stringContaining('the broker found "Agent Hub" running') });
     expect(agentTrustNote({ client: 'claude-code', agent: 'codex' })?.kind).toBe('mismatch');
     expect(approvalSentence({ ...base, client: 'claude-code', agent: 'codex' }).agent).toBe('Claude Code');
-    // без подтверждения демоном — по-прежнему «не смог проверить»
     expect(agentTrustNote({ client: 'agent-hub-validator', agent: null })?.kind).toBe('unverified');
   });
-  it('несовпадение адреса: называет адрес запроса и адреса записи (U-06)', () => {
-    expect(hostMismatchText({ host: 'evil.example', record_hosts: ['tracker.example.test'] })).toContain('не совпадает с адресом записи: tracker.example.test');
-    expect(hostMismatchText({ host: 'evil.example', record_hosts: [] })).toContain('не совпадает с адресом записи.');
+  it('an address mismatch names the request address and the item addresses (U-06)', () => {
+    expect(hostMismatchText({ host: 'evil.example', record_hosts: ['tracker.example.test'] })).toContain('does not match the item address: tracker.example.test');
+    expect(hostMismatchText({ host: 'evil.example', record_hosts: [] })).toContain('does not match the item address.');
   });
-  it('«Что именно»: запрос, команда, файл и начало содержимого', () => {
+  it('"What exactly": the request, the command, the file and the start of the content', () => {
     const a = { id: '1', client: 'c', agent: null, item: 'i', fields: [], scope: '', created: '', expires_at: '', seconds_left: 1 };
     expect(approvalWhat({ ...a, action: 'http_request', host: 'tracker.example.test', method: 'DELETE', path: '/rest/{{vw:x}}' })).toEqual([
-      { label: 'Запрос', text: 'DELETE tracker.example.test/rest/{{vw:x}}', mono: true },
+      { label: 'Request', text: 'DELETE tracker.example.test/rest/{{vw:x}}', mono: true },
     ]);
-    expect(approvalWhat({ ...a, action: 'exec', command_preview: 'curl -H "X: {{vw:t}}" https://x' })[0]).toMatchObject({ label: 'Команда', mono: true });
-    expect(approvalWhat({ ...a, action: 'write_file', file_path: 'C:/p/.env', template_preview: 'TOKEN={{vw:t}}' }).map((w) => w.label)).toEqual(['Файл', 'Начало содержимого']);
+    expect(approvalWhat({ ...a, action: 'exec', command_preview: 'curl -H "X: {{vw:t}}" https://x' })[0]).toMatchObject({ label: 'Command', mono: true });
+    expect(approvalWhat({ ...a, action: 'write_file', file_path: 'C:/p/.env', template_preview: 'TOKEN={{vw:t}}' }).map((w) => w.label)).toEqual(['File', 'Start of the content']);
     expect(approvalWhat({ ...a, action: 'exec' })).toEqual([]);
   });
 });
 
-describe('журнал', () => {
-  it('сетевой запрос', () => {
+describe('log', () => {
+  it('a network request', () => {
     const v = describeEvent({
       t: '2026-12-12T18:10:09Z',
       tool: 'http_request',
@@ -103,51 +143,61 @@ describe('журнал', () => {
     });
     expect(v).toMatchObject({
       agent: 'Claude Code',
-      record: 'Tracker example (пароль)',
+      record: 'Tracker example (password)',
       address: 'tracker.example.test/api/v1/myself',
-      action: 'Запрос по сети (GET)',
-      result: 'Выполнено',
+      action: 'Network request (GET)',
+      result: 'Completed',
       tone: 'success',
-      detail: 'адрес совпал с записью',
+      detail: 'address matched the item',
     });
   });
-  it('отказ и время вышло', () => {
+  it('a refusal and a timeout', () => {
     expect(describeEvent({ t: '2026-12-12T18:10:09Z', tool: 'http_request', client: 'codex', decision: 'deny', status: 'denied', error: 'denied host' })).toMatchObject({
-      result: 'Отказано',
+      result: 'Denied',
       tone: 'destructive',
     });
     expect(describeEvent({ t: '2026-12-12T18:10:09Z', tool: 'approval', client: 'codex', decision: 'timeout', status: 'timeout', note: 'exec' })).toMatchObject({
-      result: 'Пользователь не ответил',
+      result: 'The user did not respond',
       tone: 'warning',
       outcome: 'timeout',
-      address: 'запуск команд',
+      address: 'running commands',
     });
   });
-  it('события брокера: агент «Брокер», действие по-русски', () => {
+  it('broker events: the agent is "Broker", the action is plain words', () => {
     expect(describeEvent({ t: '2026-12-12T09:00:00Z', tool: 'vault', note: 'unlock retention_days=7', status: 'ok' })).toMatchObject({
-      agent: 'Брокер',
-      action: 'Хранилище разблокировано',
+      agent: 'Broker',
+      action: 'Vault unlocked',
     });
-    expect(describeEvent({ t: '2026-12-12T09:00:00Z', tool: 'vault', note: 'lock' }).action).toBe('Хранилище заблокировано');
-    expect(describeEvent({ t: '2026-12-12T09:00:00Z', tool: 'daemon', note: 'start' }).action).toBe('Брокер запущен');
+    expect(describeEvent({ t: '2026-12-12T09:00:00Z', tool: 'vault', note: 'lock' }).action).toBe('Vault locked');
+    expect(describeEvent({ t: '2026-12-12T09:00:00Z', tool: 'daemon', note: 'start' }).action).toBe('Broker started');
+    expect(describeEvent({ t: '2026-12-12T09:00:00Z', tool: 'custom_tool' }).action).toBe('Call of "custom_tool"');
   });
-  it('технические детали ошибки не показываются', () => {
+  it('technical details of an error are not shown', () => {
     const v = describeEvent({ t: '2026-12-12T09:00:00Z', tool: 'exec', client: 'codex', status: 'error', error: 'spawn ENOENT: C:\\secret\\path' });
     expect(JSON.stringify(v)).not.toContain('ENOENT');
-    expect(v.result).toBe('Ошибка');
+    expect(v.result).toBe('Error');
   });
-  it('запись с двоеточием в имени', () => {
-    expect(describeEvent({ t: '2026-12-12T09:00:00Z', tool: 'exec', client: 'codex', placeholders: ['a:b:token'] }).record).toBe('a:b (поле «token»)');
+  it('an item with a colon in its name', () => {
+    expect(describeEvent({ t: '2026-12-12T09:00:00Z', tool: 'exec', client: 'codex', placeholders: ['a:b:token'] }).record).toBe('a:b (field "token")');
+  });
+  it('the log reads in Russian when the language is Russian', async () => {
+    await chooseLocale('ru');
+    try {
+      expect(describeEvent({ t: '2026-12-12T09:00:00Z', tool: 'vault', note: 'lock' })).toMatchObject({ agent: 'Брокер', action: 'Хранилище заблокировано', result: 'Выполнено' });
+      expect(outcomeLabel('locked')).toBe('Хранилище было заблокировано');
+    } finally {
+      await chooseLocale(null);
+    }
   });
 });
 
-describe('журнал: результат, статус сайта, поиск, блокировка', () => {
-  it('отказ из-за заблокированного хранилища: агент остановился', () => {
+describe('log: result, site status, search, lock', () => {
+  it('a refusal because the vault is locked: the agent stopped', () => {
     const e = { t: '2026-12-12T18:10:09Z', tool: 'http_request', client: 'claude-code', status: 'error', error: 'secret locked', ref: 'Tracker PAT:password' };
     expect(isLockedRefusal(e)).toBe(true);
-    expect(describeEvent(e)).toMatchObject({ outcome: 'locked', result: 'Хранилище было заблокировано', tone: 'warning', record: 'Tracker PAT (пароль)' });
+    expect(describeEvent(e)).toMatchObject({ outcome: 'locked', result: 'The vault was locked', tone: 'warning', record: 'Tracker PAT (password)' });
   });
-  it('статус ответа сайта и строка для поиска', () => {
+  it('the status of the site answer and the search line', () => {
     const v = describeEvent({ t: '2026-12-12T18:10:09Z', tool: 'http_request', client: 'claude-code', method: 'GET', host: 'tracker.example.test', path: '/x', placeholders: ['Tracker PAT:password'], decision: 'uri_match', status: 'ok', http_status: 404 });
     expect(v.httpStatus).toBe(404);
     expect(v.outcome).toBe('ok');
@@ -155,32 +205,35 @@ describe('журнал: результат, статус сайта, поиск,
     expect(v.haystack).toContain('404');
     expect(v.haystack).toBe(v.haystack.toLowerCase());
   });
-  it('отказ и ошибка различаются для фильтра', () => {
+  it('a refusal and an error differ for the filter', () => {
     expect(describeEvent({ t: '2026-12-12T18:10:09Z', tool: 'exec', decision: 'deny', status: 'denied' }).outcome).toBe('denied');
     expect(describeEvent({ t: '2026-12-12T18:10:09Z', tool: 'exec', status: 'error', error: 'x' }).outcome).toBe('error');
     expect(describeEvent({ t: '2026-12-12T18:10:09Z', tool: 'daemon', note: 'start' }).outcome).toBe('info');
   });
+  it('the outcome labels', () => {
+    expect(OUTCOMES.map(outcomeLabel)).toEqual(['Completed', 'Denied', 'Error', 'The user did not respond', 'The vault was locked', 'Service events']);
+  });
 });
 
-describe('разрешения: последнее использование (U-29)', () => {
+describe('permissions: the last use (U-29)', () => {
   const d = { id: 'a', client: 'claude-code', item: 'Tracker PAT', scope: 'http:tracker.example.test', decision: 'allow_always', created: '2026-12-01T10:00:00Z' };
   const ev = (t: string, over: Record<string, unknown> = {}) => ({ t, tool: 'http_request', client: 'claude-code', host: 'tracker.example.test', placeholders: ['Tracker PAT:password'], decision: 'allow_always_stored', ...over });
-  it('берёт самое позднее событие того же агента, записи и адреса', () => {
+  it('takes the latest event of the same agent, item and address', () => {
     const events = [ev('2026-12-10T10:00:00Z'), ev('2026-12-11T10:00:00Z'), ev('2026-12-12T10:00:00Z', { client: 'codex' }), ev('2026-12-12T11:00:00Z', { host: 'other.ru' }), ev('2026-12-12T12:00:00Z', { decision: 'allow_once' })];
     expect(lastUsed(d, events)).toBe('2026-12-11T10:00:00Z');
   });
-  it('нет событий: null; команды сверяются по инструменту', () => {
+  it('no events: null; commands are matched by the tool', () => {
     expect(lastUsed(d, [])).toBeNull();
     const x = { ...d, scope: 'exec' };
     expect(lastUsed(x, [ev('2026-12-11T10:00:00Z', { tool: 'exec', host: undefined })])).toBe('2026-12-11T10:00:00Z');
   });
 });
 
-describe('журнал: единый словарь', () => {
-  it('события хранилища не используют «ключ» и «мастер-пароль»', () => {
+describe('log: one glossary', () => {
+  it('the vault events do not use "key" or "master password"', () => {
     for (const note of ['unlock retention_days=7', 'lock', 'expired', 'auth_failed', 'idle_lock', 'tampered', 'restored', 'restore_timeout', 'retention days=3', 'save_failed']) {
       const v = describeEvent({ t: '2026-12-12T09:00:00Z', tool: 'vault', note, status: 'ok' });
-      expect(v.action, note).not.toMatch(/(^|[^а-яё])ключ|мастер/i);
+      expect(v.action, note).not.toMatch(/(^|[^a-z])key\b|master/i);
     }
   });
 });

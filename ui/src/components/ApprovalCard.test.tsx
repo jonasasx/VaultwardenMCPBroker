@@ -33,23 +33,23 @@ const card = (a: Partial<Approval> = {}, secondsLeft = 297) => render(<ApprovalC
 describe('ApprovalCard', () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it('заголовок по ревью, пояснение и отсчёт от 5 минут', () => {
+  it('heading from the review, the note and a countdown from 5 minutes', () => {
     card();
-    expect(screen.getByTestId('approval-heading')).toHaveTextContent('Claude Code просит отправить запрос на tracker.example.test с вашим паролем «Tracker PAT»');
-    expect(screen.getByText('Брокер подставит значение сам, агент его не увидит.')).toBeInTheDocument();
-    expect(screen.getByTestId('countdown')).toHaveTextContent('Осталось 4:57');
-    expect(screen.getByText(/Вы просили агента это сделать\? Если нет, нажмите «Запретить»/)).toBeInTheDocument();
+    expect(screen.getByTestId('approval-heading')).toHaveTextContent('Claude Code asks to send a request to tracker.example.test with your password "Tracker PAT"');
+    expect(screen.getByText('The broker fills in the value itself. The agent never sees it.')).toBeInTheDocument();
+    expect(screen.getByTestId('countdown')).toHaveTextContent('4:57 left');
+    expect(screen.getByText(/Did you ask the agent to do this\? If not, choose "Deny"/)).toBeInTheDocument();
   });
 
-  it('«Что именно»: запрос с методом и путём как набрал агент', () => {
+  it('"What exactly": the request with the method and path as the agent typed it', () => {
     card();
     const what = screen.getByTestId('approval-what');
-    expect(within(what).getByRole('group', { name: 'Запрос' })).toHaveTextContent('GET tracker.example.test/api/v1/issue/{{vw:Tracker PAT:field:issue}}');
+    expect(within(what).getByRole('group', { name: 'Request' })).toHaveTextContent('GET tracker.example.test/api/v1/issue/{{vw:Tracker PAT:field:issue}}');
   });
 
-  it('команда — моноширинной строкой с прокруткой (max-h-24), которую можно достать с клавиатуры', () => {
+  it('the command is a monospace scrolling line (max-h-24) reachable from the keyboard', () => {
     card({ action: 'exec', scope: 'exec', host: '', method: null, path: null, command_preview: 'curl -H "Authorization: Bearer {{vw:Tracker PAT:password}}" https://x', always_allowed: false });
-    const box = screen.getByRole('group', { name: 'Команда' });
+    const box = screen.getByRole('group', { name: 'Command' });
     expect(box).toHaveTextContent('curl -H');
     expect(box.className).toMatch(/max-h-24/);
     expect(box.className).toMatch(/font-mono/);
@@ -57,71 +57,71 @@ describe('ApprovalCard', () => {
     expect(box).toHaveAttribute('tabindex', '0');
   });
 
-  it('запись файла: путь и начало шаблона', () => {
+  it('file write: the path and the start of the template', () => {
     card({ action: 'write_file', scope: 'write_file', host: '', method: null, path: null, file_path: 'C:\\work\\.env', template_preview: 'TOKEN={{vw:Tracker PAT:password}}', always_allowed: false });
-    expect(screen.getByRole('group', { name: 'Файл' })).toHaveTextContent('C:\\work\\.env');
-    expect(screen.getByRole('group', { name: 'Начало содержимого' })).toHaveTextContent('TOKEN={{vw:Tracker PAT:password}}');
+    expect(screen.getByRole('group', { name: 'File' })).toHaveTextContent('C:\\work\\.env');
+    expect(screen.getByRole('group', { name: 'Start of the content' })).toHaveTextContent('TOKEN={{vw:Tracker PAT:password}}');
   });
 
-  it('«Разрешать всегда» — только при always_allowed, тихой кнопкой ниже основной пары', () => {
+  it('"Always allow" appears only with always_allowed, as a quiet button below the main pair', () => {
     card();
-    const always = screen.getByRole('button', { name: /Разрешать всегда/ });
+    const always = screen.getByRole('button', { name: /Always allow/ });
     expect(always).toHaveAttribute('data-slot', 'button');
-    expect(always.className).toMatch(/hover:bg-muted/); // вариант ghost
-    expect(always).toHaveTextContent('Разрешать всегда для tracker.example.test');
-    const once = screen.getByRole('button', { name: 'Разрешить один раз' });
+    expect(always.className).toMatch(/hover:bg-muted/); // the ghost variant
+    expect(always).toHaveTextContent('Always allow for tracker.example.test');
+    const once = screen.getByRole('button', { name: 'Allow once' });
     expect(once.compareDocumentPosition(always) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Запретить' }).className.split(' ')).not.toContain('text-destructive');
+    expect(screen.getByRole('button', { name: 'Deny' }).className.split(' ')).not.toContain('text-destructive');
   });
 
   it.each([
-    ['команда', { action: 'exec', scope: 'exec', always_allowed: false }],
-    ['запись файла', { action: 'write_file', scope: 'write_file', always_allowed: false }],
-    ['инструмент', { action: 'mcp_tool', scope: 'mcp:search', always_allowed: false }],
-  ])('для «%s» кнопки «Разрешать всегда» нет', (_n, over) => {
+    ['command', { action: 'exec', scope: 'exec', always_allowed: false }],
+    ['file write', { action: 'write_file', scope: 'write_file', always_allowed: false }],
+    ['tool', { action: 'mcp_tool', scope: 'mcp:search', always_allowed: false }],
+  ])('for "%s" there is no "Always allow" button', (_n, over) => {
     card(over as Partial<Approval>);
-    expect(screen.queryByRole('button', { name: /Разрешать всегда/ })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Разрешить один раз' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Always allow/ })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Allow once' })).toBeInTheDocument();
   });
 
-  it('агент не подтверждён (agent: null): жёлтая плашка и без «Всегда»', () => {
+  it('unverified agent (agent: null): warning notice and no "Always allow"', () => {
     card({ agent: null });
-    expect(screen.getByTestId('trust-note')).toHaveTextContent('Агент назвался «Claude Code», но брокер не смог это проверить');
-    expect(screen.queryByRole('button', { name: /Разрешать всегда/ })).toBeNull();
+    expect(screen.getByTestId('trust-note')).toHaveTextContent('The agent called itself "Claude Code", but the broker could not verify this');
+    expect(screen.queryByRole('button', { name: /Always allow/ })).toBeNull();
   });
 
-  it('имя и найденный агент расходятся: плашка и без «Всегда»', () => {
+  it('the name and the found agent differ: notice and no "Always allow"', () => {
     card({ client: 'my-script', agent: 'codex' });
-    expect(screen.getByTestId('trust-note')).toHaveTextContent('нашёл запущенным «Codex»');
-    expect(screen.queryByRole('button', { name: /Разрешать всегда/ })).toBeNull();
+    expect(screen.getByTestId('trust-note')).toHaveTextContent('found "Codex" running');
+    expect(screen.queryByRole('button', { name: /Always allow/ })).toBeNull();
   });
 
-  it('адрес не совпал с записью: плашка с адресами и без «Всегда»', () => {
+  it('address differs from the item: notice with the addresses and no "Always allow"', () => {
     card({ host: 'evil.example', scope: 'http:evil.example', host_mismatch: true });
-    expect(screen.getByTestId('host-note')).toHaveTextContent('evil.example не совпадает с адресом записи: tracker.example.test');
-    expect(screen.queryByRole('button', { name: /Разрешать всегда/ })).toBeNull();
+    expect(screen.getByTestId('host-note')).toHaveTextContent('The request address evil.example does not match the item address: tracker.example.test');
+    expect(screen.queryByRole('button', { name: /Always allow/ })).toBeNull();
   });
 
-  it('без «Что именно» блока нет', () => {
+  it('without details there is no "What exactly" block', () => {
     card({ action: 'exec', scope: 'exec', host: '', method: null, path: null, command_preview: null, always_allowed: false });
     expect(screen.queryByTestId('approval-what')).toBeNull();
   });
 
-  it('последние 30 секунд — красным', () => {
+  it('the last 30 seconds are red', () => {
     const { unmount } = card({}, URGENT_SECONDS + 1);
     expect(screen.getByTestId('countdown').parentElement).not.toHaveAttribute('data-urgent');
     unmount();
     card({}, URGENT_SECONDS);
     expect(screen.getByTestId('countdown').parentElement).toHaveAttribute('data-urgent', 'true');
     expect(screen.getByTestId('countdown').parentElement?.className).toMatch(/text-destructive/);
-    expect(screen.getByTestId('countdown')).toHaveTextContent('Осталось 0:30: ответьте сейчас');
+    expect(screen.getByTestId('countdown')).toHaveTextContent('0:30 left: answer now');
   });
 
   it.each([
-    ['Разрешить один раз', 'allow_once'],
-    ['Разрешать всегда', 'allow_always'],
-    ['Запретить', 'deny'],
-  ])('кнопка «%s» отправляет %s один раз', async (label, decision) => {
+    ['Allow once', 'allow_once'],
+    ['Always allow', 'allow_always'],
+    ['Deny', 'deny'],
+  ])('the "%s" button sends %s once', async (label, decision) => {
     let release: (v: unknown) => void = () => {};
     const spy = vi.spyOn(api, 'decide').mockImplementation(() => new Promise((r) => (release = r)) as never);
     const onAnswered = vi.fn();
@@ -131,44 +131,44 @@ describe('ApprovalCard', () => {
     await user.dblClick(btn);
     expect(spy).toHaveBeenCalledTimes(1);
     expect(spy).toHaveBeenCalledWith('ap1', decision);
-    // на время запроса кнопки заблокированы
+    // the buttons are disabled while the request runs
     for (const b of screen.getAllByRole('button')) expect(b).toBeDisabled();
     release({ result: 'ok' });
     await waitFor(() => expect(onAnswered).toHaveBeenCalledTimes(1));
   });
 
-  it('время вышло: кнопки недоступны', () => {
+  it('time is up: the buttons are disabled', () => {
     card({}, 0.4);
-    expect(screen.getByTestId('countdown')).toHaveTextContent('Время вышло, агент получит отказ');
-    expect(screen.getByRole('button', { name: 'Разрешить один раз' })).toBeDisabled();
+    expect(screen.getByTestId('countdown')).toHaveTextContent('Time is up. The agent will be refused.');
+    expect(screen.getByRole('button', { name: 'Allow once' })).toBeDisabled();
   });
 
-  it('«Запрос уже обработан» показывается текстом демона и обновляет список', async () => {
-    vi.spyOn(api, 'decide').mockRejectedValue(new ApiError(404, 'not_found', 'Запрос уже обработан или истёк'));
+  it('"Request already handled" shows the daemon text and refreshes the list', async () => {
+    vi.spyOn(api, 'decide').mockRejectedValue(new ApiError(404, 'not_found', 'The request was already handled or has expired'));
     const onAnswered = vi.fn();
     const user = userEvent.setup();
     render(<ApprovalCard approval={A} secondsLeft={50} onAnswered={onAnswered} />);
-    await user.click(screen.getByRole('button', { name: 'Запретить' }));
-    expect(await screen.findByText('Запрос уже обработан или истёк')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Deny' }));
+    expect(await screen.findByText('The request was already handled or has expired')).toBeInTheDocument();
     expect(onAnswered).toHaveBeenCalled();
   });
 
-  it('ошибка связи остаётся на карточке с кнопкой «Скопировать сведения для поддержки», кнопки снова доступны', async () => {
-    vi.spyOn(api, 'decide').mockRejectedValue(new ApiError(0, 'network', 'Нет связи с брокером на этом компьютере', null, null, 'POST /approvals/ap1'));
+  it('a connection error stays on the card with the "Copy details for support" button, the buttons are enabled again', async () => {
+    vi.spyOn(api, 'decide').mockRejectedValue(new ApiError(0, 'network', 'Cannot reach the broker on this computer', null, null, 'POST /approvals/ap1'));
     const user = userEvent.setup();
     render(<ApprovalCard approval={A} secondsLeft={50} onAnswered={() => {}} />);
-    await user.click(screen.getByRole('button', { name: 'Разрешить один раз' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Нет связи с брокером');
-    expect(screen.getByRole('button', { name: 'Скопировать сведения для поддержки' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Разрешить один раз' })).toBeEnabled();
+    await user.click(screen.getByRole('button', { name: 'Allow once' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Cannot reach the broker');
+    expect(screen.getByRole('button', { name: 'Copy details for support' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Allow once' })).toBeEnabled();
   });
 
-  it('ошибка с понятным следующим шагом не просит копировать сведения', async () => {
-    vi.spyOn(api, 'decide').mockRejectedValue(new ApiError(400, 'invalid_field', 'Решение: allow_once, allow_always или deny', 'decision'));
+  it('an error with a clear next step does not ask to copy details', async () => {
+    vi.spyOn(api, 'decide').mockRejectedValue(new ApiError(400, 'invalid_field', 'The decision must be allow_once, allow_always or deny', 'decision'));
     const user = userEvent.setup();
     render(<ApprovalCard approval={A} secondsLeft={50} onAnswered={() => {}} />);
-    await user.click(screen.getByRole('button', { name: 'Запретить' }));
+    await user.click(screen.getByRole('button', { name: 'Deny' }));
     expect(await screen.findByRole('alert')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Скопировать сведения для поддержки' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Copy details for support' })).toBeNull();
   });
 });

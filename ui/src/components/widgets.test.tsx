@@ -2,6 +2,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { chooseLocale, tText } from '@/i18n/runtime';
 import { ApiError, api } from '@/lib/api';
 import { filterRows, presetRange, toCsv, type Row } from '@/pages/JournalPage';
 import { describeEvent } from '@/lib/format';
@@ -16,19 +17,19 @@ function Radios() {
   const [v, setV] = useState<'authenticator' | 'email'>('authenticator');
   return (
     <RadioGroup
-      ariaLabel="Способ подтверждения"
+      ariaLabel="Confirmation method"
       value={v}
       onChange={setV}
       options={[
-        { value: 'authenticator', label: 'Приложение-аутентификатор' },
-        { value: 'email', label: 'Код по почте' },
+        { value: 'authenticator', label: 'Authenticator app' },
+        { value: 'email', label: 'Code by email' },
       ]}
     />
   );
 }
 
 describe('RadioGroup', () => {
-  it('у каждого radio есть aria-checked, Tab берёт только выбранный, стрелки переключают', async () => {
+  it('every radio has aria-checked, Tab reaches only the selected one, the arrows switch', async () => {
     const user = userEvent.setup();
     render(<Radios />);
     const [a, b] = screen.getAllByRole('radio');
@@ -51,50 +52,50 @@ describe('RadioGroup', () => {
 describe('RiskDialog', () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it('показывает код из демона, без правильного ввода кнопка недоступна, затем отправляет код', async () => {
+  it('shows the code from the daemon, the button is disabled until the code is typed correctly, then sends the code', async () => {
     vi.spyOn(api, 'settingsConfirm').mockResolvedValue({ code: '482917', expires_in: 120 });
     const apply = vi.fn().mockResolvedValue(null);
     const user = userEvent.setup();
     render(<RiskDialog kind="bind_host" onCancel={() => {}} apply={apply} />);
     expect(await screen.findByTestId('risk-code')).toHaveTextContent('482 917');
-    const confirm = screen.getByRole('button', { name: 'Всё равно отключить' });
+    const confirm = screen.getByRole('button', { name: 'Turn off anyway' });
     expect(confirm).toBeDisabled();
-    await user.type(screen.getByLabelText('Введите код'), '482 916');
+    await user.type(screen.getByLabelText('Enter the code'), '482 916');
     expect(confirm).toBeDisabled();
-    await user.clear(screen.getByLabelText('Введите код'));
-    await user.type(screen.getByLabelText('Введите код'), '482 917');
+    await user.clear(screen.getByLabelText('Enter the code'));
+    await user.type(screen.getByLabelText('Enter the code'), '482 917');
     expect(confirm).toBeEnabled();
     await user.click(confirm);
     await waitFor(() => expect(apply).toHaveBeenCalledWith('482917'));
   });
 
-  it('демон отказал в коде (окно открыл агент): текст демона, подтвердить нельзя', async () => {
-    vi.spyOn(api, 'settingsConfirm').mockRejectedValue(new ApiError(403, 'session_opened_by_agent', 'Это окно открыл агент, а не вы'));
+  it('the daemon refused the code (an agent opened the window): the daemon text, confirming is impossible', async () => {
+    vi.spyOn(api, 'settingsConfirm').mockRejectedValue(new ApiError(403, 'session_opened_by_agent', 'This window was opened by an agent, not by you'));
     render(<RiskDialog kind="ask_on_first_use" onCancel={() => {}} apply={vi.fn()} />);
-    expect(await screen.findByText('Это окно открыл агент, а не вы')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Всё равно отключить' })).toBeDisabled();
+    expect(await screen.findByText('This window was opened by an agent, not by you')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Turn off anyway' })).toBeDisabled();
   });
 
-  it('неверный или просроченный код: запрашивается новый и сообщается об этом', async () => {
+  it('a wrong or expired code: a new one is requested and the user is told so', async () => {
     const spy = vi.spyOn(api, 'settingsConfirm').mockResolvedValueOnce({ code: '111111', expires_in: 120 }).mockResolvedValueOnce({ code: '222222', expires_in: 120 });
-    const apply = vi.fn().mockResolvedValue(new ApiError(403, 'invalid_confirm_code', 'Код подтверждения неверный или истёк. Запросите новый'));
+    const apply = vi.fn().mockResolvedValue(new ApiError(403, 'invalid_confirm_code', 'The confirmation code is wrong or has expired. Ask for a new one'));
     const user = userEvent.setup();
     render(<RiskDialog kind="bind_host" onCancel={() => {}} apply={apply} />);
     await screen.findByText('111 111');
-    await user.type(screen.getByLabelText('Введите код'), '111111');
-    await user.click(screen.getByRole('button', { name: 'Всё равно отключить' }));
+    await user.type(screen.getByLabelText('Enter the code'), '111111');
+    await user.click(screen.getByRole('button', { name: 'Turn off anyway' }));
     expect(await screen.findByText('222 222')).toBeInTheDocument();
-    expect(screen.getByText(/Прежний код устарел или введён неверно/)).toBeInTheDocument();
+    expect(screen.getByText(/The previous code expired or was entered wrongly/)).toBeInTheDocument();
     expect(spy).toHaveBeenCalledTimes(2);
   });
 
-  it('код читается блоками', () => {
+  it('the code is read in blocks', () => {
     expect(spacedCode('482917')).toBe('482 917');
     expect(spacedCode('12')).toBe('12');
   });
 });
 
-describe('журнал: фильтры, пресеты, CSV', () => {
+describe('log: filters, presets, CSV', () => {
   const ev = (over: Record<string, unknown>) => ({ t: '2026-12-12T10:00:00Z', tool: 'http_request', client: 'claude-code', ...over });
   const rows: Row[] = [
     ev({ host: 'tracker.example.test', path: '/a', placeholders: ['Tracker:password'], decision: 'uri_match', status: 'ok', http_status: 200 }),
@@ -103,51 +104,60 @@ describe('журнал: фильтры, пресеты, CSV', () => {
   ].map((e) => ({ e: e as never, v: describeEvent(e as never) }));
   const f = { agent: '__all__', toDay: '', outcome: '__all__', query: '' };
 
-  it('по агенту, результату и словам поиска', () => {
+  it('by agent, outcome and search words', () => {
     expect(filterRows(rows, f)).toHaveLength(3);
     expect(filterRows(rows, { ...f, agent: 'Codex' })).toHaveLength(1);
     expect(filterRows(rows, { ...f, outcome: 'denied' })).toHaveLength(1);
     expect(filterRows(rows, { ...f, outcome: 'locked' })).toHaveLength(1);
     expect(filterRows(rows, { ...f, query: 'TRACKER 200' })).toHaveLength(1);
-    expect(filterRows(rows, { ...f, query: 'нет такого' })).toHaveLength(0);
+    expect(filterRows(rows, { ...f, query: 'no such thing' })).toHaveLength(0);
   });
-  it('пресеты по местным суткам', () => {
+  it('presets by local days', () => {
     const now = new Date(2026, 11, 13, 15, 0);
     expect(presetRange('today', now)).toEqual(['2026-12-13', '2026-12-13']);
     expect(presetRange('yesterday', now)).toEqual(['2026-12-12', '2026-12-12']);
     expect(presetRange('week', now)).toEqual(['2026-12-07', '2026-12-13']);
     expect(presetRange('month', now)).toEqual(['2026-11-14', '2026-12-13']);
   });
-  it('CSV: заголовок, экранирование кавычек, BOM, статус сайта', () => {
+  it('CSV: the header, the quotes escaped, the BOM, the site status', () => {
     const csv = toCsv(rows);
     expect(csv.charCodeAt(0)).toBe(0xfeff);
-    expect(csv).toContain('"Время","Агент","Запись","Адрес","Действие","Результат","HTTP","Подробности"');
+    const head = ['time', 'agent', 'item', 'address', 'action', 'result', 'http', 'details'].map((k) => `"${tText(`journal.csv.${k}`)}"`).join(',');
+    expect(head).not.toContain('journal.csv');
+    expect(csv).toContain(head);
     expect(csv).toContain('"200"');
     expect(csv.split('\r\n').filter(Boolean)).toHaveLength(4);
   });
 });
 
-describe('мелкие помощники', () => {
-  it('отказы «хранилище заблокировано»: свежие, без повторов', () => {
+describe('small helpers', () => {
+  it('"vault is locked" refusals: fresh ones, no repeats', () => {
     const now = Date.parse('2026-12-12T10:10:00Z');
     const e = (t: string, ref: string, client = 'claude-code') => ({ t, tool: 'http_request', client, status: 'error', error: 'secret locked', ref });
     const out = lockedRefusals([e('2026-12-12T10:09:00Z', 'Tracker PAT:password'), e('2026-12-12T10:08:00Z', 'Tracker PAT:password'), e('2026-12-12T09:50:00Z', 'Old:password'), e('2026-12-12T10:07:00Z', 'Git token:token', 'codex')], now);
     expect(out.map((r) => `${r.agent}/${r.item}`)).toEqual(['Claude Code/Tracker PAT', 'Codex/Git token']);
   });
-  it('сведения для поддержки без секретов, кнопка только когда нечем помочь', () => {
-    const e = new ApiError(500, 'internal', 'Внутренняя ошибка брокера. Повторите действие', null, null, 'POST /unlock');
+  it('details for support without secrets, the button only when the user cannot help themselves', () => {
+    const e = new ApiError(500, 'internal', 'Internal broker error. Repeat the action', null, null, 'POST /unlock');
     expect(needsSupport(e)).toBe(true);
     expect(needsSupport(new ApiError(0, 'network', 'x'))).toBe(true);
     expect(needsSupport(new ApiError(400, 'invalid_field', 'x'))).toBe(false);
     const text = supportDetails(e, '0.1.0');
     expect(text).toContain('Vaultwarden MCP Broker 0.1.0');
-    expect(text).toContain('Код: internal');
-    expect(text).toContain('Запрос: POST /unlock');
+    expect(text).toContain('Code: internal');
+    expect(text).toContain('Request: POST /unlock');
+    expect(text).toContain('Message: Internal broker error. Repeat the action');
   });
-  it('склонение «запрос»', () => {
-    expect([1, 2, 5, 11, 21, 22].map(requestsWord)).toEqual(['1 запрос', '2 запроса', '5 запросов', '11 запросов', '21 запрос', '22 запроса']);
+  it('the plural of "request"', async () => {
+    expect([1, 2, 5, 11, 21].map(requestsWord)).toEqual(['1 request', '2 requests', '5 requests', '11 requests', '21 requests']);
+    await chooseLocale('ru');
+    try {
+      expect([1, 2, 5, 11, 21, 22].map(requestsWord)).toEqual(['1 запрос', '2 запроса', '5 запросов', '11 запросов', '21 запрос', '22 запроса']);
+    } finally {
+      await chooseLocale(null);
+    }
   });
-  it('настройки сигналов: звук включён по умолчанию, уведомления нет, значения сохраняются', () => {
+  it('signal preferences: the sound is on by default, notifications are off, the values are saved', () => {
     localStorage.removeItem('sb-signals');
     expect(loadPrefs()).toEqual({ notification: false, sound: true });
     savePrefs({ notification: true, sound: false });

@@ -1,12 +1,12 @@
-// Вход в окно: токен из фрагмента адреса сразу стирается и обменивается на сессию: её значение остаётся только в памяти вкладки и уходит в заголовке X-Broker-Session.
-// Токен одноразовый, поэтому обмен делается ровно один раз, а не в эффекте React (StrictMode запускает эффекты дважды).
+// Signing in to the window: the token from the address fragment is erased at once and exchanged for a session. Its value stays only in the memory of the tab and travels in the X-Broker-Session header.
+// The token is one-time, so the exchange runs exactly once and not in a React effect (StrictMode runs effects twice).
 import { api, asApiError, type ApiError } from './api';
 
 export type InitialView = 'status' | 'unlock' | 'approvals';
 
 export interface Boot {
   view: InitialView;
-  /** Завершается, когда обмен закончен; ошибка обмена — в значении, а не исключением. */
+  /** Resolves when the exchange is over; an exchange error is the value, not an exception. */
   ready: Promise<ApiError | null>;
 }
 
@@ -22,7 +22,7 @@ export function bootstrapSession(): Boot {
   if (boot) return boot;
   const { token, view } = parseHash(window.location.hash);
   if (window.location.hash) {
-    // адрес без токена попадает в историю и в строку браузера
+    // the address without the token is what goes to the history and the address bar
     window.history.replaceState(null, '', window.location.pathname + window.location.search);
   }
   const ready = token
@@ -35,7 +35,7 @@ export function bootstrapSession(): Boot {
   return boot;
 }
 
-/** Только для тестов. */
+/** For tests only. */
 export function resetBootstrapForTests(): void {
   boot = null;
 }

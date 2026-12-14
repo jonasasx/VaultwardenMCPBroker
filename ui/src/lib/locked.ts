@@ -1,4 +1,4 @@
-// Агент остановился из-за заблокированного хранилища (U-11): отказы «secret locked» из журнала за последние 10 минут.
+// An agent stopped because the vault is locked (U-11): "secret locked" refusals from the log of the last 10 minutes.
 import { api } from './api';
 import { agentName } from './texts';
 import { isLockedRefusal } from './format';
@@ -13,7 +13,7 @@ export interface Refusal {
   t: string;
 }
 
-/** Из событий журнала: отказы из-за блокировки не старше 10 минут, без повторов агент+запись. */
+/** From the log events: refusals caused by the lock that are not older than 10 minutes, without repeats of agent + item. */
 export function lockedRefusals(events: AuditEvent[], now = Date.now()): Refusal[] {
   const seen = new Set<string>();
   const out: Refusal[] = [];
@@ -31,7 +31,7 @@ export function lockedRefusals(events: AuditEvent[], now = Date.now()): Refusal[
   return out;
 }
 
-/** Отказы «хранилище заблокировано» за 10 минут; пока хранилище разблокировано, не опрашивает. */
+/** "Vault is locked" refusals of 10 minutes; while the vault is unlocked, it does not poll. */
 export function useLockedRefusals(locked: boolean): Refusal[] {
   const { data } = useAsync(
     () => (locked ? api.audit({ since: new Date(Date.now() - LOCKED_WINDOW_MS).toISOString().replace(/\.\d{3}Z$/, 'Z'), limit: 100 }) : Promise.resolve([] as AuditEvent[])),

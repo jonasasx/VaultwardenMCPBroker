@@ -1,1 +1,18 @@
-export default {};
+export default {
+  'approvals.card.ariaLabel': 'Request: {agent}, item "{item}"',
+  'approvals.card.fillNote': 'The broker fills in the value itself. The agent never sees it.',
+  'approvals.card.whatTitle': 'What exactly',
+  'approvals.card.expired': 'Time is up. The agent will be refused.',
+  'approvals.card.timeLeftUrgent': '{time} left: answer now or the agent will be refused',
+  'approvals.card.timeLeft': '{time} left',
+  'approvals.card.allowOnce': 'Allow once',
+  'approvals.card.deny': 'Deny',
+  'approvals.card.askedByYou': 'Did you ask the agent to do this? If not, choose "Deny".',
+  'approvals.card.allowAlways': 'Always allow',
+  'approvals.card.allowAlwaysFor': 'Always allow for {target}',
+  'approvals.card.allowAlwaysTitle': 'Only for this agent, this item and this address',
+  'approvals.card.allowAlwaysNote': 'Applies only to this agent, this item and this address. You can revoke it in "Permissions".',
+  'approvals.card.answeredDeny': 'Denied',
+  'approvals.card.answeredAlways': 'Always allowed',
+  'approvals.card.answeredOnce': 'Allowed once',
+};

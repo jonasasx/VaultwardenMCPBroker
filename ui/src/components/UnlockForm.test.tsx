@@ -18,75 +18,75 @@ function setup(over: Partial<Parameters<typeof UnlockForm>[0]> = {}) {
 describe('UnlockForm', () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it('срок по умолчанию подгоняется под политику', () => {
+  it('the default period is fitted to the policy', () => {
     expect(pickRetention([0, 1, 3, 7, 14, 30], 7)).toBe(7);
     expect(pickRetention([0, 1, 3], 7)).toBe(3);
     expect(pickRetention([0], 7)).toBe(0);
     expect(pickRetention([14, 30], 7)).toBe(14);
   });
 
-  it('пустой пароль не уходит на сервер', async () => {
+  it('an empty password is not sent to the server', async () => {
     const spy = vi.spyOn(api, 'unlock');
     const { user } = setup();
-    await user.click(screen.getByRole('button', { name: 'Разблокировать' }));
-    expect(screen.getByText('Введите пароль от хранилища', { selector: 'p' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Unlock' }));
+    expect(screen.getByText('Enter the vault password', { selector: 'p' })).toBeInTheDocument();
     expect(spy).not.toHaveBeenCalled();
   });
 
-  it('пароль уходит с адресом, почтой и сроком, поле очищается после ответа в любом случае', async () => {
-    const spy = vi.spyOn(api, 'unlock').mockRejectedValue(new ApiError(422, 'invalid_credentials', 'Неверный мастер-пароль или код подтверждения'));
+  it('the password goes with the address, email and period; the field is cleared after any answer', async () => {
+    const spy = vi.spyOn(api, 'unlock').mockRejectedValue(new ApiError(422, 'invalid_credentials', 'Wrong vault password or verification code'));
     const { user } = setup();
-    const field = screen.getByLabelText('Пароль от хранилища');
+    const field = screen.getByLabelText('Vault password');
     expect(field).toHaveAttribute('type', 'password');
     expect(field).toHaveAttribute('autocomplete', 'new-password');
     await user.type(field, 'hunter2{Enter}');
-    await waitFor(() => expect(screen.getByText('Неверный мастер-пароль или код подтверждения')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('Wrong vault password or verification code')).toBeInTheDocument());
     expect(spy).toHaveBeenCalledWith({ server: 'https://vault.example.com', email: 'user@example.com', password: 'hunter2', retention_days: 7 });
     expect(field).toHaveValue('');
-    // пароля нет в разметке и в текстовых узлах
+    // the password is not in the markup or in the text nodes
     expect(document.body.innerHTML).not.toContain('hunter2');
   });
 
-  it('двойной Enter отправляет один запрос', async () => {
+  it('a double Enter sends one request', async () => {
     let release: (v: unknown) => void = () => {};
     const spy = vi.spyOn(api, 'unlock').mockImplementation(() => new Promise((r) => (release = r)) as never);
     const { user } = setup();
-    await user.type(screen.getByLabelText('Пароль от хранилища'), 'pw{Enter}');
+    await user.type(screen.getByLabelText('Vault password'), 'pw{Enter}');
     await user.keyboard('{Enter}');
-    await user.click(screen.getByRole('button', { name: /Разблокировать/ }));
+    await user.click(screen.getByRole('button', { name: /Unlock/ }));
     expect(spy).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole('button', { name: /Разблокировать/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Unlock/ })).toBeDisabled();
     release({ result: 'unlocked', warning: null, status: STATUS });
   });
 
-  it('2FA: пароль не спрашивают повторно, код уходит без пароля, успех сообщается наружу с предупреждением', async () => {
+  it('two-factor: the password is not asked again, the code goes without it, success is reported with the warning', async () => {
     const spy = vi
       .spyOn(api, 'unlock')
-      .mockResolvedValueOnce({ result: 'twofactor_required', providers: ['authenticator'], attempt: 1, retry: false, message: 'Введите код подтверждения' })
-      .mockResolvedValueOnce({ result: 'unlocked', warning: 'Не удалось сохранить ключ на диск', status: STATUS });
+      .mockResolvedValueOnce({ result: 'twofactor_required', providers: ['authenticator'], attempt: 1, retry: false, message: 'Enter the verification code' })
+      .mockResolvedValueOnce({ result: 'unlocked', warning: 'Could not save the sign-in to disk', status: STATUS });
     const { user, onUnlocked } = setup();
-    await user.type(screen.getByLabelText('Пароль от хранилища'), 'pw{Enter}');
-    expect(await screen.findByRole('heading', { name: 'Код подтверждения' })).toBeInTheDocument();
-    expect(screen.queryByLabelText('Пароль от хранилища')).toBeNull();
-    await user.type(screen.getByLabelText('Код', { exact: true }), '123 456{Enter}');
-    await waitFor(() => expect(onUnlocked).toHaveBeenCalledWith({ status: STATUS, warning: 'Не удалось сохранить ключ на диск' }));
+    await user.type(screen.getByLabelText('Vault password'), 'pw{Enter}');
+    expect(await screen.findByRole('heading', { name: 'Verification code' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('Vault password')).toBeNull();
+    await user.type(screen.getByLabelText('Code', { exact: true }), '123 456{Enter}');
+    await waitFor(() => expect(onUnlocked).toHaveBeenCalledWith({ status: STATUS, warning: 'Could not save the sign-in to disk' }));
     expect(spy).toHaveBeenNthCalledWith(2, { twofactor: { provider: 'authenticator', code: '123456' } });
   });
 
-  it('2FA по почте: сначала отправка кода', async () => {
-    vi.spyOn(api, 'unlock').mockResolvedValueOnce({ result: 'twofactor_required', providers: ['email'], attempt: 1, retry: false, message: 'Введите код подтверждения' });
+  it('two-factor by email: the code is sent first', async () => {
+    vi.spyOn(api, 'unlock').mockResolvedValueOnce({ result: 'twofactor_required', providers: ['email'], attempt: 1, retry: false, message: 'Enter the verification code' });
     const send = vi.spyOn(api, 'sendEmailCode').mockResolvedValue({ result: 'sent' });
     const { user } = setup();
-    await user.type(screen.getByLabelText('Пароль от хранилища'), 'pw{Enter}');
-    await user.click(await screen.findByRole('button', { name: 'Отправить код на почту' }));
+    await user.type(screen.getByLabelText('Vault password'), 'pw{Enter}');
+    await user.click(await screen.findByRole('button', { name: 'Send code by email' }));
     expect(send).toHaveBeenCalledTimes(1);
-    expect(await screen.findByText('Код отправлен. Проверьте почту.')).toBeInTheDocument();
+    expect(await screen.findByText('Code sent. Check your email.')).toBeInTheDocument();
   });
 
-  it('ошибка поля сервера показывается общим сообщением', async () => {
-    vi.spyOn(api, 'unlock').mockRejectedValue(new ApiError(400, 'invalid_field', 'Адрес сервера записан неверно', 'server'));
+  it('a server field error is shown as a general message', async () => {
+    vi.spyOn(api, 'unlock').mockRejectedValue(new ApiError(400, 'invalid_field', 'The server address is not valid', 'server'));
     const { user } = setup();
-    await user.type(screen.getByLabelText('Пароль от хранилища'), 'pw{Enter}');
-    expect(await screen.findByText('Адрес сервера записан неверно')).toBeInTheDocument();
+    await user.type(screen.getByLabelText('Vault password'), 'pw{Enter}');
+    expect(await screen.findByText('The server address is not valid')).toBeInTheDocument();
   });
 });

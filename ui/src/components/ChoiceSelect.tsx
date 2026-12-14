@@ -5,7 +5,7 @@ export interface Choice {
   label: string;
 }
 
-/** Выбор из списка (ненативный Select кита) с подписью для скринридеров. */
+/** A choice from a list (the non-native Select of the kit) with a label for screen readers. */
 export function ChoiceSelect({
   id,
   value,
