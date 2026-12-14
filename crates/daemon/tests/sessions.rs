@@ -97,7 +97,13 @@ async fn the_same_call_in_the_console_session_opens_the_window() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_open_window_serves_a_daemon_in_another_session() {
-    let e = Env::new(away()).await;
+    // the daemon cannot ask the person on a screen, so only the administrator's policy lets the answer through
+    let e = Env::new(Opts {
+        console: Some(false),
+        policy_json: Some(r#"{"user_verification": "off"}"#.into()),
+        ..Opts::default()
+    })
+    .await;
     let w = e.web_login().await;
     e.unlock(&w, 7).await;
     let c = e.client();

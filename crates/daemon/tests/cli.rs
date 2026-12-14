@@ -871,7 +871,12 @@ async fn a_locked_vault_on_a_machine_without_a_screen_opens_no_browser_and_tells
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_request_without_a_viewer_on_a_machine_without_a_screen_tells_the_agent_to_ask_for_watch()
 {
-    let (e, c) = unlocked(Opts::default()).await;
+    // a machine without a screen answers its requests only with the administrator's policy (docs/user-verification.md)
+    let (e, c) = unlocked(Opts {
+        policy_json: Some(r#"{"user_verification": "off"}"#.into()),
+        ..Opts::default()
+    })
+    .await;
     // the window that logged in a moment ago is not open any more
     e.clock.advance(Duration::from_secs(60));
     set_headless(&c, "true").await;
