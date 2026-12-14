@@ -4,6 +4,7 @@
 |---|---|
 | [user-guide.md](user-guide.md) | Getting started for end users: install, connect the vault, connect agents, answer requests, troubleshooting, headless servers. |
 | [install.md](install.md) | Per-user installation, agent connection, updates and uninstall in detail. |
+| [unattended-mode.md](unattended-mode.md) | The unattended mode (`approval_mode = allow_all`): what it removes and keeps, who may switch it, the end of a timed mode, the audit marker. |
 | [cli.md](cli.md) | Terminal commands for machines without a screen: `unlock`, `watch`, `approve`, `send`, `receive` and others. |
 | [ui.md](ui.md) | Design and behaviour of the management window (React app embedded in the daemon). |
 | [ui-glossary.md](ui-glossary.md) | Glossary of interface terms (English term first, the Russian term, usage rules). |
