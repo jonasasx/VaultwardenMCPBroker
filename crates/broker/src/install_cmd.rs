@@ -8,13 +8,14 @@ use installer::lifecycle::{self, Report, SetupOpts, UninstallOpts};
 
 use super::{Spec, flag_bool, parse_flags, usage};
 
-const SETUP_FLAGS: [Spec; 6] = [
+const SETUP_FLAGS: [Spec; 7] = [
     ("no-open", true),
     ("no-agents", true),
     ("dry-run", true),
     ("data-dir", false),
     ("approval-mode", false),
     ("for", false),
+    ("update-policy", false),
 ];
 const UPDATE_FLAGS: [Spec; 13] = [
     ("from", false),
@@ -101,24 +102,46 @@ pub(crate) async fn setup(args: &[String], have_console: bool, wizard: bool) -> 
     if m.contains_key("for") && !m.contains_key("approval-mode") {
         return bad_flags(have_console, &i18n::t!("cli.args.forNeedsMode"));
     }
-    if let Some(mode) = m.get("approval-mode")
-        && !opts.dry_run
-    {
+    // what is written before anything starts is the person's decision: a setting that weakens the protection
+    // (the unattended mode, installing updates by itself) is confirmed on the screen by the operating system
+    // (docs/user-verification.md), not by a phrase that this process could have typed for itself
+    if (m.contains_key("approval-mode") || m.contains_key("update-policy")) && !opts.dry_run {
         let mut term = cli::StdTerm::new();
         let paths = daemon::Paths::new(cfg.data.dir.clone());
         let chain = daemon::sys::parent_chain(std::process::id(), 10);
         let skip = daemon::DEV_ENV && std::env::var_os("VW_MCP_BROKER_SKIP_AGENT_CHECK").is_some();
-        let code = cli::commands::install_approval_mode(
-            &mut term,
-            &chain,
-            skip,
-            &paths,
-            &daemon::paths::policy_path(),
-            mode,
-            m.get("for").map_or("", String::as_str),
-        );
-        if code != 0 {
-            return code;
+        let policy_file = daemon::paths::policy_path();
+        let verifier = daemon::verify::standalone(&policy_file, &cfg.data.dir);
+        if let Some(mode) = m.get("approval-mode") {
+            let code = cli::commands::install_approval_mode(
+                &mut term,
+                &chain,
+                skip,
+                &verifier,
+                &paths,
+                &policy_file,
+                mode,
+                m.get("for").map_or("", String::as_str),
+            )
+            .await;
+            if code != 0 {
+                return code;
+            }
+        }
+        if let Some(policy) = m.get("update-policy") {
+            let code = cli::commands::install_update_policy(
+                &mut term,
+                &chain,
+                skip,
+                &verifier,
+                &paths,
+                &policy_file,
+                policy,
+            )
+            .await;
+            if code != 0 {
+                return code;
+            }
         }
     }
     let rep = lifecycle::setup(&cfg, &opts).await;
@@ -423,6 +446,17 @@ async fn update_from(
             return 1;
         }
     };
+    // a hash that the caller typed says nothing about who made the file: whoever can run this command can type the
+    // hash of a file of his own. Only a signed manifest stands for the release key; a typed hash needs the person
+    // on the screen (docs/user-verification.md)
+    if manifest_version.is_none() {
+        let mut term = cli::StdTerm::new();
+        let policy_file = daemon::paths::policy_path();
+        let verifier = daemon::verify::standalone(&policy_file, &cfg.data.dir);
+        if let Err(code) = cli::commands::confirm_program_change(&mut term, &verifier).await {
+            return code;
+        }
+    }
     let source = m.get("source").map_or("manual", String::as_str);
     let mut opts = setup_opts(m, source, m.contains_key("source"));
     opts.source = Some(PathBuf::from(from));

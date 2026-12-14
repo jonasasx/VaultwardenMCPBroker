@@ -71,7 +71,7 @@ async fn control(
             let view = body.get("view").and_then(Value::as_str).unwrap_or("status");
             reply(
                 StatusCode::OK,
-                &json!({"url": ctl.daemon_app.window.login_url(view)}),
+                &json!({"url": ctl.daemon_app.window.login_url(view).unwrap_or_default()}),
             )
         }
         (&Method::GET, "/state") => {
@@ -230,7 +230,7 @@ async fn main() {
         q.notify_one();
     });
 
-    let first_login = daemon.app.window.login_url("status");
+    let first_login = daemon.app.window.login_url("status").unwrap_or_default();
     println!(
         "{}",
         json!({

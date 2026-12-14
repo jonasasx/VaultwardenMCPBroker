@@ -3,7 +3,7 @@
 //! What it takes away is the question. It does not touch the locked vault, a record that is not found, the host
 //! binding of a record that has URIs, the scrubbing of the output or the audit trail (the gate marks every call it
 //! lets through `allowed_auto`). Only a person turns it on: the window (a risk dialog, a one-time code, a session
-//! that no agent opened) and the terminal (`settings set approval_mode allow_all`, a typed phrase, no agent among
+//! that no agent opened) and the terminal (`settings set approval_mode allow_all`, the verification of the person, no agent among
 //! the parents) are the two ways, and neither is open to an agent (docs/daemon.md, "Unattended mode").
 //!
 //! The end of a timed mode is checked on every use, not by a timer: it holds across a restart (the end is in the

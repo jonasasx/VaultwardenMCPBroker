@@ -664,6 +664,8 @@ dependencies = [
  "tokio",
  "tracing",
  "vwclient",
+ "windows",
+ "windows-future",
  "windows-sys 0.61.2",
  "zeroize",
 ]

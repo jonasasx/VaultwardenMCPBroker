@@ -18,6 +18,7 @@ use crate::paths::Paths;
 use crate::settings::{DecisionsFileStore, Policy, SettingsStore};
 use crate::updates::Updater;
 use crate::vault::Vault;
+use crate::verify::Verifier;
 use crate::window::Window;
 
 /// A connected IPC client, as shown in the window.
@@ -81,6 +82,14 @@ impl RateLimiter {
         h.push_back(now);
         Ok(())
     }
+
+    /// Takes the latest counted attempt back: it ended well and is no reason to hold the next one off.
+    pub fn refund(&self) {
+        self.hits
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop_back();
+    }
 }
 
 /// Everything the IPC server and the window need.
@@ -107,6 +116,9 @@ pub struct App {
     pub gate: Gate,
     /// The unattended mode.
     pub allow_all: Arc<AllowAll>,
+    /// The user verification: what the person must answer on the screen before key material leaves or the
+    /// protection is weakened (docs/user-verification.md).
+    pub verifier: Arc<Verifier>,
     /// Only a client running this image may use the IPC (`None`: no check, tests only).
     pub allowed_image: Option<PathBuf>,
     /// Limits `POST /api/unlock`.
@@ -154,6 +166,7 @@ impl App {
         window: Arc<Window>,
         gate: Gate,
         allow_all: Arc<AllowAll>,
+        verifier: Arc<Verifier>,
         allowed_image: Option<PathBuf>,
     ) -> App {
         let started = clock.now();
@@ -169,6 +182,7 @@ impl App {
             window,
             gate,
             allow_all,
+            verifier,
             allowed_image,
             unlock_limiter: RateLimiter::new(5, Duration::from_secs(60)),
             check_limiter: RateLimiter::new(12, Duration::from_secs(60)),

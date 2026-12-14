@@ -134,12 +134,11 @@
   "cli.settings.desc.idle_lock_minutes": "verrouiller après N minutes sans utilisation (0 : désactivé)",
   "cli.settings.desc.approval_mode": "ask (une personne répond aux demandes) ou allow_all (sans surveillance : aucune question) ; pour une durée limitée, ajoutez --for 1h, 24h ou 7d",
   "cli.settings.desc.headless": "machine sans écran : auto, true ou false",
-  "cli.settings.desc.update_policy": "mises à jour : auto (installation automatique), notify (prévenir seulement), off (ne pas vérifier)",
+  "cli.settings.desc.update_policy": "mises à jour : notify (seulement prévenir, par défaut), auto (installer seul), off (ne pas vérifier)",
   "cli.settings.desc.language": "langue des textes : auto (suivre le système) ou l’une de {languages}",
   "cli.settings.headlessNow": "Cette machine fonctionne actuellement sans écran.",
   "cli.settings.changed": "Paramètre {key} modifié.",
   "cli.settings.protectionWeakened": "La protection sera affaiblie.",
-  "cli.settings.confirmPhrase": "Pour confirmer, saisissez la phrase : {phrase}",
   "cli.settings.allowAllUntil": "Le mode sans surveillance prend fin {time}.",
   "cli.setup.approvalAsk": "Mode d’approbation : ask (vous répondez à chaque demande).",
   "cli.setup.daemonRunning": "Le broker est déjà lancé : changez le mode avec `vaultwarden-mcp-broker settings set approval_mode …`.",
@@ -255,5 +254,14 @@
   "cli.transfer.lockedHere": "Le coffre est verrouillé sur cet ordinateur : rien à envoyer. Exécutez d’abord `vaultwarden-mcp-broker unlock`.",
   "cli.transfer.sshStart": "Impossible de lancer {program} : {reason}. Installez un client OpenSSH.",
   "cli.transfer.ioNotFound": "programme introuvable",
-  "cli.transfer.ioFailed": "échec du lancement"
+  "cli.transfer.ioFailed": "échec du lancement",
+
+  "cli.verify.system": "Confirmez sur l’écran de cet ordinateur : le système vous demandera votre code PIN, votre empreinte ou votre mot de passe…",
+  "cli.verify.typeCode": "Une boîte de dialogue avec un code est ouverte sur l’écran de cet ordinateur. Saisissez le code :",
+  "cli.settings.weakenQuestion": "Faire ce changement malgré tout ?",
+  "cli.setup.updatePolicySet": "Mises à jour : {policy}.",
+  "cli.status.verifySystem": "Confirmations : le système vous interroge à l’écran (code PIN, empreinte ou mot de passe).",
+  "cli.status.verifyChallenge": "Confirmations : une boîte de dialogue avec un code à l’écran, le code se saisit ici.",
+  "cli.status.verifyUnavailable": "Confirmations : indisponibles ici (pas d’écran ou autre session). L’envoi de la connexion, l’affaiblissement de la protection et les réponses aux demandes sont refusés.",
+  "cli.status.verifyOff": "Confirmations : désactivées par l’administrateur (policy.json)."
 }

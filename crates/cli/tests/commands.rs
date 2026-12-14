@@ -12,7 +12,9 @@ use cli::fake::{FakeIo, FakeTerm};
 use cli::unlock::UnlockOpts;
 use cli::{EXIT_FAIL, EXIT_HUMAN, EXIT_OK, EXIT_USAGE};
 use common::{Env, Opts};
+use daemon::clock::SystemClock;
 use daemon::sys::ProcInfo;
+use daemon::verify::{Mode, Outcome, Scripted, Verifier};
 use daemon::{ClientConfig, DaemonClient};
 use serde_json::{Value, json};
 
@@ -1009,11 +1011,20 @@ async fn settings_show_and_change() {
         io.output()
     );
     assert_eq!(e.app().settings.get().idle_lock_minutes, 20);
+    // declaring that the machine has no screen is a weakening: the risk is read, then the system asks
+    io.type_line("y");
     assert_eq!(
         cli::commands::settings(&c, &mut term, &set("headless", "true")).await,
         EXIT_OK
     );
     assert!(e.app().window.is_headless());
+    assert!(
+        e.verifier
+            .prompts()
+            .last()
+            .unwrap()
+            .contains("without a screen")
+    );
     assert_eq!(
         cli::commands::settings(&c, &mut term, &set("headless", "auto")).await,
         EXIT_OK
@@ -1055,7 +1066,7 @@ async fn settings_show_and_change() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn the_unattended_mode_is_switched_on_with_the_phrase_and_a_duration_and_shows_in_the_status()
+async fn the_unattended_mode_is_switched_on_after_the_risk_and_the_system_and_shows_in_the_status()
 {
     let e = unlocked(Opts::default()).await;
     let c = client(&e);
@@ -1072,21 +1083,31 @@ async fn the_unattended_mode_is_switched_on_with_the_phrase_and_a_duration_and_s
         EXIT_OK
     );
     assert_eq!(io.output(), "ask\n");
-    // a wrong phrase: nothing changes; the risk text is shown
+    // the person does not want it after reading the risk: nothing changes, the system is not asked
     io.clear();
-    io.type_line("sure");
+    io.type_line("n");
     assert_eq!(
         cli::commands::settings(&c, &mut term, &on("1h")).await,
         EXIT_FAIL
     );
     let s = io.screen();
-    assert!(
-        s.contains("type the phrase: turn on unattended mode"),
-        "{s}"
-    );
+    assert!(s.contains("Make this change anyway?"), "{s}");
     assert!(s.contains("prompt injection"), "{s}");
+    assert!(!s.contains("type the phrase"), "no phrase any more: {s}");
     assert_eq!(e.app().settings.get().approval_mode.as_str(), "ask");
-    // a duration that does not exist is a usage error before the phrase
+    assert!(e.verifier.prompts().is_empty());
+    // the person wants it, the system says no: nothing changes
+    io.clear();
+    io.type_line("y");
+    e.verifier.set_outcome(daemon::verify::Outcome::Denied);
+    assert_eq!(
+        cli::commands::settings(&c, &mut term, &on("1h")).await,
+        EXIT_FAIL
+    );
+    assert!(io.screen().contains("declined"), "{}", io.screen());
+    assert_eq!(e.app().settings.get().approval_mode.as_str(), "ask");
+    e.verifier.set_outcome(daemon::verify::Outcome::Granted);
+    // a duration that does not exist is a usage error before the question
     io.clear();
     assert_eq!(
         cli::commands::settings(&c, &mut term, &on("3h")).await,
@@ -1097,12 +1118,18 @@ async fn the_unattended_mode_is_switched_on_with_the_phrase_and_a_duration_and_s
         "{}",
         io.errors()
     );
-    // the right phrase, for one hour
+    // yes and yes, for one hour; the terminal tells that the system is asking
     io.clear();
-    io.type_line("turn on unattended mode");
+    io.type_line("y");
     assert_eq!(
         cli::commands::settings(&c, &mut term, &on("1h")).await,
         EXIT_OK
+    );
+    assert!(
+        io.output()
+            .contains("Confirm on the screen of this computer"),
+        "{}",
+        io.output()
     );
     let s = e.app().settings.get();
     assert_eq!(s.approval_mode.as_str(), "allow_all");
@@ -1128,7 +1155,7 @@ async fn the_unattended_mode_is_switched_on_with_the_phrase_and_a_duration_and_s
     );
     // no end at all says how to turn it off
     io.clear();
-    io.type_line("turn on unattended mode");
+    io.type_line("y");
     assert_eq!(
         cli::commands::settings(
             &c,
@@ -1147,7 +1174,7 @@ async fn the_unattended_mode_is_switched_on_with_the_phrase_and_a_duration_and_s
         "{}",
         io.output()
     );
-    // turning it off needs no phrase
+    // turning it off asks nothing
     io.clear();
     assert_eq!(
         cli::commands::settings(
@@ -1171,13 +1198,13 @@ async fn the_unattended_mode_is_switched_on_with_the_phrase_and_a_duration_and_s
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn weakening_the_protection_asks_to_type_the_phrase_that_names_the_risk() {
+async fn weakening_the_protection_names_the_risk_asks_and_the_system_decides() {
     let e = unlocked(Opts::default()).await;
     let c = client(&e);
     let (mut term, io) = FakeTerm::new();
     let set = |k: &str, v: &str| SettingsCmd::Set(k.into(), v.into());
-    // a wrong phrase: nothing changes
-    io.type_line("yes, turn it off");
+    // the person says no after reading the risk: nothing changes and the system is not asked
+    io.type_line("n");
     assert_eq!(
         cli::commands::settings(&c, &mut term, &set("ask_on_first_use", "false")).await,
         EXIT_FAIL
@@ -1188,12 +1215,31 @@ async fn weakening_the_protection_asks_to_type_the_phrase_that_names_the_risk() 
         s.contains("without asking you"),
         "the risk is explained: {s}"
     );
-    assert!(s.contains("type the phrase: turn off confirmations"), "{s}");
-    assert!(s.contains("The phrase did not match"), "{s}");
+    assert!(s.contains("Make this change anyway?"), "{s}");
+    assert!(
+        !s.contains("phrase"),
+        "the terminal types no phrase any more: {s}"
+    );
     assert!(e.app().settings.get().ask_on_first_use);
-    // the right phrase
+    assert!(e.verifier.prompts().is_empty());
+    // yes, and the system says no
     io.clear();
-    io.type_line("turn off confirmations");
+    io.type_line("y");
+    e.verifier.set_outcome(daemon::verify::Outcome::Denied);
+    assert_eq!(
+        cli::commands::settings(&c, &mut term, &set("ask_on_first_use", "false")).await,
+        EXIT_FAIL
+    );
+    assert!(
+        io.screen().contains("The confirmation was declined"),
+        "{}",
+        io.screen()
+    );
+    assert!(e.app().settings.get().ask_on_first_use);
+    // yes, and the system says yes
+    io.clear();
+    io.type_line("y");
+    e.verifier.set_outcome(daemon::verify::Outcome::Granted);
     assert_eq!(
         cli::commands::settings(&c, &mut term, &set("ask_on_first_use", "false")).await,
         EXIT_OK
@@ -1208,21 +1254,21 @@ async fn weakening_the_protection_asks_to_type_the_phrase_that_names_the_risk() 
         "{}",
         io.output()
     );
-    // the other protection has its own phrase
-    io.clear();
-    io.type_line("turn off confirmations");
-    assert_eq!(
-        cli::commands::settings(&c, &mut term, &set("bind_host", "false")).await,
-        EXIT_FAIL
+    assert!(
+        io.output()
+            .contains("Confirmations: the system asks you on the screen"),
+        "the status says how the person is asked: {}",
+        io.output()
     );
-    assert!(e.app().settings.get().bind_host);
-    io.type_line("turn off address binding");
+    // the other protection
+    io.clear();
+    io.type_line("y");
     assert_eq!(
         cli::commands::settings(&c, &mut term, &set("bind_host", "false")).await,
         EXIT_OK
     );
     assert!(!e.app().settings.get().bind_host);
-    // an end of input while the phrase is asked is no consent
+    // an end of input while the question is asked is no consent
     io.clear();
     assert_eq!(
         cli::commands::settings(&c, &mut term, &set("ask_on_first_use", "true")).await,
@@ -1234,6 +1280,35 @@ async fn weakening_the_protection_asks_to_type_the_phrase_that_names_the_risk() 
         EXIT_FAIL
     );
     assert!(e.app().settings.get().ask_on_first_use);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_dialog_with_a_code_is_typed_back_at_the_terminal_and_the_code_is_never_printed() {
+    let e = unlocked(Opts::default()).await;
+    let c = client(&e);
+    let (mut term, io) = FakeTerm::new();
+    // the screen shows a code; the person reads it and types it at the terminal
+    e.verifier.set_mode(Some(daemon::verify::Mode::Challenge));
+    let typed = io.clone();
+    e.verifier.set_on_show(move |code| typed.type_line(code));
+    io.type_line("y");
+    let set = |k: &str, v: &str| SettingsCmd::Set(k.into(), v.into());
+    assert_eq!(
+        cli::commands::settings(&c, &mut term, &set("bind_host", "false")).await,
+        EXIT_OK
+    );
+    assert!(!e.app().settings.get().bind_host);
+    let code = e.verifier.shown()[0].1.clone();
+    assert!(
+        io.output().contains("Type the code from it"),
+        "{}",
+        io.output()
+    );
+    assert!(
+        !io.screen().contains(&code),
+        "the terminal never prints the code: {}",
+        io.screen()
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1259,9 +1334,20 @@ async fn the_server_is_changed_only_while_locked_and_after_a_yes() {
         io.output()
     );
     assert_eq!(e.app().settings.get().server, e.fake.srv.url);
+    // the address first, then what it costs (the password goes there), then the system asks
+    io.type_line("y");
     io.type_line("y");
     assert_eq!(cli::commands::settings(&c, &mut term, &cmd).await, EXIT_OK);
     assert_eq!(e.app().settings.get().server, "https://new.example.test");
+    assert!(
+        e.verifier
+            .prompts()
+            .last()
+            .unwrap()
+            .contains("another server"),
+        "{:?}",
+        e.verifier.prompts()
+    );
 }
 
 // ---------------------------------------------------------------- status
@@ -1339,10 +1425,14 @@ async fn status_tells_the_key_the_mode_the_viewers_and_the_warnings() {
     );
 }
 
-// ---------------------------------------------------------------- install-time approval mode
+// ---------------------------------------------------------------- install-time settings
+
+fn verifier_of(b: &Arc<Scripted>) -> Verifier {
+    Verifier::new(b.clone(), Arc::new(SystemClock), false)
+}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn setup_sets_the_approval_mode_with_the_phrase_and_the_daemon_that_starts_next_reads_it_as_its_own()
+async fn setup_sets_the_approval_mode_only_after_the_system_asked_the_person_and_the_daemon_that_starts_next_reads_it_as_its_own()
  {
     let mut e = Env::new(Opts::default()).await;
     e.stop().await;
@@ -1351,20 +1441,24 @@ async fn setup_sets_the_approval_mode_with_the_phrase_and_the_daemon_that_starts
     let no_chain: Vec<ProcInfo> = vec![proc("bash.exe")];
     let agent_chain: Vec<ProcInfo> = vec![proc("node.exe"), proc("claude.exe")];
     let mode_now = |e: &Env| e.app().settings.get().approval_mode.as_str();
+    let yes = Arc::new(Scripted::new(Some(Mode::System), Outcome::Granted));
+    let verifier = verifier_of(&yes);
 
-    // an agent among the parents, or a pipe: refused, nothing is written
+    // an agent among the parents, or a pipe: refused before anything is asked, nothing is written
     let (mut term, io) = FakeTerm::new();
-    io.type_line("turn on unattended mode");
+    io.type_line("y");
     assert_eq!(
         cli::commands::install_approval_mode(
             &mut term,
             &agent_chain,
             false,
+            &verifier,
             &paths,
             &policy,
             "allow_all",
             "1h"
-        ),
+        )
+        .await,
         EXIT_HUMAN
     );
     let (mut pipe, io_pipe) = FakeTerm::with(true, false, 80, false);
@@ -1373,15 +1467,18 @@ async fn setup_sets_the_approval_mode_with_the_phrase_and_the_daemon_that_starts
             &mut pipe,
             &no_chain,
             false,
+            &verifier,
             &paths,
             &policy,
             "allow_all",
             "1h"
-        ),
+        )
+        .await,
         EXIT_HUMAN
     );
     assert!(io_pipe.errors().starts_with(HUMAN_TEXT));
     assert!(!paths.settings().exists(), "nothing written");
+    assert!(yes.prompts().is_empty(), "the system was not asked");
     // wrong values are usage errors
     let (mut t, io) = FakeTerm::new();
     assert_eq!(
@@ -1389,11 +1486,13 @@ async fn setup_sets_the_approval_mode_with_the_phrase_and_the_daemon_that_starts
             &mut t,
             &no_chain,
             false,
+            &verifier,
             &paths,
             &policy,
             "sometimes",
             ""
-        ),
+        )
+        .await,
         EXIT_USAGE
     );
     assert_eq!(
@@ -1401,53 +1500,103 @@ async fn setup_sets_the_approval_mode_with_the_phrase_and_the_daemon_that_starts
             &mut t,
             &no_chain,
             false,
+            &verifier,
             &paths,
             &policy,
             "allow_all",
             "3h"
-        ),
+        )
+        .await,
         EXIT_USAGE
     );
-    // a wrong phrase: nothing is written
-    io.type_line("sure");
+    // the person does not want it: nothing is written and the system is not asked
+    io.type_line("n");
     assert_eq!(
         cli::commands::install_approval_mode(
             &mut t,
             &no_chain,
             false,
+            &verifier,
             &paths,
             &policy,
             "allow_all",
             "24h"
-        ),
+        )
+        .await,
         EXIT_FAIL
     );
-    assert!(
-        io.screen()
-            .contains("type the phrase: turn on unattended mode"),
-        "{}",
-        io.screen()
-    );
     assert!(!paths.settings().exists());
-    // the right phrase
-    io.clear();
-    io.type_line("turn on unattended mode");
+    assert!(yes.prompts().is_empty());
+    // the person says yes, the system says no: nothing is written
+    let no = Arc::new(Scripted::new(Some(Mode::System), Outcome::Denied));
+    io.type_line("y");
     assert_eq!(
         cli::commands::install_approval_mode(
             &mut t,
             &no_chain,
             false,
+            &verifier_of(&no),
             &paths,
             &policy,
             "allow_all",
             "24h"
-        ),
+        )
+        .await,
+        EXIT_FAIL
+    );
+    assert!(io.errors().contains("declined"), "{}", io.errors());
+    assert_eq!(no.prompts().len(), 1);
+    assert!(
+        !paths.settings().exists(),
+        "a refused verification writes nothing"
+    );
+    // nothing can ask the person (no screen): fail closed, with the way out for an administrator
+    let none = Arc::new(Scripted::new(None, Outcome::Granted));
+    io.clear();
+    io.type_line("y");
+    assert_eq!(
+        cli::commands::install_approval_mode(
+            &mut t,
+            &no_chain,
+            false,
+            &verifier_of(&none),
+            &paths,
+            &policy,
+            "allow_all",
+            "24h"
+        )
+        .await,
+        EXIT_FAIL
+    );
+    assert!(io.errors().contains("policy.json"), "{}", io.errors());
+    assert!(!paths.settings().exists());
+    // the person says yes and the system says yes
+    io.clear();
+    io.type_line("y");
+    assert_eq!(
+        cli::commands::install_approval_mode(
+            &mut t,
+            &no_chain,
+            false,
+            &verifier,
+            &paths,
+            &policy,
+            "allow_all",
+            "24h"
+        )
+        .await,
         EXIT_OK
     );
     assert!(
         io.output().contains("Unattended mode is on"),
         "{}",
         io.output()
+    );
+    assert_eq!(yes.prompts().len(), 1);
+    assert!(
+        yes.prompts()[0].contains("unattended mode"),
+        "{:?}",
+        yes.prompts()
     );
     // the daemon that starts next takes the file as genuine: the mode is on, with an end, and no notice
     e.start().await;
@@ -1462,41 +1611,65 @@ async fn setup_sets_the_approval_mode_with_the_phrase_and_the_daemon_that_starts
     // a daemon is running: the mode is changed through it, not under it
     io.clear();
     assert_eq!(
-        cli::commands::install_approval_mode(&mut t, &no_chain, false, &paths, &policy, "ask", ""),
+        cli::commands::install_approval_mode(
+            &mut t, &no_chain, false, &verifier, &paths, &policy, "ask", ""
+        )
+        .await,
         EXIT_FAIL
     );
     assert!(io.errors().contains("already running"), "{}", io.errors());
-    // `ask` needs no terminal and no phrase; it ends a timed mode
+    // `ask` needs no terminal, no question and no verification; it ends a timed mode
     e.stop().await;
+    let prompts_before = yes.prompts().len();
     assert_eq!(
         cli::commands::install_approval_mode(
             &mut pipe,
             &agent_chain,
             false,
+            &verifier,
             &paths,
             &policy,
             "ask",
             ""
-        ),
+        )
+        .await,
         EXIT_OK
     );
+    assert_eq!(yes.prompts().len(), prompts_before);
     e.start().await;
     assert_eq!(mode_now(&e), "ask");
     assert!(e.app().settings.get().allow_all_until.is_none());
-    // the debug switch of the tests lets an agent chain through the check, not the missing terminal
+    // the debug switch of the tests lets an agent chain through the check of the parents, not the verification
     e.stop().await;
     let (mut t2, io2) = FakeTerm::new();
-    io2.type_line("turn on unattended mode");
+    io2.type_line("y");
     assert_eq!(
         cli::commands::install_approval_mode(
             &mut t2,
             &agent_chain,
             true,
+            &verifier_of(&no),
             &paths,
             &policy,
             "allow_all",
             ""
-        ),
+        )
+        .await,
+        EXIT_FAIL
+    );
+    io2.type_line("y");
+    assert_eq!(
+        cli::commands::install_approval_mode(
+            &mut t2,
+            &agent_chain,
+            true,
+            &verifier,
+            &paths,
+            &policy,
+            "allow_all",
+            ""
+        )
+        .await,
         EXIT_OK
     );
     e.start().await;
@@ -1509,4 +1682,179 @@ async fn setup_sets_the_approval_mode_with_the_phrase_and_the_daemon_that_starts
     e.restart().await;
     assert_eq!(mode_now(&e), "allow_all");
     assert!(e.app().tamper_notice().is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn setup_takes_a_code_from_the_dialog_when_the_system_has_nothing_to_ask_with() {
+    let mut e = Env::new(Opts::default()).await;
+    e.stop().await;
+    let paths = daemon::Paths::new(e.data_dir());
+    let policy = e.dir.join("policy.json");
+    let no_chain: Vec<ProcInfo> = vec![proc("bash.exe")];
+    let (mut t, io) = FakeTerm::new();
+    // the dialog shows a code; the person reads it and types it at the terminal
+    let typed = io.clone();
+    let dialog = Arc::new(
+        Scripted::new(Some(Mode::Challenge), Outcome::Denied).on_show(move |code| {
+            typed.type_line(code);
+        }),
+    );
+    io.type_line("y");
+    assert_eq!(
+        cli::commands::install_update_policy(
+            &mut t,
+            &no_chain,
+            false,
+            &verifier_of(&dialog),
+            &paths,
+            &policy,
+            "auto"
+        )
+        .await,
+        EXIT_OK
+    );
+    assert_eq!(dialog.shown().len(), 1);
+    assert!(
+        io.output().contains("code from it"),
+        "the terminal asked for the code: {}",
+        io.output()
+    );
+    assert!(
+        !io.screen().contains(&dialog.shown()[0].1),
+        "the code is not printed by the command: {}",
+        io.screen()
+    );
+    e.start().await;
+    assert_eq!(e.app().settings.get().update_policy.as_str(), "auto");
+    e.stop().await;
+    // wrong codes: nothing is written
+    let (mut t2, io2) = FakeTerm::new();
+    let typed2 = io2.clone();
+    let wrong = Arc::new(
+        Scripted::new(Some(Mode::Challenge), Outcome::Denied).on_show(move |code| {
+            typed2.type_line(if code == "000001" { "000002" } else { "000001" });
+        }),
+    );
+    io2.type_line("y");
+    io2.type_line("000003");
+    io2.type_line("000004");
+    assert_eq!(
+        cli::commands::install_update_policy(
+            &mut t2,
+            &no_chain,
+            false,
+            &verifier_of(&wrong),
+            &paths,
+            &policy,
+            "notify"
+        )
+        .await,
+        EXIT_OK,
+        "`notify` is not a weakening: it needs neither the question nor a code"
+    );
+    assert_eq!(wrong.shown().len(), 0);
+    io2.type_line("y");
+    io2.type_line("000003");
+    io2.type_line("000004");
+    assert_eq!(
+        cli::commands::install_update_policy(
+            &mut t2,
+            &no_chain,
+            false,
+            &verifier_of(&wrong),
+            &paths,
+            &policy,
+            "auto"
+        )
+        .await,
+        EXIT_FAIL
+    );
+    e.start().await;
+    assert_eq!(
+        e.app().settings.get().update_policy.as_str(),
+        "notify",
+        "wrong codes write nothing"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn setup_update_policy_auto_is_a_weakening_and_notify_is_not() {
+    let mut e = Env::new(Opts::default()).await;
+    e.stop().await;
+    let paths = daemon::Paths::new(e.data_dir());
+    let policy = e.dir.join("policy.json");
+    let no_chain: Vec<ProcInfo> = vec![proc("bash.exe")];
+    let agent_chain: Vec<ProcInfo> = vec![proc("node.exe"), proc("claude.exe")];
+    let yes = Arc::new(Scripted::new(Some(Mode::System), Outcome::Granted));
+    let (mut t, io) = FakeTerm::new();
+    // a wrong word is a usage error
+    assert_eq!(
+        cli::commands::install_update_policy(
+            &mut t,
+            &no_chain,
+            false,
+            &verifier_of(&yes),
+            &paths,
+            &policy,
+            "sometimes"
+        )
+        .await,
+        EXIT_USAGE
+    );
+    // `auto` from an agent's process: refused
+    assert_eq!(
+        cli::commands::install_update_policy(
+            &mut t,
+            &agent_chain,
+            false,
+            &verifier_of(&yes),
+            &paths,
+            &policy,
+            "auto"
+        )
+        .await,
+        EXIT_HUMAN
+    );
+    assert!(!paths.settings().exists());
+    // `auto` after the question and the system's yes
+    io.type_line("y");
+    assert_eq!(
+        cli::commands::install_update_policy(
+            &mut t,
+            &no_chain,
+            false,
+            &verifier_of(&yes),
+            &paths,
+            &policy,
+            "auto"
+        )
+        .await,
+        EXIT_OK
+    );
+    assert!(
+        yes.prompts()[0].contains("install updates automatically"),
+        "{:?}",
+        yes.prompts()
+    );
+    e.start().await;
+    assert_eq!(e.app().settings.get().update_policy.as_str(), "auto");
+    e.stop().await;
+    // `notify` and `off` need nothing: from a pipe, from an agent, without a verification
+    let (mut pipe, _) = FakeTerm::with(true, false, 80, false);
+    let refuse = Arc::new(Scripted::new(None, Outcome::Failed));
+    assert_eq!(
+        cli::commands::install_update_policy(
+            &mut pipe,
+            &agent_chain,
+            false,
+            &verifier_of(&refuse),
+            &paths,
+            &policy,
+            "notify"
+        )
+        .await,
+        EXIT_OK
+    );
+    e.start().await;
+    assert_eq!(e.app().settings.get().update_policy.as_str(), "notify");
 }

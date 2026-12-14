@@ -149,7 +149,10 @@ async fn the_window_shows_the_state_and_applies_under_the_conditions() {
     assert_eq!(v["current"], "0.1.1");
     assert_eq!(v["latest"], "0.2.0");
     assert_eq!(v["state"], "available");
-    assert_eq!(v["policy"], "auto");
+    assert_eq!(
+        v["policy"], "notify",
+        "the default is to tell, not to install"
+    );
     assert!(v["blocked"].is_null());
 
     // a request waits for an answer: no install, and the window is told why
@@ -241,14 +244,42 @@ async fn the_policy_is_a_setting_with_three_values() {
     let e = Env::new(Opts::default()).await;
     let w = e.web_login().await;
     let (_, v, _) = w.req("GET", "/api/settings", None).await;
-    assert_eq!(v["settings"]["update_policy"], "auto");
-    for p in ["notify", "off", "auto"] {
+    assert_eq!(
+        v["settings"]["update_policy"], "notify",
+        "a fresh installation tells about versions and installs none by itself"
+    );
+    for p in ["off", "notify", "auto"] {
+        let before = e.verifier.prompts().len();
         let (code, v, _) = w
             .req("PUT", "/api/settings", Some(json!({"update_policy": p})))
             .await;
         assert_eq!(code, 200, "{v}");
         assert_eq!(v["settings"]["update_policy"], p);
+        // `auto` and `off` are weakenings (code arrives unasked, or fixes stop arriving): the person is asked; `notify`
+        // is not
+        assert_eq!(
+            e.verifier.prompts().len() - before,
+            usize::from(p != "notify"),
+            "{p}"
+        );
     }
+    // `auto` is refused when the person says no, and stays what it was
+    set_policy(&e, daemon::settings::UpdatePolicy::Notify);
+    e.verifier.set_outcome(daemon::verify::Outcome::Denied);
+    let (code, v, _) = w
+        .req(
+            "PUT",
+            "/api/settings",
+            Some(json!({"update_policy": "auto"})),
+        )
+        .await;
+    assert_eq!(
+        (code, v["error"]["code"].as_str()),
+        (403, Some("verification_denied")),
+        "{v}"
+    );
+    assert_eq!(e.app().settings.get().update_policy.as_str(), "notify");
+    e.verifier.set_outcome(daemon::verify::Outcome::Granted);
     let (code, v, _) = w
         .req(
             "PUT",
@@ -271,7 +302,8 @@ async fn the_background_task_installs_under_auto_only_when_nothing_blocks() {
     let e = Env::new(Opts::default()).await;
     let t = timing();
 
-    // auto, a newer version, nothing in the way: checked and installed
+    // auto (an explicit choice: the default is `notify`), a newer version, nothing in the way: checked and installed
+    set_policy(&e, daemon::settings::UpdatePolicy::Auto);
     let fake = FakeUpdater::new(status(UpdateState::UpToDate));
     *fake.check_to.lock().unwrap() = Some(status(UpdateState::Available));
     e.app().set_updater(fake.clone());
@@ -292,12 +324,23 @@ async fn the_background_task_respects_the_policy_the_hold_and_the_conditions() {
     fake.st.lock().unwrap().checked_unix = Some(daemon::clock::unix_secs(e.clock_now()));
     e.app().set_updater(fake.clone());
 
-    // notify: the user decides
-    set_policy(&e, UpdatePolicy::Notify);
+    // notify (the default): the user decides, a forced update included: it is shown and never installed behind his back
+    assert_eq!(e.app().settings.get().update_policy, UpdatePolicy::Notify);
     assert!(!auto_step(e.app(), &t).await);
-    // ... except for a forced update
     fake.st.lock().unwrap().forced = true;
+    assert!(
+        !auto_step(e.app(), &t).await,
+        "a forced update is not installed under notify"
+    );
+    assert!(
+        !fake.calls().iter().any(|c| c.starts_with("apply")),
+        "{:?}",
+        fake.calls()
+    );
+    // under `auto` it is installed, as before
+    set_policy(&e, UpdatePolicy::Auto);
     assert!(auto_step(e.app(), &t).await);
+    set_policy(&e, UpdatePolicy::Notify);
     fake.st.lock().unwrap().state = UpdateState::Available;
     fake.st.lock().unwrap().forced = false;
     fake.calls.lock().unwrap().clear();

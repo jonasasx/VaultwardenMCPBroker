@@ -11,8 +11,9 @@ use daemon::DaemonClient;
 use daemon::proto::code;
 use serde_json::{Value, json};
 
+use crate::commands::VERIFY_WAIT;
 use crate::text::{Answer, Style, always_offered, answers_line, card, para, parse_answer, styled};
-use crate::{EXIT_OK, Fail, Line, Term, call, report};
+use crate::{EXIT_OK, Fail, Line, Term, call, call_verified, report};
 
 /// Options of `watch`.
 #[derive(Clone, Debug)]
@@ -327,15 +328,19 @@ pub async fn run(client: &Arc<DaemonClient>, term: &mut dyn Term, opts: &WatchOp
                     "allow_always" => i18n::t!("cli.approve.resultAlways"),
                     _ => i18n::t!("cli.approve.resultDeny"),
                 };
-                match timed(
-                    client,
-                    term,
-                    "cli_approve",
-                    json!({"id": id, "decision": decision}),
-                    opts.call_timeout,
-                )
-                .await
-                {
+                let params = json!({"id": id, "decision": decision});
+                let res = if decision == "deny" {
+                    timed(client, term, "cli_approve", params, opts.call_timeout).await
+                } else {
+                    // the operating system asks the person before an agent is let in (where the machine can ask)
+                    match call_verified(client, term, "cli_approve", params, VERIFY_WAIT).await {
+                        Err(Fail::Refused { code: c, .. }) if c == code::SHUTTING_DOWN => {
+                            Err(Fail::Io)
+                        }
+                        r => r,
+                    }
+                };
+                match res {
                     Ok(_) => {
                         if !term.out(&styled(&said, w, |l| st.good(l))) {
                             return EXIT_OK;

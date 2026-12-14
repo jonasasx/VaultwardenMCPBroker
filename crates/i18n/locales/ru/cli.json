@@ -134,12 +134,11 @@
   "cli.settings.desc.idle_lock_minutes": "автоблокировка через N минут без использования (0: выключена)",
   "cli.settings.desc.approval_mode": "ask (запросы разбирает человек) или allow_all (без присмотра: вопросов нет); на ограниченное время добавьте --for 1h, 24h или 7d",
   "cli.settings.desc.headless": "машина без экрана: auto, true или false",
-  "cli.settings.desc.update_policy": "обновления: auto (ставить само), notify (только сообщать), off (не проверять)",
+  "cli.settings.desc.update_policy": "обновления: notify (только сообщать, по умолчанию), auto (ставить самостоятельно), off (не проверять)",
   "cli.settings.desc.language": "язык текстов: auto (как в системе) или один из {languages}",
   "cli.settings.headlessNow": "Сейчас машина работает без экрана.",
   "cli.settings.changed": "Настройка {key} изменена.",
   "cli.settings.protectionWeakened": "Защита будет ослаблена.",
-  "cli.settings.confirmPhrase": "Чтобы подтвердить, введите фразу: {phrase}",
   "cli.settings.allowAllUntil": "Режим без присмотра закончится {time}.",
   "cli.setup.approvalAsk": "Режим подтверждений: ask (вы отвечаете на каждый запрос).",
   "cli.setup.daemonRunning": "Брокер уже запущен: измените режим командой `vaultwarden-mcp-broker settings set approval_mode …`.",
@@ -255,5 +254,14 @@
   "cli.transfer.lockedHere": "На этом компьютере хранилище заблокировано: передавать нечего. Сначала `vaultwarden-mcp-broker unlock`.",
   "cli.transfer.sshStart": "Не удалось запустить {program}: {reason}. Установите клиент OpenSSH.",
   "cli.transfer.ioNotFound": "программа не найдена",
-  "cli.transfer.ioFailed": "запуск не удался"
+  "cli.transfer.ioFailed": "запуск не удался",
+
+  "cli.verify.system": "Подтвердите на экране этого компьютера: система запросит ваш PIN-код, отпечаток пальца или пароль…",
+  "cli.verify.typeCode": "На экране этого компьютера открыто окно с кодом. Введите код из него:",
+  "cli.settings.weakenQuestion": "Всё равно внести это изменение?",
+  "cli.setup.updatePolicySet": "Обновления: {policy}.",
+  "cli.status.verifySystem": "Подтверждения: система спрашивает вас на экране (PIN-код, отпечаток пальца или пароль).",
+  "cli.status.verifyChallenge": "Подтверждения: окно с кодом на экране, код вводится здесь.",
+  "cli.status.verifyUnavailable": "Подтверждения: здесь недоступны (нет экрана или другой сеанс). Отправка входа, ослабление защиты и ответы на запросы отклоняются.",
+  "cli.status.verifyOff": "Подтверждения: отключены администратором (policy.json)."
 }

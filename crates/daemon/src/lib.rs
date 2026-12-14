@@ -23,6 +23,8 @@ pub mod clock;
 pub mod daemon;
 pub mod fsutil;
 pub mod gate;
+#[cfg(windows)]
+pub mod hello;
 pub mod http;
 pub mod http_integrations;
 pub mod integrations;
@@ -40,6 +42,7 @@ pub mod settings;
 pub mod sys;
 pub mod updates;
 pub mod vault;
+pub mod verify;
 pub mod window;
 
 pub use client::{

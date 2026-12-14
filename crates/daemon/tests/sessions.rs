@@ -200,10 +200,20 @@ async fn a_caller_in_a_session_without_a_screen_gets_no_address() {
     let c = e.client();
     // the setting `true` says the machine has no screen at all
     let w = e.web_login().await;
+    // declaring that the machine has no screen is a weakening of its own (the check that asks the person would
+    // find no screen either); a daemon outside the session of the user cannot ask, so it refuses the change from the
+    // window, and the test stores the value as the person would have done in his own session
     let (st, v, _) = w
         .req("PUT", "/api/settings", Some(json!({"headless": "true"})))
         .await;
-    assert_eq!(st, 200, "{v}");
+    assert_eq!(
+        (st, v["error"]["code"].as_str()),
+        (503, Some("verification_unavailable")),
+        "{v}"
+    );
+    let mut stored = e.app().settings.get();
+    stored.headless = daemon::settings::HeadlessMode::On;
+    e.app().settings.set(stored).unwrap();
     let r = c.call::<Value>("open_window", json!({})).await;
     assert_eq!(code_of(&r), "headless", "{r:?}");
 }

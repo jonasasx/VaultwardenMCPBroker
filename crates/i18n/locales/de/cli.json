@@ -134,12 +134,11 @@
   "cli.settings.desc.idle_lock_minutes": "nach N Minuten ohne Verwendung sperren (0: aus)",
   "cli.settings.desc.approval_mode": "ask (ein Mensch beantwortet Anfragen) oder allow_all (unbeaufsichtigt: keine Fragen); befristet mit --for 1h, 24h oder 7d",
   "cli.settings.desc.headless": "Rechner ohne Bildschirm: auto, true oder false",
-  "cli.settings.desc.update_policy": "Updates: auto (selbst installieren), notify (nur benachrichtigen), off (nicht prüfen)",
+  "cli.settings.desc.update_policy": "Updates: notify (nur melden, Standard), auto (selbst installieren), off (nicht prüfen)",
   "cli.settings.desc.language": "Sprache der Texte: auto (dem System folgen) oder eine von {languages}",
   "cli.settings.headlessNow": "Dieser Rechner läuft derzeit ohne Bildschirm.",
   "cli.settings.changed": "Einstellung {key} geändert.",
   "cli.settings.protectionWeakened": "Der Schutz wird abgeschwächt.",
-  "cli.settings.confirmPhrase": "Geben Sie zur Bestätigung diesen Satz ein: {phrase}",
   "cli.settings.allowAllUntil": "Der unbeaufsichtigte Modus endet {time}.",
   "cli.setup.approvalAsk": "Freigabemodus: ask (Sie beantworten jede Anfrage).",
   "cli.setup.daemonRunning": "Der Broker läuft bereits: Ändern Sie den Modus stattdessen mit `vaultwarden-mcp-broker settings set approval_mode …`.",
@@ -255,5 +254,14 @@
   "cli.transfer.lockedHere": "Der Tresor ist auf diesem Computer gesperrt: Es gibt nichts zu senden. Führen Sie zuerst `vaultwarden-mcp-broker unlock` aus.",
   "cli.transfer.sshStart": "{program} konnte nicht gestartet werden: {reason}. Installieren Sie einen OpenSSH-Client.",
   "cli.transfer.ioNotFound": "Programm nicht gefunden",
-  "cli.transfer.ioFailed": "Start fehlgeschlagen"
+  "cli.transfer.ioFailed": "Start fehlgeschlagen",
+
+  "cli.verify.system": "Bestätigen Sie am Bildschirm dieses Computers: Das System fragt nach Ihrer PIN, Ihrem Fingerabdruck oder Ihrem Passwort …",
+  "cli.verify.typeCode": "Auf dem Bildschirm dieses Computers ist ein Dialog mit einem Code geöffnet. Geben Sie den Code ein:",
+  "cli.settings.weakenQuestion": "Diese Änderung trotzdem vornehmen?",
+  "cli.setup.updatePolicySet": "Updates: {policy}.",
+  "cli.status.verifySystem": "Bestätigungen: Das System fragt Sie am Bildschirm (PIN, Fingerabdruck oder Passwort).",
+  "cli.status.verifyChallenge": "Bestätigungen: ein Dialog mit einem Code auf dem Bildschirm, der Code wird hier eingegeben.",
+  "cli.status.verifyUnavailable": "Bestätigungen: hier nicht verfügbar (kein Bildschirm oder andere Sitzung). Das Senden der Anmeldung, das Abschwächen des Schutzes und das Beantworten von Anfragen werden abgelehnt.",
+  "cli.status.verifyOff": "Bestätigungen: vom Administrator ausgeschaltet (policy.json)."
 }

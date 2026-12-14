@@ -545,7 +545,12 @@ async fn the_watch_needs_a_terminal_and_not_an_agent() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_locked_vault_is_said_once_and_the_watch_serves_a_machine_without_a_screen() {
-    let e = Env::new(Opts::default()).await;
+    // a server answers its requests only with the administrator's policy: without it a machine that cannot ask refuses
+    let e = Env::new(Opts {
+        policy_json: Some(r#"{"user_verification": "off"}"#.into()),
+        ..Opts::default()
+    })
+    .await;
     let c = client(&e);
     let (term, io) = FakeTerm::new();
     let h = start(&c, term, quick());

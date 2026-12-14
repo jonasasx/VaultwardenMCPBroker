@@ -134,12 +134,11 @@
   "cli.settings.desc.idle_lock_minutes": "N分間使われなかった場合にロックする (0: オフ)",
   "cli.settings.desc.approval_mode": "ask（人が確認する）または allow_all（無人：確認なし）。期間を限るには --for 1h、24h、7d を付けます",
   "cli.settings.desc.headless": "画面のないコンピューター: auto、true、false",
-  "cli.settings.desc.update_policy": "アップデート: auto (自動でインストール)、notify (通知のみ)、off (確認しない)",
+  "cli.settings.desc.update_policy": "アップデート: notify (通知のみ、既定)、auto (自動でインストール)、off (確認しない)",
   "cli.settings.desc.language": "テキストの言語: auto (システムに従う) または {languages} のいずれか",
   "cli.settings.headlessNow": "このコンピューターは現在、画面なしで動作しています。",
   "cli.settings.changed": "設定 {key} を変更しました。",
   "cli.settings.protectionWeakened": "保護が弱められます。",
-  "cli.settings.confirmPhrase": "確認のため、次のフレーズを入力してください: {phrase}",
   "cli.settings.allowAllUntil": "無人モードは {time} に終了します。",
   "cli.setup.approvalAsk": "承認モード: ask（すべてのリクエストにあなたが答えます）。",
   "cli.setup.daemonRunning": "ブローカーは実行中です。代わりに `vaultwarden-mcp-broker settings set approval_mode …` でモードを変更してください。",
@@ -255,5 +254,14 @@
   "cli.transfer.lockedHere": "このコンピューターの保管庫はロックされているため、送信するものがありません。先に `vaultwarden-mcp-broker unlock` を実行してください。",
   "cli.transfer.sshStart": "{program}を起動できませんでした: {reason}。OpenSSHクライアントをインストールしてください。",
   "cli.transfer.ioNotFound": "プログラムが見つかりません",
-  "cli.transfer.ioFailed": "起動に失敗しました"
+  "cli.transfer.ioFailed": "起動に失敗しました",
+
+  "cli.verify.system": "このコンピューターの画面で確認してください。システムが PIN、指紋、またはパスワードを求めます…",
+  "cli.verify.typeCode": "このコンピューターの画面にコード付きのダイアログが開いています。そのコードを入力してください:",
+  "cli.settings.weakenQuestion": "それでもこの変更を行いますか？",
+  "cli.setup.updatePolicySet": "アップデート: {policy}。",
+  "cli.status.verifySystem": "確認: システムが画面で確認します (PIN、指紋、またはパスワード)。",
+  "cli.status.verifyChallenge": "確認: 画面にコード付きのダイアログが表示され、そのコードをここに入力します。",
+  "cli.status.verifyUnavailable": "確認: ここでは利用できません (画面がないか、別のセッションです)。サインインの送信、保護を弱める操作、リクエストへの回答は拒否されます。",
+  "cli.status.verifyOff": "確認: 管理者によってオフにされています (policy.json)。"
 }
