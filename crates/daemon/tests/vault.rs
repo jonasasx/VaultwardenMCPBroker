@@ -520,6 +520,60 @@ async fn second_daemon_is_refused() {
     );
 }
 
+/// The installer writes the approval mode while no daemon runs, and the daemon starts right after it. The data
+/// directory must be free the moment the writer returns, also while other threads of the process spawn processes
+/// (a child forked at that moment holds a copy of the lock's descriptor until its `exec`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_daemon_starts_right_after_the_offline_writer_while_processes_are_spawned() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let mut e = Env::new(Opts::default()).await;
+    e.stop().await;
+    let paths = daemon::Paths::new(e.data_dir());
+    let policy = e.dir.join("policy.json");
+    let done = Arc::new(AtomicBool::new(false));
+    let spawners: Vec<_> = (0..3)
+        .map(|_| {
+            let done = Arc::clone(&done);
+            std::thread::spawn(move || {
+                while !done.load(Ordering::Relaxed) {
+                    #[cfg(unix)]
+                    let mut c = std::process::Command::new("true");
+                    #[cfg(windows)]
+                    let mut c = {
+                        let mut c = std::process::Command::new("cmd");
+                        c.args(["/C", "exit"]);
+                        c
+                    };
+                    let _ = c.status();
+                }
+            })
+        })
+        .collect();
+    for i in 0..150 {
+        let mode = if i % 2 == 0 {
+            daemon::settings::ApprovalMode::Ask
+        } else {
+            daemon::settings::ApprovalMode::AllowAll
+        };
+        let r = daemon::daemon::set_approval_mode_offline(
+            &paths,
+            &policy,
+            &daemon::clock::SystemClock,
+            mode,
+            None,
+        );
+        assert!(r.is_ok(), "round {i}: {r:?}");
+        e.start().await;
+        e.stop().await;
+    }
+    done.store(true, Ordering::Relaxed);
+    for t in spawners {
+        t.join().unwrap();
+    }
+}
+
 #[cfg(windows)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn stored_files_are_for_the_owner_only() {

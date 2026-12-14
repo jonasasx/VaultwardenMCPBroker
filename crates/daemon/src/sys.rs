@@ -811,6 +811,20 @@ mod win {
         })
     }
 
+    /// Whether a pipe with this name still has an instance. Asks the file system and does not connect: a probe
+    /// that opened the pipe would take the instance of a waiting listener.
+    #[must_use]
+    pub fn pipe_exists(name: &str) -> bool {
+        use windows_sys::Win32::System::Pipes::WaitNamedPipeW;
+        const ERROR_FILE_NOT_FOUND: i32 = 2;
+        let w = wide(name);
+        // SAFETY: `w` is a NUL-terminated wide string that lives until the call returns.
+        if unsafe { WaitNamedPipeW(w.as_ptr(), 1) } != 0 {
+            return true;
+        }
+        std::io::Error::last_os_error().raw_os_error() != Some(ERROR_FILE_NOT_FOUND)
+    }
+
     /// The process id of the client of a connected pipe instance.
     ///
     /// # Errors

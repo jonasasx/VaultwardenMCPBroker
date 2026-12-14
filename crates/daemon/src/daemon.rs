@@ -1,7 +1,6 @@
 //! Start and stop of a daemon: one instance per user (an exclusive lock file), the IPC listener, the window
 //! server, the timer.
 
-use std::fs::File;
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -152,6 +151,46 @@ impl From<io::Error> for StartError {
     }
 }
 
+/// The exclusive lock of a data directory: one daemon, or one offline writer, at a time.
+///
+/// The lock is given back by an explicit unlock, on every way out (the guard's `Drop`), not by closing the file.
+/// Closing is not enough: Windows releases the locks of a closed file "when resources allow", and on Unix a
+/// `flock` belongs to the open file description, which a process forked by another thread at that moment keeps
+/// open until its `exec`. A daemon started right after the holder is gone would then find the directory taken.
+struct DirLock(Option<std::fs::File>);
+
+impl DirLock {
+    /// Takes the lock of `paths`.
+    ///
+    /// # Errors
+    /// [`StartError::AlreadyRunning`] when it is held; I/O errors otherwise.
+    fn acquire(paths: &Paths) -> Result<DirLock, StartError> {
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(paths.lock())?;
+        match file.try_lock() {
+            Ok(()) => Ok(DirLock(Some(file))),
+            Err(std::fs::TryLockError::WouldBlock) => Err(StartError::AlreadyRunning),
+            Err(std::fs::TryLockError::Error(e)) => Err(StartError::Io(e)),
+        }
+    }
+
+    /// Gives the lock back at once.
+    fn release(&mut self) {
+        if let Some(f) = self.0.take() {
+            let _ = f.unlock();
+        }
+    }
+}
+
+impl Drop for DirLock {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
 /// A running daemon.
 pub struct Daemon {
     /// The shared state (tests reach into it).
@@ -162,7 +201,7 @@ pub struct Daemon {
     pub endpoint: String,
     stops: Vec<Arc<Notify>>,
     tasks: Vec<JoinHandle<()>>,
-    lock_file: Option<File>,
+    lock: DirLock,
 }
 
 impl Daemon {
@@ -173,16 +212,7 @@ impl Daemon {
     pub async fn start(cfg: DaemonConfig) -> Result<Daemon, StartError> {
         let paths = cfg.paths.clone();
         fsutil::ensure_private_dir(&paths.dir)?;
-        let lock_file = std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(paths.lock())?;
-        match lock_file.try_lock() {
-            Ok(()) => {}
-            Err(std::fs::TryLockError::WouldBlock) => return Err(StartError::AlreadyRunning),
-            Err(std::fs::TryLockError::Error(e)) => return Err(StartError::Io(e)),
-        }
+        let lock = DirLock::acquire(&paths)?;
         let clock = cfg.clock;
         let policy = Policy::load(&cfg.policy_path);
         let audit = Arc::new(AuditLog::new(paths.audit_dir(), Arc::clone(&clock)));
@@ -406,7 +436,7 @@ impl Daemon {
             endpoint,
             stops,
             tasks,
-            lock_file: Some(lock_file),
+            lock,
         })
     }
 
@@ -436,16 +466,13 @@ impl Daemon {
         let _ = std::fs::remove_file(self.app.paths.info());
         #[cfg(unix)]
         let _ = std::fs::remove_file(&self.endpoint);
+        crate::ipc::wait_endpoint_free(&self.endpoint).await;
         self.release_lock();
     }
 
-    /// Gives the lock of the data directory back at once. Closing the file would do too, but Windows releases the
-    /// locks of a closed file "when resources allow": a daemon started right after this one could still find the
-    /// directory taken.
+    /// Gives the lock of the data directory back at once (see [`DirLock`]).
     fn release_lock(&mut self) {
-        if let Some(f) = self.lock_file.take() {
-            let _ = f.unlock();
-        }
+        self.lock.release();
     }
 
     /// Stops the tasks at once, without any cleanup: what a crash looks like from the outside (tests). It returns
@@ -459,6 +486,7 @@ impl Daemon {
             let _ = t.await;
         }
         self.app.vault.shutdown();
+        crate::ipc::wait_endpoint_free(&self.endpoint).await;
         self.release_lock();
     }
 }
@@ -521,17 +549,10 @@ pub fn set_approval_mode_offline(
 ) -> Result<(), OfflineError> {
     let io_err = |e: io::Error| OfflineError::Io(e.to_string());
     fsutil::ensure_private_dir(&paths.dir).map_err(io_err)?;
-    let lock = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(paths.lock())
-        .map_err(io_err)?;
-    match lock.try_lock() {
-        Ok(()) => {}
-        Err(std::fs::TryLockError::WouldBlock) => return Err(OfflineError::Running),
-        Err(std::fs::TryLockError::Error(e)) => return Err(io_err(e)),
-    }
+    let _lock = DirLock::acquire(paths).map_err(|e| match e {
+        StartError::AlreadyRunning => OfflineError::Running,
+        StartError::Io(e) => OfflineError::Io(e.to_string()),
+    })?;
     let policy = Policy::load(policy_file);
     let protector = platform_protector(&paths.dir.join("integrity.entropy"), Purpose::Integrity);
     let integrity = Arc::new(Integrity::open(paths, Some(protector)));
@@ -544,4 +565,29 @@ pub fn set_approval_mode_offline(
         _ => None,
     };
     store.set(s).map_err(io_err)
+}
+
+#[cfg(test)]
+mod lock_tests {
+    use super::*;
+
+    /// A copy of the lock's file in another holder (a process forked at that moment keeps the descriptor until its
+    /// `exec`) must not keep the directory taken once the lock is gone.
+    #[test]
+    fn the_lock_is_free_as_soon_as_it_is_dropped_even_if_a_copy_of_its_file_lives_on() {
+        let dir = std::env::temp_dir().join(format!("vwmb-lock-{}", std::process::id()));
+        let paths = Paths::new(dir.join("data"));
+        fsutil::ensure_private_dir(&paths.dir).unwrap();
+        let lock = DirLock::acquire(&paths).expect("first");
+        assert!(matches!(
+            DirLock::acquire(&paths),
+            Err(StartError::AlreadyRunning)
+        ));
+        let copy = lock.0.as_ref().unwrap().try_clone().unwrap();
+        drop(lock);
+        let again = DirLock::acquire(&paths);
+        drop(copy);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(again.is_ok(), "{:?}", again.err());
+    }
 }
