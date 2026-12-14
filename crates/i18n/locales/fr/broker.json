@@ -1,1 +1,26 @@
-{}
+{
+  "broker.usage": "utilisation :\n  vaultwarden-mcp-broker mcp  [options]\n  vaultwarden-mcp-broker wrap [options] -- <commande du vrai serveur MCP> [arguments]\n  vaultwarden-mcp-broker daemon [--data-dir <dossier>]\n  vaultwarden-mcp-broker status | lock [--data-dir <dossier>]\n  vaultwarden-mcp-broker open [--data-dir <dossier>]\n  vaultwarden-mcp-broker                       (sans argument) installer ou réparer, ouvrir la fenêtre\n  vaultwarden-mcp-broker setup [--no-open] [--no-agents] [--dry-run]\n  vaultwarden-mcp-broker update [--dry-run] [--yes]            télécharger la dernière version, la vérifier, l’installer\n  vaultwarden-mcp-broker update --check [--json]               rechercher une version plus récente (code de sortie 10 : il y en a une)\n  vaultwarden-mcp-broker update --from <fichier> (--sha256 <hash> | --manifest <fichier> [--signature <fichier>]) [--force] [--dry-run]\n  vaultwarden-mcp-broker rollback [--yes] [--dry-run]          rétablir la version remplacée par la dernière mise à jour\n  vaultwarden-mcp-broker uninstall [--purge] [--dry-run] [--quiet]\n  vaultwarden-mcp-broker agents status | connect <id|all> | disconnect <id|all> [--dry-run]\n    (id : claude-code codex qwen-code agent-hub ; all = les agents dotés d’une CLI ; agent-hub ne modifie rien : la commande affiche l’entrée à y ajouter)\n  vaultwarden-mcp-broker agents wrap [<id>] | unwrap <id|all> [--dry-run]\noptions : --provider daemon|file:<secrets.json> (par défaut daemon) --audit <fichier> --client <nom>\n       --ask=true|false --bind-host=true|false --approve deny|once|always (fournisseur file)\n       --plain-fields username,login --bash <chemin> --approval-timeout 2m --data-dir <dossier>\nwrap :  --images mark|drop|pass --instructions append|prepend|off --instructions-limit N\n       --deny-args a,b --deny-tools a,b --grace 3s --name <nom>\nglobal : --lang <id>  langue des textes (en ru zh-CN es pt-BR de fr ja ko th), également VW_MCP_BROKER_LANG",
+  "broker.err.unexpectedArg": "argument inattendu {arg}",
+  "broker.err.unknownFlag": "option inconnue --{name}",
+  "broker.err.flagNeedsValue": "l’option --{name} requiert une valeur",
+  "broker.err.badDuration": "durée incorrecte « {value} »",
+  "broker.err.boolFlag": "--{name} : true ou false",
+  "broker.err.approveValues": "--approve : deny, once ou always",
+  "broker.err.sourceUnsupported": "la source « {name} » n’est pas prise en charge (daemon ou file:)",
+  "broker.err.imagesValues": "--images : mark, drop ou pass",
+  "broker.err.instructionsValues": "--instructions : append, prepend ou off",
+  "broker.err.instructionsLimit": "--instructions-limit : un nombre",
+  "broker.lang.needsValue": "--lang requiert une valeur",
+  "broker.lang.unknown": "langue inconnue « {id} » ; identifiants valides : {list}",
+  "broker.daemon.devFails": "démarrage refusé en raison de la marque de la version de test",
+  "broker.daemon.noImage": "impossible de déterminer le chemin de l’exécutable du broker",
+  "broker.daemon.alreadyRunning": "le broker est déjà en cours d’exécution",
+  "broker.daemon.startFailed": "le broker n’a pas pu démarrer : {error}",
+  "broker.notRunning": "Le broker n’est pas en cours d’exécution. Démarrez-le avec « vaultwarden-mcp-broker open » ou « vaultwarden-mcp-broker daemon ».",
+  "broker.locked": "Le coffre est verrouillé, la clé enregistrée est supprimée",
+  "broker.noAnswer": "Le broker n’a pas répondu",
+  "broker.open.startFailed": "Impossible de démarrer le broker",
+  "broker.open.opened": "La fenêtre du broker est ouverte dans le navigateur",
+  "broker.open.browserFailed": "Impossible de démarrer le navigateur",
+  "broker.open.startFailedManual": "Impossible de démarrer le broker. Lancez « vaultwarden-mcp-broker daemon » à la main et réessayez"
+}

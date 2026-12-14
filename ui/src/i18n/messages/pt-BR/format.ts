@@ -1,3 +1,117 @@
 import type { Dict } from '../../index';
 
-export default {} satisfies Dict;
+export default {
+  // dates
+  'format.dateTime': '{date}, {time}',
+  'format.stamp': '{date}, {time}',
+
+  // agents and fields
+  'format.agent.unknown': 'Agente desconhecido',
+  'format.field.password': 'senha',
+  'format.field.username': 'login',
+  'format.field.totp': 'código de uso único',
+  'format.field.notes': 'anotações',
+  'format.field.uri': 'endereço',
+  'format.field.other': 'campo “{name}”',
+  'format.secret.password': 'a sua senha “{item}”',
+  'format.secret.username': 'o seu login “{item}”',
+  'format.secret.totp': 'o seu código de uso único “{item}”',
+  'format.secret.notes': 'as suas anotações “{item}”',
+  'format.secret.uri': 'o seu endereço “{item}”',
+  'format.secret.other': 'o campo “{field}” do item “{item}”',
+  'format.secret.several': 'os dados do item “{item}” ({fields})',
+
+  // permission scopes
+  'format.scope.exec': 'execução de comandos',
+  'format.scope.writeFile': 'gravação em arquivos',
+  'format.scope.tool': 'ferramenta “{name}”',
+  'format.scope.reach.exec': 'Quaisquer comandos',
+  'format.scope.reach.writeFile': 'Quaisquer arquivos',
+  'format.scope.reach.tool': 'Quaisquer chamadas desta ferramenta',
+
+  // why the vault is locked
+  'format.lock.not_unlocked': 'Digite a senha do cofre para que os agentes possam usar itens.',
+  'format.lock.manual': 'Você bloqueou o cofre. Os agentes não podem usar itens.',
+  'format.lock.expired': 'O prazo de retenção da senha terminou. Digite a senha do cofre novamente.',
+  'format.lock.auth_failed':
+    'O servidor não aceitou o login salvo: você pode ter alterado a senha do cofre ou saído da conta. Digite a senha novamente.',
+  'format.lock.idle': 'O cofre foi bloqueado após um longo período de inatividade. Digite a senha do cofre.',
+  'format.lock.tampered': 'O login salvo estava danificado e foi excluído. Digite a senha do cofre novamente.',
+  'format.lock.server_unreachable': 'O servidor do cofre está indisponível no momento. O broker tenta novamente a cada minuto, você não precisa digitar a senha.',
+
+  // password retention and idle lock
+  'format.retention.untilRestart': 'Até eu reiniciar o computador',
+  'format.retention.days': { one: '{count} dia', many: '{count} dias', other: '{count} dias' },
+  'format.retention.recommended': '{label} (recomendado)',
+  'format.retention.longer': '{label} (menos pedidos de senha, menos seguro)',
+  'format.retention.title': 'Por quanto tempo não pedir a senha neste computador',
+  'format.retention.help':
+    'O broker não guarda a senha. Ele lembra uma chave de acesso criptografada no armazenamento protegido do Windows. Enquanto a chave for válida, os seus agentes podem usar senhas sem que você as digite novamente. Quanto menor o prazo, mais seguro.',
+  'format.retention.risk': 'Se outra pessoa usa o computador ou ele pode cair em mãos erradas, escolha um prazo curto.',
+  'format.passwordHint': 'É a senha que você usa para entrar no cofre. O broker não a salva e não a repassa aos agentes.',
+  'format.idle.off': 'Desativado',
+  'format.idle.minutes': 'Após {count} min',
+  'format.idle.hours': { one: 'Após {count} hora', many: 'Após {count} horas', other: 'Após {count} horas' },
+
+  // how a decision is shown
+  'format.decision.allow_once': 'permitido uma vez',
+  'format.decision.allow_always': 'permitido sempre',
+  'format.decision.allow_always_stored': 'permitido antes (“sempre”)',
+  'format.decision.uri_match': 'o endereço coincidiu com o do item',
+  'format.decision.ask_off': 'a pergunta está desativada nas configurações',
+  'format.decision.deny': 'negado',
+  'format.decision.timeout': 'o usuário não respondeu',
+  'format.decision.revoked': 'permissão revogada',
+  'format.decision.no_secrets': 'nenhum item envolvido',
+
+  // an agent request
+  'format.approval.siteFallback': 'um site',
+  'format.approval.http': 'pede para enviar uma requisição para {host} com {what}',
+  'format.approval.exec': 'pede para executar um comando com {what}',
+  'format.approval.writeFile': 'pede para gravar um arquivo com {what}',
+  'format.approval.mcpTool': 'pede para chamar a ferramenta “{tool}” com {what}',
+  'format.approval.other': 'pede para usar {what}',
+  'format.approval.viaHub': '{agent} (pelo Agent Hub)',
+  'format.trust.unverifiedNamed': 'O agente se identificou como “{name}”, mas o broker não conseguiu verificar isso. Se você não pediu isso ao agente, clique em “Negar”.',
+  'format.trust.unverifiedAnonymous': 'O agente não informou o nome e o broker não conseguiu identificá-lo. Se você não pediu isso, clique em “Negar”.',
+  'format.trust.mismatch': 'O agente se identificou como “{name}”, mas o broker encontrou “{found}” em execução. Se você não pediu isso, clique em “Negar”.',
+  'format.hostMismatch.withRecord': 'O endereço da requisição {host} não coincide com o endereço do item: {hosts}. Permita apenas se você esperava isso.',
+  'format.hostMismatch.noRecord': 'O endereço da requisição {host} não coincide com o endereço do item. Permita apenas se você esperava isso.',
+  'format.what.request': 'Requisição',
+  'format.what.toolCall': 'Chamada de ferramenta',
+  'format.what.command': 'Comando',
+  'format.what.file': 'Arquivo',
+  'format.what.contentStart': 'Início do conteúdo',
+
+  // log events
+  'format.broker': 'Broker',
+  'format.outcome.ok': 'Concluído',
+  'format.outcome.denied': 'Negado',
+  'format.outcome.error': 'Erro',
+  'format.outcome.timeout': 'O usuário não respondeu',
+  'format.outcome.locked': 'O cofre estava bloqueado',
+  'format.outcome.info': 'Eventos de serviço',
+  'format.result.done': 'Pronto',
+  'format.action.network': 'Requisição de rede',
+  'format.action.networkMethod': 'Requisição de rede ({method})',
+  'format.action.exec': 'Execução de um comando',
+  'format.action.writeFile': 'Gravação em um arquivo',
+  'format.action.approval': 'Resposta a uma solicitação de agente',
+  'format.action.settings': 'Configurações alteradas',
+  'format.action.ipc': 'Recusado a um processo estranho',
+  'format.action.daemonStop': 'Broker parado',
+  'format.action.daemonStart': 'Broker iniciado',
+  'format.action.tool': 'Chamada de “{tool}”',
+  'format.vault.unlockFailed': 'Tentativa de desbloqueio malsucedida',
+  'format.vault.unlocked': 'Cofre desbloqueado',
+  'format.vault.locked': 'Cofre bloqueado',
+  'format.vault.expired': 'Prazo de retenção da senha encerrado',
+  'format.vault.authFailed': 'O servidor não aceitou o login salvo',
+  'format.vault.idleLock': 'Bloqueado por inatividade',
+  'format.vault.tampered': 'O login salvo está danificado',
+  'format.vault.restored': 'Login restaurado após uma reinicialização',
+  'format.vault.restoreFailed': 'Não foi possível restaurar o login após uma reinicialização',
+  'format.vault.retentionShortened': 'Prazo de retenção reduzido',
+  'format.vault.saveFailed': 'Não foi possível lembrar a senha no disco',
+  'format.vault.other': 'Cofre',
+} satisfies Dict;

@@ -1,1 +1,26 @@
-{}
+{
+  "broker.usage": "用法：\n  vaultwarden-mcp-broker mcp  [选项]\n  vaultwarden-mcp-broker wrap [选项] -- <真实的 MCP 服务器命令> [参数]\n  vaultwarden-mcp-broker daemon [--data-dir <目录>]\n  vaultwarden-mcp-broker status | lock [--data-dir <目录>]\n  vaultwarden-mcp-broker open [--data-dir <目录>]\n  vaultwarden-mcp-broker                       （无参数）安装或修复，并打开窗口\n  vaultwarden-mcp-broker setup [--no-open] [--no-agents] [--dry-run]\n  vaultwarden-mcp-broker update [--dry-run] [--yes]            下载最新版本，验证并安装\n  vaultwarden-mcp-broker update --check [--json]               检查是否有更新的版本（退出码 10：有）\n  vaultwarden-mcp-broker update --from <文件> (--sha256 <哈希> | --manifest <文件> [--signature <文件>]) [--force] [--dry-run]\n  vaultwarden-mcp-broker rollback [--yes] [--dry-run]          恢复上次更新所替换的版本\n  vaultwarden-mcp-broker uninstall [--purge] [--dry-run] [--quiet]\n  vaultwarden-mcp-broker agents status | connect <id|all> | disconnect <id|all> [--dry-run]\n    （id：claude-code codex qwen-code agent-hub；all = 所有带命令行的代理；agent-hub 不会更改任何内容：只会打印需要添加到那里的条目）\n  vaultwarden-mcp-broker agents wrap [<id>] | unwrap <id|all> [--dry-run]\n选项：--provider daemon|file:<secrets.json>（默认 daemon） --audit <文件> --client <名称>\n       --ask=true|false --bind-host=true|false --approve deny|once|always（file 提供方）\n       --plain-fields username,login --bash <路径> --approval-timeout 2m --data-dir <目录>\nwrap： --images mark|drop|pass --instructions append|prepend|off --instructions-limit N\n       --deny-args a,b --deny-tools a,b --grace 3s --name <名称>\n全局： --lang <id>  文本语言（en ru zh-CN es pt-BR de fr ja ko th），也可用 VW_MCP_BROKER_LANG",
+  "broker.err.unexpectedArg": "意外的参数 {arg}",
+  "broker.err.unknownFlag": "未知选项 --{name}",
+  "broker.err.flagNeedsValue": "选项 --{name} 需要一个值",
+  "broker.err.badDuration": "时长无效：“{value}”",
+  "broker.err.boolFlag": "--{name}：true 或 false",
+  "broker.err.approveValues": "--approve：deny、once 或 always",
+  "broker.err.sourceUnsupported": "不支持来源“{name}”（可用 daemon 或 file:）",
+  "broker.err.imagesValues": "--images：mark、drop 或 pass",
+  "broker.err.instructionsValues": "--instructions：append、prepend 或 off",
+  "broker.err.instructionsLimit": "--instructions-limit：需要一个数字",
+  "broker.lang.needsValue": "--lang 需要一个值",
+  "broker.lang.unknown": "未知语言“{id}”；可用的 id：{list}",
+  "broker.daemon.devFails": "由于测试版本标记，启动被拒绝",
+  "broker.daemon.noImage": "无法确定 Broker 可执行文件的路径",
+  "broker.daemon.alreadyRunning": "Broker 已在运行",
+  "broker.daemon.startFailed": "Broker 启动失败：{error}",
+  "broker.notRunning": "Broker 未运行。请用“vaultwarden-mcp-broker open”或“vaultwarden-mcp-broker daemon”启动它。",
+  "broker.locked": "密码库已锁定，已保存的密钥已删除",
+  "broker.noAnswer": "Broker 没有响应",
+  "broker.open.startFailed": "无法启动 Broker",
+  "broker.open.opened": "Broker 窗口已在浏览器中打开",
+  "broker.open.browserFailed": "无法启动浏览器",
+  "broker.open.startFailedManual": "无法启动 Broker。请手动运行“vaultwarden-mcp-broker daemon”后重试"
+}

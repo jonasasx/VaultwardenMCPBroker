@@ -1,3 +1,117 @@
 import type { Dict } from '../../index';
 
-export default {} satisfies Dict;
+export default {
+  // dates
+  'format.dateTime': '{date}, {time}',
+  'format.stamp': '{date}, {time}',
+
+  // agents and fields
+  'format.agent.unknown': 'Agente desconocido',
+  'format.field.password': 'contraseña',
+  'format.field.username': 'usuario',
+  'format.field.totp': 'código de un solo uso',
+  'format.field.notes': 'notas',
+  'format.field.uri': 'dirección',
+  'format.field.other': 'campo «{name}»',
+  'format.secret.password': 'tu contraseña «{item}»',
+  'format.secret.username': 'tu usuario «{item}»',
+  'format.secret.totp': 'tu código de un solo uso «{item}»',
+  'format.secret.notes': 'tus notas «{item}»',
+  'format.secret.uri': 'tu dirección «{item}»',
+  'format.secret.other': 'el campo «{field}» del elemento «{item}»',
+  'format.secret.several': 'los datos del elemento «{item}» ({fields})',
+
+  // permission scopes
+  'format.scope.exec': 'ejecutar comandos',
+  'format.scope.writeFile': 'escribir en archivos',
+  'format.scope.tool': 'herramienta «{name}»',
+  'format.scope.reach.exec': 'Cualquier comando',
+  'format.scope.reach.writeFile': 'Cualquier archivo',
+  'format.scope.reach.tool': 'Cualquier llamada a esta herramienta',
+
+  // why the vault is locked
+  'format.lock.not_unlocked': 'Introduce la contraseña de la caja fuerte para que los agentes puedan usar elementos.',
+  'format.lock.manual': 'Bloqueaste la caja fuerte. Los agentes no pueden usar elementos.',
+  'format.lock.expired': 'Terminó el plazo de conservación de la contraseña. Introduce de nuevo la contraseña de la caja fuerte.',
+  'format.lock.auth_failed':
+    'El servidor no aceptó el inicio de sesión guardado: puede que hayas cambiado la contraseña de la caja fuerte o cerrado sesión en la cuenta. Introduce la contraseña de nuevo.',
+  'format.lock.idle': 'La caja fuerte se bloqueó tras un largo periodo de inactividad. Introduce la contraseña de la caja fuerte.',
+  'format.lock.tampered': 'El inicio de sesión guardado estaba dañado y se eliminó. Introduce de nuevo la contraseña de la caja fuerte.',
+  'format.lock.server_unreachable': 'El servidor de la caja fuerte no está disponible ahora mismo. El broker lo reintenta cada minuto, no necesitas introducir la contraseña.',
+
+  // password retention and idle lock
+  'format.retention.untilRestart': 'Hasta que reinicie el equipo',
+  'format.retention.days': { one: '{count} día', many: '{count} días', other: '{count} días' },
+  'format.retention.recommended': '{label} (recomendado)',
+  'format.retention.longer': '{label} (menos peticiones de contraseña, menos seguro)',
+  'format.retention.title': 'Durante cuánto tiempo no pedir la contraseña en este equipo',
+  'format.retention.help':
+    'El broker no guarda la contraseña. Recuerda una clave de acceso cifrada en el almacén protegido de Windows. Mientras la clave sea válida, tus agentes pueden usar contraseñas sin introducirlas de nuevo. Cuanto más corto el plazo, más seguro.',
+  'format.retention.risk': 'Si otra persona usa el equipo o este puede acabar en manos equivocadas, elige un plazo corto.',
+  'format.passwordHint': 'Es la contraseña con la que inicias sesión en la caja fuerte. El broker no la guarda ni se la pasa a los agentes.',
+  'format.idle.off': 'Desactivado',
+  'format.idle.minutes': 'Tras {count} min',
+  'format.idle.hours': { one: 'Tras {count} hora', many: 'Tras {count} horas', other: 'Tras {count} horas' },
+
+  // how a decision is shown
+  'format.decision.allow_once': 'permitido una vez',
+  'format.decision.allow_always': 'permitido siempre',
+  'format.decision.allow_always_stored': 'permitido antes («siempre»)',
+  'format.decision.uri_match': 'la dirección coincidía con el elemento',
+  'format.decision.ask_off': 'la pregunta está desactivada en los ajustes',
+  'format.decision.deny': 'denegado',
+  'format.decision.timeout': 'el usuario no respondió',
+  'format.decision.revoked': 'permiso revocado',
+  'format.decision.no_secrets': 'sin elementos implicados',
+
+  // an agent request
+  'format.approval.siteFallback': 'un sitio',
+  'format.approval.http': 'solicita enviar una petición a {host} con {what}',
+  'format.approval.exec': 'solicita ejecutar un comando con {what}',
+  'format.approval.writeFile': 'solicita escribir un archivo con {what}',
+  'format.approval.mcpTool': 'solicita llamar a la herramienta «{tool}» con {what}',
+  'format.approval.other': 'solicita usar {what}',
+  'format.approval.viaHub': '{agent} (mediante Agent Hub)',
+  'format.trust.unverifiedNamed': 'El agente se llamó a sí mismo «{name}», pero el broker no pudo verificarlo. Si no le pediste esto al agente, pulsa «Denegar».',
+  'format.trust.unverifiedAnonymous': 'El agente no dio su nombre y el broker no pudo identificarlo. Si no pediste esto, pulsa «Denegar».',
+  'format.trust.mismatch': 'El agente se llamó a sí mismo «{name}», pero el broker encontró en ejecución «{found}». Si no pediste esto, pulsa «Denegar».',
+  'format.hostMismatch.withRecord': 'La dirección de la solicitud {host} no coincide con la dirección del elemento: {hosts}. Permítelo solo si lo esperabas.',
+  'format.hostMismatch.noRecord': 'La dirección de la solicitud {host} no coincide con la dirección del elemento. Permítelo solo si lo esperabas.',
+  'format.what.request': 'Solicitud',
+  'format.what.toolCall': 'Llamada a la herramienta',
+  'format.what.command': 'Comando',
+  'format.what.file': 'Archivo',
+  'format.what.contentStart': 'Inicio del contenido',
+
+  // log events
+  'format.broker': 'Broker',
+  'format.outcome.ok': 'Completado',
+  'format.outcome.denied': 'Denegado',
+  'format.outcome.error': 'Error',
+  'format.outcome.timeout': 'El usuario no respondió',
+  'format.outcome.locked': 'La caja fuerte estaba bloqueada',
+  'format.outcome.info': 'Eventos de servicio',
+  'format.result.done': 'Hecho',
+  'format.action.network': 'Petición de red',
+  'format.action.networkMethod': 'Petición de red ({method})',
+  'format.action.exec': 'Ejecución de un comando',
+  'format.action.writeFile': 'Escritura en un archivo',
+  'format.action.approval': 'Respuesta a una solicitud de un agente',
+  'format.action.settings': 'Ajustes cambiados',
+  'format.action.ipc': 'Rechazado a un proceso ajeno',
+  'format.action.daemonStop': 'Broker detenido',
+  'format.action.daemonStart': 'Broker iniciado',
+  'format.action.tool': 'Llamada a «{tool}»',
+  'format.vault.unlockFailed': 'Intento fallido de desbloqueo',
+  'format.vault.unlocked': 'Caja fuerte desbloqueada',
+  'format.vault.locked': 'Caja fuerte bloqueada',
+  'format.vault.expired': 'Terminó el plazo de conservación de la contraseña',
+  'format.vault.authFailed': 'El servidor no aceptó el inicio de sesión guardado',
+  'format.vault.idleLock': 'Bloqueada por inactividad',
+  'format.vault.tampered': 'El inicio de sesión guardado está dañado',
+  'format.vault.restored': 'Inicio de sesión restablecido tras un reinicio',
+  'format.vault.restoreFailed': 'No se pudo restablecer el inicio de sesión tras un reinicio',
+  'format.vault.retentionShortened': 'Plazo de conservación acortado',
+  'format.vault.saveFailed': 'No se pudo recordar la contraseña en el disco',
+  'format.vault.other': 'Caja fuerte',
+} satisfies Dict;

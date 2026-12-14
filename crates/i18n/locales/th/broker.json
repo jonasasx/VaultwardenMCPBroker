@@ -1,1 +1,26 @@
-{}
+{
+  "broker.usage": "วิธีใช้:\n  vaultwarden-mcp-broker mcp  [flags]\n  vaultwarden-mcp-broker wrap [flags] -- <คำสั่งของเซิร์ฟเวอร์ MCP จริง> [อาร์กิวเมนต์]\n  vaultwarden-mcp-broker daemon [--data-dir <dir>]\n  vaultwarden-mcp-broker status | lock [--data-dir <dir>]\n  vaultwarden-mcp-broker open [--data-dir <dir>]\n  vaultwarden-mcp-broker                       (ไม่มีอาร์กิวเมนต์) ติดตั้งหรือซ่อมแซม แล้วเปิดหน้าต่าง\n  vaultwarden-mcp-broker setup [--no-open] [--no-agents] [--dry-run]\n  vaultwarden-mcp-broker update [--dry-run] [--yes]            ดาวน์โหลดรุ่นล่าสุด ตรวจสอบ แล้วติดตั้ง\n  vaultwarden-mcp-broker update --check [--json]               ตรวจหาเวอร์ชันที่ใหม่กว่า (exit 10: มี)\n  vaultwarden-mcp-broker update --from <file> (--sha256 <hash> | --manifest <file> [--signature <file>]) [--force] [--dry-run]\n  vaultwarden-mcp-broker rollback [--yes] [--dry-run]          คืนเวอร์ชันที่การอัปเดตครั้งล่าสุดแทนที่ไป\n  vaultwarden-mcp-broker uninstall [--purge] [--dry-run] [--quiet]\n  vaultwarden-mcp-broker agents status | connect <id|all> | disconnect <id|all> [--dry-run]\n    (id: claude-code codex qwen-code agent-hub; all = เอเจนต์ที่มี CLI; agent-hub ไม่เปลี่ยนอะไร: จะพิมพ์รายการที่ต้องเพิ่มที่นั่น)\n  vaultwarden-mcp-broker agents wrap [<id>] | unwrap <id|all> [--dry-run]\nflags: --provider daemon|file:<secrets.json> (ค่าเริ่มต้น daemon) --audit <file> --client <name>\n       --ask=true|false --bind-host=true|false --approve deny|once|always (file provider)\n       --plain-fields username,login --bash <path> --approval-timeout 2m --data-dir <dir>\nwrap:  --images mark|drop|pass --instructions append|prepend|off --instructions-limit N\n       --deny-args a,b --deny-tools a,b --grace 3s --name <name>\nglobal: --lang <id>  ภาษาของข้อความ (en ru zh-CN es pt-BR de fr ja ko th) หรือใช้ VW_MCP_BROKER_LANG",
+  "broker.err.unexpectedArg": "อาร์กิวเมนต์ที่ไม่คาดคิด {arg}",
+  "broker.err.unknownFlag": "ไม่รู้จักแฟลก --{name}",
+  "broker.err.flagNeedsValue": "แฟลก --{name} ต้องมีค่า",
+  "broker.err.badDuration": "ระยะเวลาไม่ถูกต้อง \"{value}\"",
+  "broker.err.boolFlag": "--{name}: true หรือ false",
+  "broker.err.approveValues": "--approve: deny, once หรือ always",
+  "broker.err.sourceUnsupported": "ไม่รองรับแหล่ง \"{name}\" (daemon หรือ file:)",
+  "broker.err.imagesValues": "--images: mark, drop หรือ pass",
+  "broker.err.instructionsValues": "--instructions: append, prepend หรือ off",
+  "broker.err.instructionsLimit": "--instructions-limit: ต้องเป็นตัวเลข",
+  "broker.lang.needsValue": "--lang ต้องมีค่า",
+  "broker.lang.unknown": "ไม่รู้จักภาษา \"{id}\" รหัสที่ใช้ได้: {list}",
+  "broker.daemon.devFails": "ปฏิเสธการเริ่มทำงานเพราะเครื่องหมายของบิลด์ทดสอบ",
+  "broker.daemon.noImage": "ระบุเส้นทางของไฟล์ที่เรียกใช้งานของโบรกเกอร์ไม่ได้",
+  "broker.daemon.alreadyRunning": "โบรกเกอร์ทำงานอยู่แล้ว",
+  "broker.daemon.startFailed": "โบรกเกอร์เริ่มทำงานไม่สำเร็จ: {error}",
+  "broker.notRunning": "โบรกเกอร์ไม่ได้ทำงานอยู่ เริ่มด้วย \"vaultwarden-mcp-broker open\" หรือ \"vaultwarden-mcp-broker daemon\"",
+  "broker.locked": "คลังรหัสผ่านถูกล็อก และคีย์ที่บันทึกไว้ถูกลบแล้ว",
+  "broker.noAnswer": "โบรกเกอร์ไม่ตอบสนอง",
+  "broker.open.startFailed": "เริ่มโบรกเกอร์ไม่ได้",
+  "broker.open.opened": "เปิดหน้าต่างของโบรกเกอร์ในเบราว์เซอร์แล้ว",
+  "broker.open.browserFailed": "เริ่มเบราว์เซอร์ไม่ได้",
+  "broker.open.startFailedManual": "เริ่มโบรกเกอร์ไม่ได้ ให้เริ่ม \"vaultwarden-mcp-broker daemon\" ด้วยตัวเองแล้วลองอีกครั้ง"
+}
