@@ -27,7 +27,7 @@ export default {
   'shell.banner.agentWindowBold': 'Окно открыл процесс агента {agent}.',
   'shell.banner.agentWindowRest': 'Если это были не вы, нажмите «Заблокировать». Менять защиту в этом окне нельзя.',
   'shell.banner.lockNow': 'Заблокировать',
-  'shell.banner.unattendedBold': 'Режим без присмотра включён: агенты получают секреты, не спрашивая вас',
+  'shell.banner.unattendedBold': 'Режим без присмотра включён: агенты получают секреты, не спрашивая вас.',
   'shell.banner.unattendedUntil': 'До {time}.',
   'shell.banner.unattendedForever': 'Пока вы его не выключите.',
   'shell.banner.unattendedBack': 'Вернуть вопросы',

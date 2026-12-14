@@ -27,7 +27,7 @@ export default {
   'shell.banner.agentWindowBold': 'Das Fenster wurde vom Prozess des Agents {agent} geöffnet.',
   'shell.banner.agentWindowRest': 'Wenn Sie das nicht waren, klicken Sie auf „Jetzt sperren“. In diesem Fenster kann der Schutz nicht geändert werden.',
   'shell.banner.lockNow': 'Jetzt sperren',
-  'shell.banner.unattendedBold': 'Unbeaufsichtigter Modus ist an: Agenten erhalten Geheimnisse, ohne Sie zu fragen',
+  'shell.banner.unattendedBold': 'Unbeaufsichtigter Modus ist an: Agenten erhalten Geheimnisse, ohne Sie zu fragen.',
   'shell.banner.unattendedUntil': 'Bis {time}.',
   'shell.banner.unattendedForever': 'Bis Sie ihn ausschalten.',
   'shell.banner.unattendedBack': 'Fragen wieder einschalten',

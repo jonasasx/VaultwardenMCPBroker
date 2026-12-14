@@ -27,7 +27,7 @@ export default {
   'shell.banner.agentWindowBold': 'หน้าต่างนี้ถูกเปิดโดยกระบวนการของเอเจนต์ {agent}',
   'shell.banner.agentWindowRest': 'หากไม่ใช่คุณ ให้กด “ล็อกทันที” ไม่สามารถเปลี่ยนการป้องกันในหน้าต่างนี้ได้',
   'shell.banner.lockNow': 'ล็อกทันที',
-  'shell.banner.unattendedBold': 'โหมดไม่มีผู้ดูแลเปิดอยู่: เอเจนต์ได้รับข้อมูลลับโดยไม่ถามคุณ',
+  'shell.banner.unattendedBold': 'โหมดไม่มีผู้ดูแลเปิดอยู่: เอเจนต์ได้รับข้อมูลลับโดยไม่ถามคุณ.',
   'shell.banner.unattendedUntil': 'จนถึง {time}',
   'shell.banner.unattendedForever': 'จนกว่าคุณจะปิด',
   'shell.banner.unattendedBack': 'เปิดการถามอีกครั้ง',

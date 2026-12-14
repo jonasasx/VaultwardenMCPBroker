@@ -27,7 +27,7 @@ export default {
   'shell.banner.agentWindowBold': 'このウィンドウはエージェント {agent} のプロセスによって開かれました。',
   'shell.banner.agentWindowRest': 'ご自身で開いたものでなければ、「今すぐロック」を押してください。このウィンドウでは保護の設定を変更できません。',
   'shell.banner.lockNow': '今すぐロック',
-  'shell.banner.unattendedBold': '無人モードがオンです。エージェントは確認なしでシークレットを取得します',
+  'shell.banner.unattendedBold': '無人モードがオンです。エージェントは確認なしでシークレットを取得します.',
   'shell.banner.unattendedUntil': '{time} まで。',
   'shell.banner.unattendedForever': 'オフにするまで。',
   'shell.banner.unattendedBack': '確認を再開する',

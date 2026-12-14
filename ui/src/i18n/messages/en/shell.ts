@@ -25,7 +25,7 @@ export default {
   'shell.banner.agentWindowBold': 'The window was opened by the process of the agent {agent}.',
   'shell.banner.agentWindowRest': 'If it was not you, press "Lock now". The protection cannot be changed in this window.',
   'shell.banner.lockNow': 'Lock now',
-  'shell.banner.unattendedBold': 'Unattended mode is on: agents get secrets without asking you',
+  'shell.banner.unattendedBold': 'Unattended mode is on: agents get secrets without asking you.',
   'shell.banner.unattendedUntil': 'Until {time}.',
   'shell.banner.unattendedForever': 'Until you turn it off.',
   'shell.banner.unattendedBack': 'Turn questions back on',

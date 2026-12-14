@@ -27,7 +27,7 @@ export default {
   'shell.banner.agentWindowBold': 'La fenêtre a été ouverte par le processus de l’agent {agent}.',
   'shell.banner.agentWindowRest': 'Si ce n’était pas vous, cliquez sur « Verrouiller maintenant ». La protection ne peut pas être modifiée dans cette fenêtre.',
   'shell.banner.lockNow': 'Verrouiller maintenant',
-  'shell.banner.unattendedBold': 'Le mode sans surveillance est activé : les agents obtiennent les secrets sans vous demander',
+  'shell.banner.unattendedBold': 'Le mode sans surveillance est activé : les agents obtiennent les secrets sans vous demander.',
   'shell.banner.unattendedUntil': 'Jusqu’au {time}.',
   'shell.banner.unattendedForever': 'Jusqu’à ce que vous le désactiviez.',
   'shell.banner.unattendedBack': 'Réactiver les questions',

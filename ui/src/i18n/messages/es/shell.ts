@@ -27,7 +27,7 @@ export default {
   'shell.banner.agentWindowBold': 'La ventana la abrió el proceso del agente {agent}.',
   'shell.banner.agentWindowRest': 'Si no fuiste tú, pulsa «Bloquear ahora». En esta ventana no se puede cambiar la protección.',
   'shell.banner.lockNow': 'Bloquear ahora',
-  'shell.banner.unattendedBold': 'El modo desatendido está activado: los agentes obtienen secretos sin preguntarte',
+  'shell.banner.unattendedBold': 'El modo desatendido está activado: los agentes obtienen secretos sin preguntarte.',
   'shell.banner.unattendedUntil': 'Hasta {time}.',
   'shell.banner.unattendedForever': 'Hasta que lo desactives.',
   'shell.banner.unattendedBack': 'Volver a activar las preguntas',

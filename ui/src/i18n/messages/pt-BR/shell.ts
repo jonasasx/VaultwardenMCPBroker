@@ -27,7 +27,7 @@ export default {
   'shell.banner.agentWindowBold': 'A janela foi aberta pelo processo do agente {agent}.',
   'shell.banner.agentWindowRest': 'Se não foi você, clique em “Bloquear agora”. A proteção não pode ser alterada nesta janela.',
   'shell.banner.lockNow': 'Bloquear agora',
-  'shell.banner.unattendedBold': 'O modo sem supervisão está ativado: os agentes recebem segredos sem perguntar a você',
+  'shell.banner.unattendedBold': 'O modo sem supervisão está ativado: os agentes recebem segredos sem perguntar a você.',
   'shell.banner.unattendedUntil': 'Até {time}.',
   'shell.banner.unattendedForever': 'Até você desativá-lo.',
   'shell.banner.unattendedBack': 'Reativar as perguntas',
