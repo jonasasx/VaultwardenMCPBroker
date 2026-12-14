@@ -2,7 +2,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/banner-dark.svg">
-  <img alt="vaultwarden-mcp-broker: AI agents use the passwords and tokens from your vault without ever seeing them" src="docs/images/banner-light.svg" width="880">
+  <img alt="Vaultwarden MCP Broker: AI agents use the passwords and tokens from your vault without ever seeing them" src="docs/images/banner-light.svg" width="880">
 </picture>
 
 [![ci](https://github.com/jonasasx/vaultwarden-mcp-broker/actions/workflows/ci.yml/badge.svg)](https://github.com/jonasasx/vaultwarden-mcp-broker/actions/workflows/ci.yml)

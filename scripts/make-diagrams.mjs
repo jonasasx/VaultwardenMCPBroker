@@ -65,7 +65,7 @@ function banner(P, id) {
   <defs><linearGradient id="bn-${id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${P.panel}"/><stop offset="1" stop-color="${P.tealSoft}"/></linearGradient></defs>
   ${box(1, 1, 1278, 318, { r: 28, fill: `url(#bn-${id})`, stroke: P.panelEdge, sw: 2 })}
   ${icon(56, 56, 208, `ic-${id}`)}
-  ${t(300, 136, 'vaultwarden-mcp-broker', { size: 46, weight: 700, fill: P.ink })}
+  ${t(300, 136, 'Vaultwarden MCP Broker', { size: 46, weight: 700, fill: P.ink })}
   ${t(300, 186, 'AI agents use the passwords and tokens', { size: 25, fill: P.muted })}
   ${t(300, 220, 'from your vault without ever seeing them.', { size: 25, fill: P.muted })}
   ${t(300, 266, 'Open source  ·  Rust  ·  MIT or Apache-2.0', { size: 17, fill: P.teal, weight: 600 })}
@@ -76,7 +76,7 @@ function banner(P, id) {
   ${box(880, 194, 340, 56, { fill: P.card, stroke: P.cardEdge })}
   ${t(1050, 229, 'Bearer ••••••••••••', { mono: true, size: 20, weight: 600, fill: P.ink, anchor: 'middle' })}
   ${t(1050, 280, 'substituted outside the model', { size: 15, fill: P.muted, anchor: 'middle' })}`;
-  return svg(1280, 320, 'vaultwarden-mcp-broker: AI agents use the passwords and tokens from your vault without ever seeing them', body);
+  return svg(1280, 320, 'Vaultwarden MCP Broker: AI agents use the passwords and tokens from your vault without ever seeing them', body);
 }
 
 // ---------------------------------------------------------------- the problem
@@ -191,8 +191,8 @@ function social() {
   <rect width="1280" height="640" fill="url(#sp-bg)"/>
   <rect width="1280" height="640" fill="url(#sp-glow)"/>
   ${icon(96, 110, 220, 'ic-social')}
-  ${t(364, 192, 'vaultwarden-', { size: 64, weight: 800, fill: '#FFFFFF' })}
-  ${t(364, 262, 'mcp-broker', { size: 64, weight: 800, fill: '#FFFFFF' })}
+  ${t(364, 192, 'Vaultwarden', { size: 64, weight: 800, fill: '#FFFFFF' })}
+  ${t(364, 262, 'MCP Broker', { size: 64, weight: 800, fill: '#FFFFFF' })}
   ${t(364, 328, 'AI agents use your passwords and tokens', { size: 30, fill: '#B5C7CE' })}
   ${t(364, 370, 'without ever seeing them.', { size: 30, fill: '#B5C7CE' })}
   ${box(96, 470, 1088, 96, { fill: '#0A171A', stroke: '#27505A', r: 18, sw: 2 })}
@@ -200,7 +200,7 @@ function social() {
   ${t(476, 530, '{{vw:GitHub token}}', { mono: true, size: 28, weight: 700, fill: P.teal })}
   ${t(796, 530, '→', { size: 32, fill: '#B5C7CE' })}
   ${t(850, 530, '••••••••••••', { mono: true, size: 28, weight: 700, fill: '#E6EDF3' })}`;
-  return svg(1280, 640, 'vaultwarden-mcp-broker', body);
+  return svg(1280, 640, 'Vaultwarden MCP Broker', body);
 }
 
 fs.mkdirSync(OUT, { recursive: true });
