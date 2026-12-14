@@ -242,9 +242,9 @@ impl Env {
         }
     }
 
-    pub fn crash(&mut self) {
+    pub async fn crash(&mut self) {
         if let Some(d) = self.daemon.take() {
-            d.crash();
+            d.crash().await;
         }
     }
 

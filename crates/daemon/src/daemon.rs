@@ -409,8 +409,16 @@ impl Daemon {
         for s in &self.stops {
             s.notify_one();
         }
-        for t in self.tasks.drain(..) {
-            let _ = tokio::time::timeout(Duration::from_secs(2), t).await;
+        for mut t in self.tasks.drain(..) {
+            // A task that does not finish in time is cancelled and awaited: dropping its handle would leave it
+            // running with its listener, and the next start would find the endpoint taken.
+            if tokio::time::timeout(Duration::from_secs(2), &mut t)
+                .await
+                .is_err()
+            {
+                t.abort();
+                let _ = t.await;
+            }
         }
         self.app.vault.shutdown();
         self.app
@@ -431,10 +439,15 @@ impl Daemon {
         }
     }
 
-    /// Stops the tasks at once, without any cleanup: what a crash looks like from the outside (tests).
-    pub fn crash(mut self) {
-        for t in self.tasks.drain(..) {
+    /// Stops the tasks at once, without any cleanup: what a crash looks like from the outside (tests). It returns
+    /// when every task is gone, so the listeners they owned are closed: `abort` only asks the runtime to drop a
+    /// task, and a daemon started right after it could still find the endpoint taken.
+    pub async fn crash(mut self) {
+        for t in &self.tasks {
             t.abort();
+        }
+        for t in self.tasks.drain(..) {
+            let _ = t.await;
         }
         self.app.vault.shutdown();
         self.release_lock();

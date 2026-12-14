@@ -171,7 +171,7 @@ async fn restart_restores_without_password() {
         if how == "graceful" {
             e.stop().await;
         } else {
-            e.crash();
+            e.crash().await;
         }
         assert!(session_file(&e).exists(), "{how}: the stored key survives");
         e.start().await;

@@ -1229,9 +1229,10 @@ mod tests {
 
     impl Dirs {
         fn new() -> Dirs {
-            let n = std::time::SystemTime::now()
-                .duration_since(std::time::SystemTime::UNIX_EPOCH)
-                .map_or(0, |d| d.as_nanos());
+            // A counter, not the clock: the clock of Windows ticks every few milliseconds, two tests that start in the
+            // same tick would share a folder and the first one to finish would remove it under the other.
+            static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             let root = std::env::temp_dir().join(format!("vw-sys-test-{}-{n}", std::process::id()));
             std::fs::create_dir_all(root.join("Папка с пробелами").join("sub")).unwrap();
             std::fs::create_dir_all(root.join("other")).unwrap();

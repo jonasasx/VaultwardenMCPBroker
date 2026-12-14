@@ -30,6 +30,8 @@ use crate::window::SessionInfo;
 
 /// Largest request body.
 pub const MAX_BODY: usize = 64 * 1024;
+/// How much of a refused body is read and dropped so that the client gets the answer (see `read_body`).
+const DRAIN_MAX: usize = 1024 * 1024;
 /// The request header that carries the window session. A page of another origin cannot send a custom header
 /// without a CORS preflight, which this server never allows.
 pub const SESSION_HEADER: &str = "x-broker-session";
@@ -224,6 +226,18 @@ fn header<'a>(req: &'a Request<Incoming>, name: &str) -> Option<&'a str> {
     req.headers().get(name).and_then(|v| v.to_str().ok())
 }
 
+/// Reads the rest of a refused body and drops it, within a bound. The body is already on its way: a server that
+/// answers and closes with it unread makes the operating system reset the connection, and the client loses the
+/// answer (a browser shows a network error instead of the 413).
+async fn drain(mut body: Incoming) {
+    let mut dropped = 0usize;
+    while dropped < DRAIN_MAX
+        && let Ok(Some(Ok(frame))) = tokio::time::timeout(BODY_IDLE, body.frame()).await
+    {
+        dropped += frame.into_data().map_or(0, |d| d.len());
+    }
+}
+
 pub(crate) async fn read_body(req: Request<Incoming>) -> Result<Zeroizing<Vec<u8>>, Resp> {
     let too_large = || {
         err(
@@ -235,6 +249,7 @@ pub(crate) async fn read_body(req: Request<Incoming>) -> Result<Zeroizing<Vec<u8
     if let Some(n) = header(&req, "content-length").and_then(|v| v.parse::<usize>().ok())
         && n > MAX_BODY
     {
+        drain(req.into_body()).await;
         return Err(too_large());
     }
     let mut body = req.into_body();
@@ -249,6 +264,7 @@ pub(crate) async fn read_body(req: Request<Incoming>) -> Result<Zeroizing<Vec<u8
         };
         if let Ok(data) = frame.into_data() {
             if buf.len() + data.len() > MAX_BODY {
+                drain(body).await;
                 return Err(too_large());
             }
             buf.extend_from_slice(&data);

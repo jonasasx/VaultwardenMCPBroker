@@ -637,7 +637,7 @@ async fn crash_and_restart_lose_no_state_and_clients_reconnect() {
     .await;
     let t = ask(&c, params("a", "with-item-key", "password", 2, "exec", ""));
     wait_pending(&w, 1).await;
-    e.crash();
+    e.crash().await;
     let r = t.await.unwrap();
     assert!(
         r.is_err(),
