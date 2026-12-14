@@ -294,6 +294,30 @@ async function run(stack, browser, theme, sizeName, saved) {
     console.warn('  no confirmation code: the "address does not match" card is skipped');
   }
 
+  // 8. the unattended mode: the banner that every page carries and the card of the settings. It needs the code from the
+  // window as well. The cards above the one of the mode are hidden for the picture, so that the banner and the card
+  // fit into one image.
+  await go(page, '/');
+  const ua = await windowApi(page, holder, '/settings/confirm', 'POST', {});
+  if (ua.status === 200 && ua.body?.code) {
+    const on = await windowApi(page, holder, '/settings', 'PUT', { approval_mode: 'allow_all', allow_all_for: '24h', confirm_code: ua.body.code });
+    if (on.status === 200) {
+      await go(page, '/settings');
+      await page.waitForSelector('[data-testid="unattended-banner"]');
+      await page.evaluate(() => {
+        const mine = document.querySelector('[data-testid="unattended-card"]');
+        for (const c of document.querySelectorAll('main [data-slot="card"]')) {
+          if (c === mine) break;
+          c.style.display = 'none';
+        }
+      });
+      await shot('unattended', { until: '[data-testid="unattended-card"]' });
+      await windowApi(page, holder, '/settings', 'PUT', { approval_mode: 'ask' });
+    }
+  } else {
+    console.warn('  no confirmation code: the unattended mode picture is skipped');
+  }
+
   await context.close();
 }
 

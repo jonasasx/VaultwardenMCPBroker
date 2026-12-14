@@ -146,7 +146,16 @@ The window is a page served by the local daemon on `127.0.0.1`. The screenshots 
 </picture>
 
 </td>
-<td></td>
+<td width="50%" valign="top">
+
+**Unattended mode (optional).** For a machine where nobody answers. Only a person turns it on, with a code from the window; the banner stays on every page until it is off, and the log marks every call it let through.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/ui/unattended-dark-desktop.png">
+  <img alt="The banner Unattended mode is on: agents get secrets without asking you, with the button Turn questions back on, above the settings card with the risk text and the durations" src="docs/images/ui/unattended-light-desktop.png" width="100%">
+</picture>
+
+</td>
 </tr>
 </table>
 
@@ -171,6 +180,7 @@ English is the source. The other translations were written without a review by n
 | 🧼 **Output scrubbing** | The response, command output and stderr lose the value in about 40 encodings (percent, base64, hex, JSON, reversed and others). |
 | ⏱️ **Key lifetime you choose** | 1 to 30 days, or until restart. The key sits under OS protection and is wiped at the end or on "Lock now". |
 | 🧾 **Activity log without values** | Every use is logged: who, which item, where, what was decided. Kept 90 days, filterable, CSV export. |
+| 🤖 **Unattended mode (optional)** | For a machine where nobody answers: a person switches `approval_mode` to `allow_all` (for 1 hour, 24 hours, 7 days or until turned off) and agents get values without a question. Host binding, the locked vault and scrubbing stay; every call is logged as `allowed_auto`. An agent cannot turn it on. See the risk below. |
 | 🖥️ **Machines without a screen** | `unlock`, `watch`, `approve` and `log` in a terminal over SSH. A bell and a card in tmux. |
 | 🔑 **Send the key, not the password** | `send` moves the unlocked state to a remote machine over `ssh`, protected by a one-time 8-digit code. |
 | 🔌 **Wraps other MCP servers** | Playwright and others get placeholders substituted in their arguments and their output scrubbed. |
@@ -253,7 +263,7 @@ Trust here means checkable claims, not a promise. The design, the threat model a
 |---|---|---|
 | The value in the model's context, transcripts, logs | Placeholders in, scrubbing out (~40 encodings, plus fuzzy matches for long values) | Scrubbing catches mistakes and accidental leaks. A command that is allowed to run can transform the value (ROT13, base32) and slip it past |
 | Sending a token to the wrong host | Binding to the item's URI: scheme, host and port; subdomains only with `*.`; no `https` to `http` downgrade; private ranges and cloud metadata blocked; redirects drop credentials | A request to the right host may use any method, including `DELETE`. Items without an address, or with binding off, ask instead |
-| Use without your knowledge | Commands, files and wrapped tools always ask; "Always allow" exists only for a site; a card shows what exactly will run | You have to read the card |
+| Use without your knowledge | Commands, files and wrapped tools always ask (unless a person turned the unattended mode on: a switch only a person can flip, in the window or in a terminal, never an agent); "Always allow" exists only for a site; a card shows what exactly will run | You have to read the card |
 | The vault password and key | Only the daemon holds them; the password is never saved; the key is stored under OS protection (DPAPI) for the period you choose | While unlocked, the key lives in the daemon's memory |
 | The window and approvals | The window opens only for a human: a caller with an agent among its parent processes is refused. The session lives in the tab's memory, not in a cookie | The process chain is a hint. A hostile process of the same user can get around it |
 | Updates and downloads | SHA-256 and attestation for each release. The program checks for a new version itself and installs it only if the manifest carries a valid Ed25519 signature of the release key built into the program, is not expired, is not older than the installed version, and the downloaded file matches the size and SHA-256 in it ([docs/releasing.md](docs/releasing.md)). A new version that does not start is replaced by the old one | The release key is a single point of trust: whoever holds it can ship code. Binaries are not code-signed yet. A check shows GitHub your IP address |
@@ -261,6 +271,7 @@ Trust here means checkable claims, not a promise. The design, the threat model a
 
 ### What it does not protect against
 
+- **The unattended mode, once a person turns it on.** It is off by default. While it is on, any agent and any text an agent reads (prompt injection) can pull every secret the vault holds, and you see it only in the activity log afterwards. Items without an address are not bound to any host. Keep it for machines and times where that is acceptable, and prefer a limited duration ([docs/unattended-mode.md](docs/unattended-mode.md)).
 - **An agent that is actively hostile and runs as the same operating-system user.** It can read your files, start its own tools and click in your session. What would change that is a second factor outside the OS (Windows Hello, a hardware key). It is not implemented.
 - **A command you allowed.** "Allow once" for `exec` or `write_file` reveals the value to that command.
 - **No independent security audit yet.** Findings are welcome: see [SECURITY.md](SECURITY.md).
@@ -283,7 +294,7 @@ This describes how each approach generally works; individual tools differ. The b
 ## Quick start
 
 1. Download the file for your system from the [releases page](https://github.com/jonasasx/vaultwarden-mcp-broker/releases): `vaultwarden-mcp-broker-windows-x64.exe`, `vaultwarden-mcp-broker-linux-x64`, `vaultwarden-mcp-broker-macos-arm64` (Apple silicon) or `vaultwarden-mcp-broker-macos-x64`. The files are not code-signed yet, so Windows SmartScreen and macOS Gatekeeper ask for confirmation. Check the release's checksum and attestation as described in [docs/releasing.md](docs/releasing.md#verifying-a-download). Check the checksum and attestation first ([how](docs/releasing.md#verifying-a-download)).
-2. Windows: double-click it, or run it with the `setup` argument. Linux and macOS: `chmod +x <file>`, then `<file> setup`. It installs for the current user without administrator rights: copies itself (Windows `%LOCALAPPDATA%\Programs\vaultwarden-mcp-broker`, elsewhere `~/.local/bin`), starts the daemon, adds autostart (the `Run` key; a systemd user unit or an XDG autostart entry; a LaunchAgent) and a menu entry (Start menu, `.desktop` launcher; none on macOS), and connects the agents it finds. `setup --dry-run` prints the plan and changes nothing. Details: [docs/install.md](docs/install.md).
+2. Windows: double-click it, or run it with the `setup` argument. Linux and macOS: `chmod +x <file>`, then `<file> setup`. It installs for the current user without administrator rights: copies itself (Windows `%LOCALAPPDATA%\Programs\vaultwarden-mcp-broker`, elsewhere `~/.local/bin`), starts the daemon, adds autostart (the `Run` key; a systemd user unit or an XDG autostart entry; a LaunchAgent) and a menu entry (Start menu, `.desktop` launcher; none on macOS), and connects the agents it finds. `setup --dry-run` prints the plan and changes nothing. The first-run window asks how requests are handled ("Ask me for every request", preselected, or "Never ask me"); `setup --approval-mode ask|allow_all [--for 1h|24h|7d]` sets it at install time, and `allow_all` needs a person at a terminal who types the risk phrase. An update keeps the chosen mode and its end. Details: [docs/install.md](docs/install.md), [docs/unattended-mode.md](docs/unattended-mode.md).
 3. A page opens in your browser. Enter the address of your vault, your e-mail and the vault password. The password goes only to your server.
 4. Restart your agents so that they pick up the MCP server `vaultwarden-mcp-broker`.
 5. Ask an agent to use a password from the vault, for example: "call `https://api.example.com/v1/me` with the token from the item `Example API`". Answer the card, if one appears.

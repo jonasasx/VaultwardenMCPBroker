@@ -11,7 +11,7 @@ Error texts (`error.message`) are for a person and depend on the language of the
    A window request is **refused** (`window_forbidden`, text "The window has to be opened by the user: Start menu → "Vaultwarden MCP Broker"" (the text depends on the language of the daemon)) if a recognized agent (Claude Code, Codex, Qwen Code; the same chain as in `GET /api/connections`) is found among the caller's parent processes. The refusal is written to the audit trail together with the agent. The choice and the remaining risk are described in [daemon.md](daemon.md), section "Window and agent".
 3. The page `/` (static, no token) reads the fragment, **removes it from the address at once** (`history.replaceState`) and exchanges the token for a session: `POST /api/session {"token": "..."}`. The token is single-use and lives **30 s**. The response carries the session identifier **in the body** (`{"result": "ok", "session": "<64 hex>"}`); there are no cookies (a cookie is sent to any `127.0.0.1` port, so the window session is bound to a header instead). The page keeps the identifier only in the tab's memory and sends it in the `X-Broker-Session` header on every request. A session lives 12 hours and does not survive a page reload; after that (or after a reload) any call returns 401, and the page shows "The window is out of date" with the text "Close the window and open "Vaultwarden MCP Broker" from the Start menu.". Every token issue and every session creation is written to the audit trail (`tool: window`) together with the initiating agent, if there is one.
 4. Without the `X-Broker-Session` header (or with a wrong value; cookies are not accepted) every `/api/*` except `POST /api/session` returns 401.
-5. Changes that weaken protection (`ask_on_first_use=false`, `bind_host=false`) and a change of the server address require a window opened by the user, not by an agent (`window_opened_by_agent` is empty), and a fresh session no older than 10 minutes; details are under `PUT /api/settings`.
+5. Changes that weaken protection (`ask_on_first_use=false`, `bind_host=false`, `approval_mode=allow_all` or moving its end further away) and a change of the server address require a window opened by the user, not by an agent (`window_opened_by_agent` is empty), and a fresh session no older than 10 minutes; details are under `PUT /api/settings`.
 
 The page must poll the API: `GET /api/status` every 3-5 seconds. While the page is polling (the last call is not older than 20 s), the daemon considers the window open and does not open the browser itself. The approval list, `GET /api/approvals`, is polled in the same loop.
 
@@ -98,6 +98,7 @@ Response 200: `{"result": "ok"}`. The session stops being valid.
 | `language` | the setting `language`: `auto` (follow the system) or a language id (`en`, `ru`, `zh-CN`, `es`, `pt-BR`, `de`, `fr`, `ja`, `ko`, `th`). The window applies it on every poll of the status |
 | `language_effective` | the id of the language the daemon uses now for its texts (the setting, or what `--lang`, `VW_MCP_BROKER_LANG` or the operating system gave when the setting is `auto`) |
 | `tamper_notice` | `null` or a text in the language of the daemon: at startup the daemon found `settings.json` and/or `decisions.json` changed not through the daemon (the checksum did not match). The settings were reset to safe values and the "Always" decisions were deleted. Show it prominently; the text stays until the daemon is restarted |
+| `approval` | `{"mode": "ask" or "allow_all", "until": RFC 3339 or null}`: the unattended mode ([unattended-mode.md](unattended-mode.md)). While `mode` is `allow_all` show the banner "Unattended mode is on: agents get secrets without asking you" on every page, with the end and the button "Turn questions back on" (`PUT /api/settings` with `approval_mode: "ask"`, no code). A timed mode whose end passed is reported as `ask` |
 | `protection` | the protection state from the settings: `ask_on_first_use`, `bind_host`. If at least one is `false`, show the label "Protection weakened" on the main screen |
 | `policy` | the retention ceiling from the administrator's `policy.json`; `choices` are the values allowed for the form's list; `invalid` means the policy file is damaged and only `0` is in effect; `default_server` is the server address that the connection form offers while nothing is saved (an empty string means not set or the value is not valid) |
 
@@ -262,10 +263,10 @@ The `tool` values and their meaning:
 
 | `tool` | Source | Meaning |
 |---|---|---|
-| `http_request`, `exec`, `write_file`, the tool name of a wrapped MCP server | engine | a call; `decision`: `uri_match` (the host matched the item's URI), `ask_off`, `allow_once`, `allow_always_stored`, `allow_always`, `deny`, `no_secrets` |
-| `approval` | daemon | the decision on a request: `decision` = `allow_once`, `allow_always`, `deny`, `timeout`, `revoked`; `status` = `ok`, `denied`, `timeout`; `note` is the scope; a refusal by host: `decision: deny`, `error: "denied host"` |
+| `http_request`, `exec`, `write_file`, the tool name of a wrapped MCP server | engine | a call; `decision`: `uri_match` (the host matched the item's URI), `ask_off`, `allowed_auto` (the unattended mode), `allow_once`, `allow_always_stored`, `allow_always`, `deny`, `no_secrets` |
+| `approval` | daemon | the decision on a request: `decision` = `allow_once`, `allow_always`, `allowed_auto` (the unattended mode let the call through without a question; `auto: true`, plus `client`, `agent` and `pid` of the process that asked), `deny`, `timeout`, `revoked`; `status` = `ok`, `denied`, `timeout`; `note` is the scope; a refusal by host: `decision: deny`, `error: "denied host"` |
 | `vault` | daemon | `note`: `unlock retention_days=N`, `lock`, `expired`, `auth_failed`, `idle_lock`, `tampered`, `restored`, `restore_server_unreachable`, `restore_timeout`, `unlock_failed`, `retention days=N`, `save_failed` |
-| `settings` | daemon | a change of `ask_on_first_use` or `bind_host` |
+| `settings` | daemon | a change of `ask_on_first_use`, `bind_host` or the approval mode (`approval_mode=allow_all until=...`, `approval_mode=ask (turned off by a person)`, `approval_mode=ask (expired)`; `initiator`: `window`, `cli` or `daemon`) |
 | `window` | daemon | issue of a sign-in token (`note: login token issued`, `via`: `open` at the user's request, `auto` on the daemon's initiative, `dev` in a test build), creation of a window session (`note: window session created`), a refusal to open the window for an agent (`status: denied`, `note: open refused…`); the `agent` field is the initiating agent, if there is one. Tokens are never written to the audit trail |
 | `integrity` | daemon | at startup the settings or decisions file did not match its checksum: reset |
 | `ipc` | daemon | a refusal to a process that is not the broker (`error: "peer image mismatch"`, `pid`) |
@@ -278,12 +279,14 @@ Audit files are kept for 90 days; a query covers everything that exists.
 ```json
 {"settings": {"server": "https://vault.example.com", "email": "user@example.com",
   "retention_days": 7, "ask_on_first_use": true, "bind_host": true, "idle_lock_minutes": 0,
-  "headless": "auto", "update_policy": "auto", "language": "auto"},
+  "headless": "auto", "update_policy": "auto", "language": "auto",
+  "approval_mode": "ask", "allow_all_until": null},
+ "approval": {"mode": "ask", "until": null},
  "policy": {"max_retention_days": 30, "choices": [0, 1, 3, 7, 14, 30], "invalid": false},
  "retention_choices": [0, 1, 3, 7, 14, 30]}
 ```
 
-`PUT` accepts any subset of the `settings` fields (absent ones stay) plus the service fields `confirm_code` and `confirm_server_change`; the response is the same as for `GET`.
+`PUT` accepts any subset of the `settings` fields (absent ones stay) plus the service fields `confirm_code`, `confirm_server_change` and `allow_all_for`; the response is the same as for `GET`.
 
 | Field | Meaning | Default |
 |---|---|---|
@@ -292,12 +295,14 @@ Audit files are kept for 90 days; a query covers everything that exists.
 | `retention_days` | the period offered in the unlock form | 7 |
 | `ask_on_first_use` | ask when an agent uses an item for the first time | on |
 | `bind_host` | the value goes over HTTP only to the host from the item's URI (host binding) | on |
+| `approval_mode` | `ask` (a person answers requests) or `allow_all` (unattended: no questions). Turning it on is a weakening of protection (the code flow below); any other value: 400 `invalid_field` (`field: approval_mode`) | `ask` |
+| `allow_all_for` | write-only, with `approval_mode: "allow_all"`: `1h`, `24h`, `7d` or `forever` (the default); the daemon sets `allow_all_until` from it; any other value: 400 `invalid_field` (`field: allow_all_for`). `allow_all_until` itself (RFC 3339, read-only) cannot be written | `forever` |
 | `idle_lock_minutes` | lock after N minutes without use (`0` means off, 1-1440) | 0 |
 | `language` | language of the texts: `auto` or one of the ids listed under `GET /api/status`; any other value is refused with 400 `invalid_field` (`field: language`). A change takes effect at once for the texts of the daemon (unless the daemon was started with `--lang`, which stays) | `auto` |
 
 The administrator's `policy.json` file (`%PROGRAMDATA%\vaultwarden-mcp-broker\policy.json`): `max_retention_days`, `allow_weak_kdf` (`false` by default) and `default_server` (the Vaultwarden address that the connection form offers until a server is saved; it goes through the same validation as the server address, otherwise it is ignored). While `allow_weak_kdf` is off, the daemon refuses to sign in to a server that announced PBKDF2 below 100,000 iterations or Argon2id below 2 iterations and 16 MiB (see the `invalid_field` error of `/api/unlock`).
 
-Errors: 400 `invalid_field` for `server`, `email`, `retention_days` ("Password retention period: 0, 1, 3, 7, 14, 30. The administrator allows at most N days."), `idle_lock_minutes` (the auto-lock range message: 1 to 1440 minutes, or 0 to turn off); 409 `locked_required`, "To change the server or the e-mail, lock the vault first" (when the vault is unlocked); 500 `internal`, "Could not save the settings". The daemon accepts a **weakening of protection** (`ask_on_first_use` from `true` to `false`, `bind_host` from `true` to `false`) only in this way:
+Errors: 400 `invalid_field` for `server`, `email`, `retention_days` ("Password retention period: 0, 1, 3, 7, 14, 30. The administrator allows at most N days."), `idle_lock_minutes` (the auto-lock range message: 1 to 1440 minutes, or 0 to turn off); 409 `locked_required`, "To change the server or the e-mail, lock the vault first" (when the vault is unlocked); 500 `internal`, "Could not save the settings". The daemon accepts a **weakening of protection** (`ask_on_first_use` from `true` to `false`, `bind_host` from `true` to `false`, `approval_mode` from `ask` to `allow_all`, or a later or missing end of a running `allow_all`) only in this way:
 
 1. The window was opened by the user, not by an agent (`window_opened_by_agent: null`), otherwise 403 `session_opened_by_agent`: "An agent opened this window, not you: these changes are turned off here. Close the window and open it yourself: Start menu → "Vaultwarden MCP Broker"".
 2. The session is not older than 10 minutes, otherwise 403 `fresh_session_required` ("This change weakens the protection and needs a fresh window session (not older than 10 minutes). Close the window and open it again: Start menu → "Vaultwarden MCP Broker"").

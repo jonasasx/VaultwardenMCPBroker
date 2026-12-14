@@ -18,6 +18,7 @@ The interface comes in ten languages ([i18n.md](i18n.md)); English is the source
 | Opening the window | **The window is out of date**, "open Vaultwarden MCP Broker from the Start menu" | Окно устарело | terminal, command, `vaultwarden-mcp-broker open` / терминал, команда |
 | The agent's browser tools | **agent's browser** | браузер агента | Playwright, MCP |
 | Updating the program | **update**, **version**, "Check now", "Update now", "Install automatically", "Only notify", "Do not check" | обновление, версия, Проверить сейчас, Обновить сейчас, Ставить автоматически, Только сообщать, Не проверять | patch, release, manifest, signature key / патч, релиз, манифест |
+| Agents get passwords without a question | **unattended mode** ("Turn on unattended mode", "Turn questions back on"); the values taken are "secrets" only here | режим без присмотра | automatic mode, auto-approve / автоматический режим |
 | Weakened protection | label **Protection weakened** | Защита ослаблена | unsafe mode / небезопасный режим |
 | The section with commands and technical details | **For advanced users** (`<details data-expert>`, component `ExpertBlock`) | Для опытных | n/a |
 | The page that lists who used which item | **Activity log** (navigation label and page title) | Журнал | audit trail, journal (in the window) |

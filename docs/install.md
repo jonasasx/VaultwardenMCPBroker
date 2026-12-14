@@ -50,7 +50,7 @@ Notes:
 |---|---|
 | `vaultwarden-mcp-broker` | same as `setup` |
 | `unlock`, `watch`, `approvals`, `approve`, `log`, `decisions`, `settings`, `status`, `lock`, `send`, `receive` | work from a terminal, including on a machine without a screen ([cli.md](cli.md)) |
-| `setup [--no-open] [--no-agents] [--dry-run]` | install or repair; `--dry-run` shows the plan and changes nothing |
+| `setup [--no-open] [--no-agents] [--dry-run] [--approval-mode ask\|allow_all [--for 1h\|24h\|7d]]` | install or repair; `--dry-run` shows the plan and changes nothing. `--approval-mode` sets the approval mode before the daemon starts (see below) |
 | `update [--dry-run] [--yes]` | download the latest release from GitHub, verify it ([releasing.md](releasing.md)), install it, restart the daemon, check that the new program answers and go back to the old one if it does not. Not while a request waits for an answer; with the key kept in memory only (retention 0) it needs `--yes`, because the restart locks the vault |
 | `update --check [--json]` | ask the release server and verify the manifest, change nothing. Exit code 0: nothing newer; 10: a newer version is published; 1: the check failed |
 | `rollback [--yes] [--dry-run]` | put back the program file that the last update replaced (a copy is kept in the data directory); the automatic update then leaves that version alone |
