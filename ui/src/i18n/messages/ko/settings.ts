@@ -68,7 +68,7 @@ export default {
   'settings.wrap.description':
     '에이전트가 브라우저를 제어하는 경우 브로커가 에이전트에게 값을 보여 주지 않고 페이지에 비밀번호를 직접 채워 넣을 수 있습니다. 에이전트는 다시 시작한 후에 변경 사항을 반영합니다.',
   'settings.updates.title': '업데이트',
-  'settings.updates.description': '브로커의 새 버전에는 개발자 서명이 포함됩니다. 브로커는 서명되지 않은 파일을 설치하지 않습니다.',
+  'settings.updates.description': '브로커의 새 버전에는 개발자의 서명이 있으며 서명되지 않은 파일은 설치하지 않습니다. 기본적으로는 새 버전이 나왔다고 알려 주기만 하며 설치는 직접 합니다.',
   'settings.updates.policySaved': '업데이트 방식을 저장했습니다.',
 
   'settings.about.title': '정보',
@@ -92,4 +92,5 @@ export default {
   'settings.language.group': '인터페이스 언어',
   'settings.language.system': '시스템 기본값',
   'settings.language.systemNow': '현재 {language}',
+  'settings.verifyUnavailable': '이 컴퓨터는 화면에서 확인을 요청할 수 없으므로 보호 수준을 낮추는 변경과 에이전트를 허용하는 답변은 여기서 거부됩니다.',
 } satisfies Dict;

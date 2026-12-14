@@ -140,6 +140,80 @@ pub async fn call(
     }
 }
 
+/// How many codes a person may type for one action before the command gives up.
+const CODE_TRIES: usize = 3;
+
+/// Reads a line, handing the worker over first on a multi-threaded runtime (a terminal reads synchronously).
+fn read_blocking(term: &mut dyn Term) -> Line {
+    match tokio::runtime::Handle::try_current().map(|h| h.runtime_flavor()) {
+        Ok(tokio::runtime::RuntimeFlavor::MultiThread) => {
+            tokio::task::block_in_place(|| term.read_line(None))
+        }
+        _ => term.read_line(None),
+    }
+}
+
+/// A call of a method that needs the verification of the person (docs/user-verification.md): the operating
+/// system asks him on the screen of this computer while the call waits (at most `limit`), or a dialog on that screen
+/// shows a code, which is typed here and sent with the repeated call. The code is not in any answer of the daemon:
+/// a command that cannot see the screen cannot go on.
+///
+/// # Errors
+/// See [`Fail`]; a refusal of the verification is a `Fail::Refused` with its code (`verification_denied`,
+/// `verification_unavailable`, ...).
+pub async fn call_verified(
+    client: &Arc<DaemonClient>,
+    term: &mut dyn Term,
+    method: &str,
+    params: Value,
+    limit: std::time::Duration,
+) -> Result<Value, Fail> {
+    // say what to expect when the system is going to ask
+    if let Ok(st) = call(client, term, "cli_status", json!({})).await
+        && st
+            .get("verification")
+            .and_then(|v| v.get("mode"))
+            .and_then(Value::as_str)
+            == Some("system")
+    {
+        term.out(&format!("{}\n", i18n::t!("cli.verify.system")));
+    }
+    let mut params = params;
+    let mut tries = 0;
+    loop {
+        let r = match tokio::time::timeout(limit, call(client, term, method, params.clone())).await
+        {
+            Ok(r) => r,
+            Err(_) => Err(Fail::Io),
+        };
+        let Err(Fail::Refused {
+            code: c,
+            message,
+            data,
+        }) = &r
+        else {
+            return r;
+        };
+        let challenge = c == code::VERIFICATION_REQUIRED || c == code::INVALID_VERIFICATION_CODE;
+        let id = data.get("id").and_then(Value::as_str).unwrap_or("");
+        if !challenge || id.is_empty() || tries >= CODE_TRIES {
+            return r;
+        }
+        if c == code::INVALID_VERIFICATION_CODE {
+            term.err(&text::para(message, term.width()));
+        }
+        tries += 1;
+        term.out(&format!("{}\n> ", i18n::t!("cli.verify.typeCode")));
+        let typed = match read_blocking(term) {
+            Line::Text(t) => t,
+            _ => return r,
+        };
+        if let Some(o) = params.as_object_mut() {
+            o.insert("verify".into(), json!({"id": id, "code": typed}));
+        }
+    }
+}
+
 /// Prints the reason of a failure and gives the exit code.
 pub fn report(term: &mut dyn Term, f: &Fail) -> i32 {
     let st = text::Style::new(term.color());

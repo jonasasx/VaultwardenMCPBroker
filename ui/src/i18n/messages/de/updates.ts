@@ -6,8 +6,10 @@ export default {
   'updates.policy.auto': 'Automatisch installieren',
   'updates.policy.notify': 'Nur benachrichtigen',
   'updates.policy.off': 'Nicht prüfen',
-  'updates.policy.autoHelp': 'Der Broker sucht nach Updates, lädt die signierte Version herunter und installiert sie, wenn keine Agent-Anfragen auf eine Antwort warten.',
-  'updates.policy.notifyHelp': 'Der Broker sucht nach Updates und benachrichtigt Sie darüber. Eine Version installieren Sie selbst mit der Schaltfläche „Jetzt aktualisieren“. Erforderliche Updates werden automatisch installiert.',
+  'updates.policy.autoHelp':
+    'Der Broker prüft auf Updates, lädt die signierte Version herunter und installiert sie selbst, wenn keine Anfragen von Agents warten. Neuer Code läuft dann ohne Ihre Bestätigung: Aktivieren Sie das nur, wenn Sie dem Release-Kanal vertrauen.',
+  'updates.policy.notifyHelp':
+    'Die Standardeinstellung. Der Broker prüft auf Updates und meldet sie, und Sie installieren die Version mit einem Klick. Auch ein erforderliches Update wird nur angezeigt und nie ohne Sie installiert.',
   'updates.policy.offHelp': 'Der Broker sucht nicht nach Updates. Mit der Schaltfläche „Jetzt prüfen“ können Sie manuell suchen.',
 
   // State line
@@ -38,6 +40,8 @@ export default {
   // Banner on the home page
   'updates.banner.released': 'Version {version} ist erschienen.',
   'updates.banner.forced': 'Sie ist erforderlich: Ihre Version wird nicht mehr unterstützt.',
-  'updates.banner.install': 'Sie können sie in den Einstellungen installieren.',
+  'updates.banner.install': 'Der Broker installiert sie nicht selbst.',
   'updates.banner.open': 'Einstellungen öffnen',
+  'updates.banner.installNow': 'Update installieren',
+  'updates.banner.installing': 'Wird installiert …',
 } satisfies Dict;

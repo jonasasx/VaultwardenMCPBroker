@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { RadioGroup } from '@/components/RadioGroup';
 import { RiskDialog } from '@/components/RiskDialog';
+import { useVerify } from '@/components/VerifyDialog';
 import { api, type ApiError } from '@/lib/api';
 import type { AllowAllFor } from '@/lib/types';
 import { useNavigate } from 'react-router-dom';
@@ -16,9 +17,9 @@ import { Card, CardContent } from '@/components/ui/card';
 import { useStatus } from '@/lib/StatusContext';
 import { cn } from '@/lib/utils';
 
-const STEPS: MessageKey[] = ['wizard.step.vault', 'wizard.step.agents', 'wizard.step.requests'];
+const STEPS: MessageKey[] = ['wizard.step.vault', 'wizard.step.agents', 'wizard.step.requests', 'wizard.step.updates'];
 
-/** The first-run wizard: the vault and the password in one form, then connecting the agents and a check. */
+/** The first-run wizard: the vault and the password in one form, then connecting the agents and a check, the handling of requests and of updates. */
 export default function WizardPage() {
   const t = useT();
   const { status, applyStatus, setWarning, setUnlockNote } = useStatus();
@@ -79,7 +80,8 @@ export default function WizardPage() {
             </div>
           )}
           {step === 2 && <AgentsStep onDone={() => setStep(3)} />}
-          {step === 3 && <RequestsStep onDone={() => nav('/', { replace: true })} />}
+          {step === 3 && <RequestsStep onDone={() => setStep(4)} />}
+          {step === 4 && <UpdatesStep onDone={() => nav('/', { replace: true })} />}
         </CardContent>
       </Card>
     </main>
@@ -130,15 +132,17 @@ function RequestsStep({ onDone }: { onDone: () => void }) {
   const [choice, setChoice] = useState<'ask' | 'never'>(status?.approval_default === 'allow_all' ? 'never' : 'ask');
   const [howLong, setHowLong] = useState<AllowAllFor>('1h');
   const [risk, setRisk] = useState(false);
+  // "Never ask me" is confirmed by the operating system on the screen of the computer
+  const verify = useVerify();
   const options = [
     { value: 'ask' as const, label: t('wizard.requests.ask') },
     { value: 'never' as const, label: t('wizard.requests.never') },
   ];
   const durations = (['1h', '24h', '7d', 'forever'] as const).map((v) => ({ value: v, label: t(`settings.unattended.duration.${v}` as const) }));
 
-  async function apply(code: string): Promise<ApiError | null> {
+  async function apply(): Promise<ApiError | null> {
     try {
-      await api.saveSettings({ approval_mode: 'allow_all', allow_all_for: howLong, confirm_code: code });
+      await verify.run((proof) => api.saveSettings({ approval_mode: 'allow_all', allow_all_for: howLong, ...(proof ? { verify: proof } : {}) }));
     } catch (e) {
       return e as ApiError;
     }
@@ -172,10 +176,79 @@ function RequestsStep({ onDone }: { onDone: () => void }) {
       )}
       <div>
         <Button onClick={() => (choice === 'ask' ? onDone() : setRisk(true))} className="sm:min-w-44">
-          {t('wizard.done')}
+          {t('wizard.next')}
         </Button>
       </div>
       <RiskDialog kind={risk ? 'approval_mode' : null} onCancel={() => setRisk(false)} apply={apply} />
+      {verify.dialog}
+    </div>
+  );
+}
+
+/**
+ * How updates are handled: tell me (the default, installing is one click) or install automatically. Automatic installation is a weakening of
+ * the protection (code that the user has not seen runs next to the vault), so it goes through the same risk dialog and the same confirmation as the
+ * unattended mode.
+ */
+function UpdatesStep({ onDone }: { onDone: () => void }) {
+  const t = useT();
+  const { refresh } = useStatus();
+  const [choice, setChoice] = useState<'notify' | 'auto'>('notify');
+  const [risk, setRisk] = useState(false);
+  const verify = useVerify();
+  const options = [
+    { value: 'notify' as const, label: t('updates.policy.notify') },
+    { value: 'auto' as const, label: t('updates.policy.auto') },
+  ];
+
+  async function save(policy: 'notify' | 'auto'): Promise<ApiError | null> {
+    try {
+      await verify.run((proof) => api.saveSettings({ update_policy: policy, ...(proof ? { verify: proof } : {}) }));
+    } catch (e) {
+      return e as ApiError;
+    }
+    await refresh();
+    return null;
+  }
+
+  async function finish() {
+    if (choice === 'auto') {
+      setRisk(true);
+      return;
+    }
+    // "notify" is what a fresh installation has already; it is written so that a copy that was set to "auto" before follows the choice
+    const err = await save('notify');
+    if (!err) onDone();
+  }
+
+  return (
+    <div className="flex flex-col gap-4" data-testid="wizard-step-4">
+      <div>
+        <h2 className="text-lg font-semibold">{t('wizard.updates.title')}</h2>
+        <p className="mt-1 text-sm text-muted-foreground">{t('wizard.updates.text')}</p>
+      </div>
+      <RadioGroup options={options} value={choice} onChange={setChoice} ariaLabel={t('wizard.updates.group')} />
+      <p className="text-sm text-muted-foreground" data-testid="wizard-updates-hint">
+        {choice === 'notify' ? t('wizard.updates.notifyHint') : t('wizard.updates.autoHint')}
+      </p>
+      <div>
+        <Button onClick={() => void finish()} className="sm:min-w-44">
+          {t('wizard.done')}
+        </Button>
+      </div>
+      <RiskDialog
+        kind={risk ? 'update_policy' : null}
+        onCancel={() => setRisk(false)}
+        apply={async () => {
+          const err = await save('auto');
+          if (!err) {
+            setRisk(false);
+            onDone();
+          }
+          return err;
+        }}
+      />
+      {verify.dialog}
     </div>
   );
 }

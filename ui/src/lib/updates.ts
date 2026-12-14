@@ -6,8 +6,8 @@ import type { UpdateInfo, UpdatePolicy, UpdateResult } from './types';
 /** The ways to update, in the language of the window at the moment of the call. */
 export function policyOptions(): { value: UpdatePolicy; label: string }[] {
   return [
-    { value: 'auto', label: t('updates.policy.auto') },
     { value: 'notify', label: t('updates.policy.notify') },
+    { value: 'auto', label: t('updates.policy.auto') },
     { value: 'off', label: t('updates.policy.off') },
   ];
 }

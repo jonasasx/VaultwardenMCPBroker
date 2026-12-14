@@ -115,4 +115,6 @@ export default {
   'format.vault.retentionShortened': 'Speicherdauer verkürzt',
   'format.vault.saveFailed': 'Das Passwort konnte nicht auf der Festplatte gespeichert werden',
   'format.vault.other': 'Tresor',
+  'format.action.verify': 'Bestätigung am Bildschirm des Computers',
+  'format.action.policy': 'Richtlinie des Administrators',
 } satisfies Dict;

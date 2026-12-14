@@ -30,7 +30,9 @@ use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWr
 use zeroize::Zeroizing;
 
 use crate::text::{Style, human_time, para, styled};
-use crate::{EXIT_FAIL, EXIT_OK, EXIT_USAGE, Fail, Line, Term, call, report, require_terminal};
+use crate::{
+    EXIT_FAIL, EXIT_OK, EXIT_USAGE, Fail, Line, Term, call, call_verified, report, require_terminal,
+};
 
 /// Prefix of every protocol line: whatever else the remote shell prints to its standard output is skipped.
 const PREFIX: &str = "SBX1 ";
@@ -451,7 +453,16 @@ where
             _ => return EXIT_FAIL,
         }
     };
-    let mut r = match call(client, term, "cli_export", json!({"days": opts.days})).await {
+    // the saved sign-in leaves only after the operating system has asked the person on the screen
+    let mut r = match call_verified(
+        client,
+        term,
+        "cli_export",
+        json!({"days": opts.days}),
+        crate::commands::VERIFY_WAIT,
+    )
+    .await
+    {
         Ok(r) => r,
         Err(f) => return report(term, &f),
     };

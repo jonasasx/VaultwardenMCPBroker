@@ -22,9 +22,23 @@ export default {
     'Agents will get any password, token or key from the vault without asking you, and requests will stop appearing. An agent, or anyone who gets text in front of an agent (a web page, a file, a message: prompt injection), can pull every secret the vault holds. You will see it only in the activity log afterwards. The address check of items that have addresses stays on. Turn it on only for a computer where nobody is at the screen to answer.',
   'common.risk.unattended.confirm': 'Turn on unattended mode',
   'common.risk.unattended.keep': 'Keep asking me',
-  'common.risk.explain': 'To confirm that it is you, enter the code shown below. The code is valid for 2 minutes.',
-  'common.risk.stale': 'The previous code expired or was entered wrongly. A new one is shown.',
-  'common.risk.codeLabel': 'Confirmation code',
-  'common.risk.enterCode': 'Enter the code',
   'common.risk.keep': 'Keep it on',
+  'common.risk.updateAuto.title': 'Install updates automatically?',
+  'common.risk.updateAuto.text':
+    'New versions will be installed without asking you. Whoever signs a release then decides what runs next to your vault. Without this, the broker only tells you that a version is out.',
+  'common.risk.verifySystem': 'After you confirm here, the system asks you once more on the screen of this computer (PIN, fingerprint or password).',
+  'common.risk.verifyChallenge': 'After you confirm here, a dialog with a code opens on the screen of this computer. You type the code back here.',
+  'common.risk.verifyUnavailable': 'This computer cannot ask you on its screen, so the broker will refuse this change.',
+  'common.verify.waitingTitle': 'Confirm on this computer',
+  'common.verify.waitingText':
+    'The system is asking you to confirm. Look at the screen of this computer: it may ask for your PIN, fingerprint or password.',
+  'common.verify.codeTitle': 'Enter the code from the dialog',
+  'common.verify.codeText':
+    'A dialog with a code is open on the screen of this computer. Type the code here to confirm. If you did not start this, close the dialog and do nothing.',
+  'common.verify.codeLabel': 'Code from the dialog',
+  'common.verify.triesLeft': 'Tries left: {count}.',
+  'common.verify.submit': 'Confirm',
+  'common.verify.cancelled': 'Not confirmed. Nothing was changed.',
+  'common.risk.updateAuto.confirm': 'Install automatically',
+  'common.risk.updateAuto.keep': 'Only notify',
 };

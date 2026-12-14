@@ -24,9 +24,25 @@ export default {
     'Os agentes receberão qualquer senha, token ou chave do cofre sem perguntar a você, e as solicitações deixarão de aparecer. Um agente, ou qualquer pessoa que consiga colocar um texto na frente de um agente (uma página da web, um arquivo, uma mensagem: injeção de prompt), pode extrair todos os segredos do cofre. Você só verá isso depois, no registro de atividades. A verificação do endereço dos itens que têm endereço continua ativa. Ative apenas em um computador em que ninguém esteja diante da tela para responder.',
   'common.risk.unattended.confirm': 'Ativar o modo sem supervisão',
   'common.risk.unattended.keep': 'Continuar perguntando',
-  'common.risk.explain': 'Para confirmar que é você, digite o código mostrado abaixo. O código é válido por 2 minutos.',
-  'common.risk.stale': 'O código anterior expirou ou foi digitado incorretamente. Um novo código é exibido.',
-  'common.risk.codeLabel': 'Código de confirmação',
-  'common.risk.enterCode': 'Digite o código',
   'common.risk.keep': 'Manter ativado',
+  'common.risk.updateAuto.title': 'Instalar as atualizações automaticamente?',
+  'common.risk.updateAuto.text':
+    'As versões novas serão instaladas sem perguntar a você. Quem assina as versões passa a decidir o que roda ao lado do seu cofre. Sem isso, o broker apenas avisa que há uma versão nova.',
+  'common.risk.verifySystem':
+    'Depois que você confirmar aqui, o sistema perguntará mais uma vez na tela deste computador (PIN, impressão digital ou senha).',
+  'common.risk.verifyChallenge':
+    'Depois que você confirmar aqui, uma caixa de diálogo com um código será aberta na tela deste computador. Você digita o código aqui.',
+  'common.risk.verifyUnavailable': 'Este computador não consegue perguntar a você na tela dele, então o broker recusará esta alteração.',
+  'common.verify.waitingTitle': 'Confirme neste computador',
+  'common.verify.waitingText':
+    'O sistema está pedindo que você confirme. Olhe a tela deste computador: ele pode pedir o PIN, a impressão digital ou a senha.',
+  'common.verify.codeTitle': 'Digite o código da caixa de diálogo',
+  'common.verify.codeText':
+    'Há uma caixa de diálogo com um código aberta na tela deste computador. Digite o código aqui para confirmar. Se não foi você quem iniciou isso, feche a caixa e não faça nada.',
+  'common.verify.codeLabel': 'Código da caixa de diálogo',
+  'common.verify.triesLeft': 'Tentativas restantes: {count}.',
+  'common.verify.submit': 'Confirmar',
+  'common.verify.cancelled': 'Não confirmado. Nada foi alterado.',
+  'common.risk.updateAuto.confirm': 'Instalar automaticamente',
+  'common.risk.updateAuto.keep': 'Apenas avisar',
 } satisfies Dict;

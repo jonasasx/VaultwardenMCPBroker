@@ -1,10 +1,10 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
-import { addApproval, CONFIRM_CODE, expectVocabulary, mockState, openWindow, scenario, spaGo } from './helpers';
+import { addApproval, expectVocabulary, mockState, openWindow, scenario, spaGo } from './helpers';
 
 const BANNER = 'Unattended mode is on: agents get secrets without asking you';
 
-test('unattended mode: the card, the risk dialog with the code, the banner on every page, one click back', async ({ page, request }) => {
+test('unattended mode: the card, the risk dialog, the banner on every page, one click back', async ({ page, request }) => {
   await scenario(request, {});
   await openWindow(page, '', '/settings');
   const card = page.getByTestId('unattended-card');
@@ -13,27 +13,24 @@ test('unattended mode: the card, the risk dialog with the code, the banner on ev
   await expect(card).toContainText('prompt injection');
   await expect(page.getByTestId('unattended-banner')).toHaveCount(0);
 
-  // the duration, then the risk dialog: the same code flow as for the other protections
+  // the duration, then the risk dialog; the confirmation itself is the question of the operating system on the screen of the computer
   await card.getByRole('radio', { name: '24 hours' }).click();
   await card.getByRole('button', { name: 'Turn on unattended mode…' }).click();
   const dlg = page.getByRole('dialog');
   await expect(dlg).toContainText('Turn on unattended mode?');
   await expect(dlg).toContainText('prompt injection');
-  await expect(dlg.getByTestId('risk-code')).toHaveText('482 917');
+  await expect(dlg.getByTestId('risk-verify-note')).toContainText('the system asks you once more on the screen of this computer');
   const confirm = dlg.getByRole('button', { name: 'Turn on unattended mode' });
-  await expect(confirm).toBeDisabled();
+  await expect(confirm).toBeEnabled();
   // Esc or "Keep asking me" changes nothing
   await dlg.getByRole('button', { name: 'Keep asking me' }).click();
   await expect(dlg).toHaveCount(0);
   expect((await mockState(request)).settings).toMatchObject({ approval_mode: 'ask' });
 
   await card.getByRole('button', { name: 'Turn on unattended mode…' }).click();
-  await dlg.getByLabel('Enter the code').fill('111 111');
-  await expect(confirm).toBeDisabled();
-  await dlg.getByLabel('Enter the code').fill(CONFIRM_CODE);
   await confirm.click();
 
-  // the banner is on, the card says so, the request carried the duration and the code
+  // the banner is on, the card says so, the request carried the duration and no code: nothing the page sends answers for the person
   const banner = page.getByTestId('unattended-banner');
   await expect(banner).toContainText(BANNER);
   await expect(page.getByTestId('unattended-until')).toContainText(/^Until .*\.$/);
@@ -42,10 +39,11 @@ test('unattended mode: the card, the risk dialog with the code, the banner on ev
   const st = await mockState(request);
   expect(st.settings).toMatchObject({ approval_mode: 'allow_all' });
   expect(st.settings.allow_all_until).toEqual(expect.any(String));
-  expect(st.calls.find((c) => c.method === 'PUT' && c.path === '/api/settings' && c.body.approval_mode === 'allow_all')?.body).toMatchObject({
-    allow_all_for: '24h',
-    confirm_code: CONFIRM_CODE,
-  });
+  const put = st.calls.find((c) => c.method === 'PUT' && c.path === '/api/settings' && c.body.approval_mode === 'allow_all')?.body;
+  expect(put).toMatchObject({ allow_all_for: '24h' });
+  expect(put).not.toHaveProperty('confirm_code');
+  expect(put).not.toHaveProperty('verify');
+  expect(st.calls.filter((c) => c.path === '/api/settings/confirm')).toHaveLength(0);
 
   // every page carries the banner
   for (const path of ['/', '/log', '/permissions', '/settings']) {
@@ -95,7 +93,6 @@ test('unattended mode: waiting requests are answered when it comes on', async ({
   expect((await mockState(request)).approvals).toBe(1);
   const card = page.getByTestId('unattended-card');
   await card.getByRole('button', { name: 'Turn on unattended mode…' }).click();
-  await page.getByRole('dialog').getByLabel('Enter the code').fill(CONFIRM_CODE);
   await page.getByRole('dialog').getByRole('button', { name: 'Turn on unattended mode' }).click();
   await expect(page.getByTestId('unattended-banner')).toBeVisible();
   expect((await mockState(request)).approvals).toBe(0);

@@ -28,6 +28,7 @@ use crate::session_store::SessionStore;
 use crate::settings::{DecisionsFileStore, HeadlessMode, Policy, SettingsStore};
 use crate::sys;
 use crate::vault::Vault;
+use crate::verify::{UserVerifier, Verifier};
 use crate::window::{
     BrowserOpener, NoBrowser, NoNotifier, Notifier, Opener, SystemNotifier, Window,
 };
@@ -77,6 +78,10 @@ pub struct DaemonConfig {
     pub update_timing: crate::updates::AutoTiming,
     /// Protection of the key of the files' checksums (default: the platform's, with an entropy file of its own).
     pub integrity_protector: Option<Box<dyn Protector>>,
+    /// Asks the person on the screen (Windows Hello, the system password prompt, a dialog with a code). The
+    /// default is the backend of the system; a development build also reads `VW_MCP_BROKER_VERIFIER`. Tests
+    /// pass a fake: the real dialogs do not run in CI.
+    pub verifier: Arc<dyn UserVerifier>,
     /// Development builds only: serve the window also to a caller that has an agent among its parent
     /// processes. Always false in a release build.
     pub skip_agent_check: bool,
@@ -120,6 +125,7 @@ impl DaemonConfig {
             updater: None,
             update_timing: crate::updates::AutoTiming::default(),
             integrity_protector: None,
+            verifier: crate::verify::system_backend(),
             skip_agent_check: dev("VW_MCP_BROKER_SKIP_AGENT_CHECK"),
         }
     }
@@ -217,6 +223,18 @@ impl Daemon {
         let policy = Policy::load(&cfg.policy_path);
         let audit = Arc::new(AuditLog::new(paths.audit_dir(), Arc::clone(&clock)));
         audit.prune();
+        if policy.user_verification_untrusted {
+            audit.daemon_event(
+                "policy",
+                &[
+                    (
+                        "note",
+                        json!("policy.json asks to turn the user verification off, but an administrator does not own it: ignored"),
+                    ),
+                    ("status", json!("error")),
+                ],
+            );
+        }
         // the files of settings and decisions are checked against the checksums of the daemon's own writes
         let integrity_protector = cfg.integrity_protector.unwrap_or_else(|| {
             platform_protector(&paths.dir.join("integrity.entropy"), Purpose::Integrity)
@@ -319,6 +337,21 @@ impl Daemon {
             Arc::clone(&clock),
             Arc::clone(&allow_all),
         );
+        // the lock file keeps the daemon and the installer to one prompt at a time, however many processes ask
+        let verifier = Arc::new(
+            Verifier::new(
+                cfg.verifier,
+                Arc::clone(&clock),
+                policy.user_verification_off,
+            )
+            .with_lock_file(paths.dir.join(crate::verify::LOCK_FILE)),
+        );
+        {
+            // the prompt appears on the screen of the user: the daemon needs one, and the session of the
+            // user at the console
+            let w = Arc::clone(&window);
+            verifier.set_screen_source(Arc::new(move || w.shows_ui()));
+        }
         let endpoint = cfg.endpoint.unwrap_or_else(|| paths.endpoint());
         let mut app = App::new(
             clock,
@@ -332,6 +365,7 @@ impl Daemon {
             Arc::clone(&window),
             gate,
             allow_all,
+            verifier,
             cfg.allowed_image,
         );
         app.skip_agent_check = cfg.skip_agent_check;
@@ -346,13 +380,32 @@ impl Daemon {
         if let Some(u) = cfg.updater {
             app.set_updater(u);
         }
-        let listener = Listener::bind(&endpoint).map_err(|e| {
-            if e.kind() == io::ErrorKind::AddrInUse || e.kind() == io::ErrorKind::PermissionDenied {
-                StartError::AlreadyRunning
-            } else {
-                StartError::Io(e)
+        // The lock is ours, so a taken endpoint belongs to a daemon that is going away (an update starts the next one
+        // as the old one exits; the connections of the old one close a moment after it): it is waited for briefly
+        let bind_deadline = tokio::time::Instant::now() + Duration::from_millis(500);
+        let listener = loop {
+            match Listener::bind(&endpoint) {
+                Ok(l) => break l,
+                Err(e)
+                    if (e.kind() == io::ErrorKind::AddrInUse
+                        || e.kind() == io::ErrorKind::PermissionDenied)
+                        && tokio::time::Instant::now() < bind_deadline =>
+                {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                Err(e) => {
+                    return Err(
+                        if e.kind() == io::ErrorKind::AddrInUse
+                            || e.kind() == io::ErrorKind::PermissionDenied
+                        {
+                            StartError::AlreadyRunning
+                        } else {
+                            StartError::Io(e)
+                        },
+                    );
+                }
             }
-        })?;
+        };
         let http_listener = http::bind(cfg.http_port).await?;
         let http_port = http_listener.local_addr()?.port();
         window.set_port(http_port);
@@ -525,27 +578,23 @@ pub async fn run(cfg: DaemonConfig) -> Result<(), StartError> {
     Ok(())
 }
 
-/// Why the approval mode could not be written without a daemon.
+/// Why a setting could not be written without a daemon.
 #[derive(Debug)]
 pub enum OfflineError {
-    /// A daemon runs on these data: the mode is changed through it (`settings set approval_mode`).
+    /// A daemon runs: it owns the settings, use the window or `settings set`.
     Running,
-    /// The files could not be written.
+    /// The file could not be written.
     Io(String),
 }
 
-/// Writes the approval mode into the settings of a data directory while no daemon runs on it (the installer, before
-/// the first start). The write goes through the same store as the daemon's own, so the checksum of the file is
-/// recorded and a start finds it genuine. `duration` ends a timed `allow_all`.
+/// Changes the settings in the data of a program that is not running (the installer, before the first start).
 ///
 /// # Errors
 /// [`OfflineError`].
-pub fn set_approval_mode_offline(
+pub fn update_settings_offline(
     paths: &Paths,
     policy_file: &std::path::Path,
-    clock: &dyn Clock,
-    mode: crate::settings::ApprovalMode,
-    duration: Option<Duration>,
+    change: impl FnOnce(&mut crate::settings::Settings),
 ) -> Result<(), OfflineError> {
     let io_err = |e: io::Error| OfflineError::Io(e.to_string());
     fsutil::ensure_private_dir(&paths.dir).map_err(io_err)?;
@@ -559,12 +608,40 @@ pub fn set_approval_mode_offline(
     let (store, _) = SettingsStore::load_checked(paths.settings(), &policy, Some(integrity));
     let _txn = store.txn();
     let mut s = store.get();
-    s.approval_mode = mode;
-    s.allow_all_until = match (mode, duration) {
-        (crate::settings::ApprovalMode::AllowAll, Some(d)) => Some(rfc3339(clock.now() + d)),
-        _ => None,
-    };
+    change(&mut s);
     store.set(s).map_err(io_err)
+}
+
+/// Sets the approval mode in the data of a program that is not running.
+///
+/// # Errors
+/// [`OfflineError`].
+pub fn set_approval_mode_offline(
+    paths: &Paths,
+    policy_file: &std::path::Path,
+    clock: &dyn Clock,
+    mode: crate::settings::ApprovalMode,
+    duration: Option<Duration>,
+) -> Result<(), OfflineError> {
+    update_settings_offline(paths, policy_file, |s| {
+        s.approval_mode = mode;
+        s.allow_all_until = match (mode, duration) {
+            (crate::settings::ApprovalMode::AllowAll, Some(d)) => Some(rfc3339(clock.now() + d)),
+            _ => None,
+        };
+    })
+}
+
+/// Sets the update policy in the data of a program that is not running.
+///
+/// # Errors
+/// [`OfflineError`].
+pub fn set_update_policy_offline(
+    paths: &Paths,
+    policy_file: &std::path::Path,
+    policy: crate::settings::UpdatePolicy,
+) -> Result<(), OfflineError> {
+    update_settings_offline(paths, policy_file, |s| s.update_policy = policy)
 }
 
 #[cfg(test)]

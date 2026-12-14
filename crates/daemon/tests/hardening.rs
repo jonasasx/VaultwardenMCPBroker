@@ -11,6 +11,7 @@ use std::time::Duration;
 use common::{Env, Opts, Web};
 use daemon::proto::{ResolveResult, message};
 use daemon::sys::ProcInfo;
+use daemon::verify::{Mode, Outcome};
 use daemon::{CallError, DaemonClient};
 use serde_json::{Value, json};
 
@@ -195,7 +196,8 @@ async fn window_access_sessions_remember_the_agent_and_say_so_in_the_status() {
     let url = e
         .app()
         .window
-        .login_url_for("status", Some("claude-code"), "dev");
+        .login_url_for("status", Some("claude-code"), "dev")
+        .unwrap();
     let agent = login_with(&e, &url).await;
     assert_eq!(
         agent.status().await["window_opened_by_agent"],
@@ -212,85 +214,111 @@ async fn window_access_sessions_remember_the_agent_and_say_so_in_the_status() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn window_access_weakening_the_protection_needs_a_users_fresh_window_and_a_code() {
+async fn window_access_weakening_the_protection_is_asked_of_the_person_by_the_system_and_no_code_comes_to_the_page()
+ {
     let e = Env::new(Opts::default()).await;
     let user = e.web_login().await;
     let agent = login_with(
         &e,
         &e.app()
             .window
-            .login_url_for("status", Some("claude-code"), "dev"),
+            .login_url_for("status", Some("claude-code"), "dev")
+            .unwrap(),
     )
     .await;
     let weaken = json!({"ask_on_first_use": false});
-    let unchanged = |w: Web| async move {
+    let ask_state = |w: Web| async move {
         let (_, s, _) = w.req_raw("GET", "/api/settings", None).await;
         s["settings"]["ask_on_first_use"].clone()
     };
 
-    // a window that an agent opened cannot do it, with any code
-    let (st, v, _) = agent
-        .req_raw("POST", "/api/settings/confirm", Some(json!({})))
-        .await;
-    assert_eq!(
-        (st, v["error"]["code"].as_str()),
-        (403, Some("session_opened_by_agent")),
-        "{v}"
+    // nothing hands out a code any more, to anybody
+    for w in [&user, &agent] {
+        let (st, v, _) = w
+            .req_raw("POST", "/api/settings/confirm", Some(json!({})))
+            .await;
+        assert_eq!(st, 404, "{v}");
+    }
+    // a window that an agent opened cannot do it, whatever the body carries
+    for extra in [
+        json!({"confirm_code": "123456"}),
+        json!({"verify": {"id": "x", "code": "123456"}}),
+    ] {
+        let mut b = weaken.clone();
+        for (k, v) in extra.as_object().unwrap() {
+            b[k] = v.clone();
+        }
+        let (st, v, _) = agent.req_raw("PUT", "/api/settings", Some(b)).await;
+        assert_eq!(
+            (st, v["error"]["code"].as_str()),
+            (403, Some("session_opened_by_agent")),
+            "{v}"
+        );
+    }
+    assert_eq!(ask_state(user_clone(&e, &user)).await, json!(true));
+    assert!(
+        e.verifier.prompts().is_empty(),
+        "the system was not asked for an agent's window"
     );
-    let (st, v, _) = agent
-        .req_raw(
-            "PUT",
-            "/api/settings",
-            Some(json!({"ask_on_first_use": false, "confirm_code": "123456"})),
-        )
-        .await;
-    assert_eq!(
-        (st, v["error"]["code"].as_str()),
-        (403, Some("session_opened_by_agent")),
-        "{v}"
-    );
-    assert_eq!(unchanged(user_clone(&e, &user)).await, json!(true));
 
-    // the user's window: without a code the change is not made
+    // the user's window: the system is asked, and every answer but yes leaves the setting alone
+    for (outcome, mode, status, code) in [
+        (
+            Outcome::Denied,
+            Some(Mode::System),
+            403,
+            "verification_denied",
+        ),
+        (
+            Outcome::TimedOut,
+            Some(Mode::System),
+            504,
+            "verification_timeout",
+        ),
+        (
+            Outcome::Failed,
+            Some(Mode::System),
+            500,
+            "verification_failed",
+        ),
+        (Outcome::Granted, None, 503, "verification_unavailable"),
+    ] {
+        e.verifier.set_mode(mode);
+        e.verifier.set_outcome(outcome);
+        let (st, v, _) = user
+            .req_raw("PUT", "/api/settings", Some(weaken.clone()))
+            .await;
+        assert_eq!(
+            (st, v["error"]["code"].as_str()),
+            (status, Some(code)),
+            "{outcome:?}: {v}"
+        );
+        assert_eq!(
+            ask_state(user_clone(&e, &user)).await,
+            json!(true),
+            "{outcome:?}"
+        );
+    }
+    // yes
+    e.verifier.set_mode(Some(Mode::System));
+    e.verifier.set_outcome(Outcome::Granted);
     let (st, v, _) = user
         .req_raw("PUT", "/api/settings", Some(weaken.clone()))
-        .await;
-    assert_eq!(
-        (st, v["error"]["code"].as_str()),
-        (409, Some("confirmation_required")),
-        "{v}"
-    );
-    assert_eq!(unchanged(user_clone(&e, &user)).await, json!(true));
-    // a wrong code, then the right one
-    let (st, v, _) = user
-        .req_raw("POST", "/api/settings/confirm", Some(json!({})))
-        .await;
-    assert_eq!(st, 200, "{v}");
-    let code = v["code"].as_str().unwrap().to_string();
-    assert_eq!(code.len(), 6);
-    let (st, v, _) = user
-        .req_raw(
-            "PUT",
-            "/api/settings",
-            Some(json!({"ask_on_first_use": false, "confirm_code": "abcdef"})),
-        )
-        .await;
-    assert_eq!(
-        (st, v["error"]["code"].as_str()),
-        (403, Some("invalid_confirm_code")),
-        "{v}"
-    );
-    let (st, v, _) = user
-        .req_raw(
-            "PUT",
-            "/api/settings",
-            Some(json!({"ask_on_first_use": false, "confirm_code": code})),
-        )
         .await;
     assert_eq!(st, 200, "{v}");
     assert_eq!(v["settings"]["ask_on_first_use"], false);
     assert!(audit_text(&e).contains(r#""tool":"settings""#));
-    // the code is single-use: strengthening needs none, weakening again asks for a new one
+    assert!(
+        audit_text(&e)
+            .lines()
+            .any(|l| l.contains(r#""tool":"verify""#)
+                && l.contains(r#""via":"window""#)
+                && l.contains(r#""status":"ok""#)),
+        "the verification is journalled: {}",
+        audit_text(&e)
+    );
+    // strengthening asks nothing
+    let before = e.verifier.prompts().len();
     let (st, _, _) = user
         .req_raw(
             "PUT",
@@ -298,27 +326,97 @@ async fn window_access_weakening_the_protection_needs_a_users_fresh_window_and_a
             Some(json!({"ask_on_first_use": true})),
         )
         .await;
-    assert_eq!(st, 200, "strengthening needs no code");
-    let (st, v, _) = user
-        .req_raw(
-            "PUT",
-            "/api/settings",
-            Some(json!({"ask_on_first_use": false, "confirm_code": code})),
-        )
-        .await;
-    assert_eq!(
-        (st, v["error"]["code"].as_str()),
-        (403, Some("invalid_confirm_code")),
-        "reused: {v}"
-    );
+    assert_eq!(st, 200, "strengthening needs no confirmation");
+    assert_eq!(e.verifier.prompts().len(), before);
     // bind_host is covered the same way
+    e.verifier.set_outcome(Outcome::Denied);
     let (st, v, _) = user
         .req_raw("PUT", "/api/settings", Some(json!({"bind_host": false})))
         .await;
     assert_eq!(
         (st, v["error"]["code"].as_str()),
-        (409, Some("confirmation_required")),
+        (403, Some("verification_denied")),
         "{v}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn window_access_a_challenge_dialog_shows_the_code_only_on_the_screen() {
+    let e = Env::new(Opts::default()).await;
+    e.verifier.set_mode(Some(Mode::Challenge));
+    let user = e.web_login().await;
+    let weaken = json!({"ask_on_first_use": false});
+    let (st, v, headers) = user
+        .req_raw("PUT", "/api/settings", Some(weaken.clone()))
+        .await;
+    assert_eq!(
+        (st, v["error"]["code"].as_str()),
+        (409, Some("verification_required")),
+        "{v}"
+    );
+    // the dialog is on the screen of the computer, and its code is nowhere in what the page got
+    let shown = e.verifier.shown();
+    assert_eq!(shown.len(), 1);
+    let code = shown[0].1.clone();
+    assert_eq!(code.len(), 6);
+    let wire = format!("{v} {headers:?}");
+    assert!(
+        !wire.contains(&code),
+        "the response carries the code: {wire}"
+    );
+    assert!(
+        !audit_text(&e).contains(&code),
+        "the audit trail carries the code"
+    );
+    let id = v["error"]["verify"]["id"].as_str().unwrap().to_string();
+    assert_eq!(v["error"]["verify"]["mode"], "challenge");
+    // a wrong code
+    let wrong = if code == "000000" { "111111" } else { "000000" };
+    let (st, v2, _) = user
+        .req_raw(
+            "PUT",
+            "/api/settings",
+            Some(json!({"ask_on_first_use": false, "verify": {"id": id, "code": wrong}})),
+        )
+        .await;
+    assert_eq!(
+        (st, v2["error"]["code"].as_str()),
+        (409, Some("invalid_verification_code")),
+        "{v2}"
+    );
+    assert_eq!(v2["error"]["verify"]["left"], 2);
+    assert!(!v2.to_string().contains(&code));
+    // another purpose's challenge does not do: a code for the settings is no answer to a request
+    // the right code, with spaces the way a person reads it
+    let spaced = format!("{} {}", &code[..3], &code[3..]);
+    let (st, v3, _) = user
+        .req_raw(
+            "PUT",
+            "/api/settings",
+            Some(json!({"ask_on_first_use": false, "verify": {"id": id, "code": spaced}})),
+        )
+        .await;
+    assert_eq!(st, 200, "{v3}");
+    assert_eq!(v3["settings"]["ask_on_first_use"], false);
+    // it works once
+    let (_, _, _) = user
+        .req_raw(
+            "PUT",
+            "/api/settings",
+            Some(json!({"ask_on_first_use": true})),
+        )
+        .await;
+    let (st, v4, _) = user
+        .req_raw(
+            "PUT",
+            "/api/settings",
+            Some(json!({"ask_on_first_use": false, "verify": {"id": id, "code": code}})),
+        )
+        .await;
+    assert_eq!(
+        (st, v4["error"]["code"].as_str()),
+        (409, Some("verification_expired")),
+        "{v4}"
     );
 }
 
@@ -330,46 +428,40 @@ fn user_clone(e: &Env, w: &Web) -> Web {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn window_access_an_old_session_cannot_weaken_the_protection_but_can_do_the_rest() {
+async fn window_access_the_age_of_the_session_is_not_the_authority_the_system_is() {
     let e = Env::new(Opts::default()).await;
     let user = e.web_login().await;
     e.clock.advance(Duration::from_secs(11 * 60));
-    let (st, v, _) = user
-        .req_raw("POST", "/api/settings/confirm", Some(json!({})))
-        .await;
-    assert_eq!(
-        (st, v["error"]["code"].as_str()),
-        (403, Some("fresh_session_required")),
-        "{v}"
-    );
+    // an old window may weaken the protection when the person says yes on the screen, and may not when he says no
+    e.verifier.set_outcome(Outcome::Denied);
     let (st, v, _) = user
         .req_raw(
             "PUT",
             "/api/settings",
-            Some(json!({"ask_on_first_use": false, "confirm_code": "000000"})),
+            Some(json!({"ask_on_first_use": false})),
         )
         .await;
     assert_eq!(
         (st, v["error"]["code"].as_str()),
-        (403, Some("fresh_session_required")),
+        (403, Some("verification_denied")),
         "{v}"
     );
-    assert!(
-        v["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("Vaultwarden MCP Broker")
-    );
-    // an ordinary change goes through, and so does a new window
+    e.verifier.set_outcome(Outcome::Granted);
+    let (st, v, _) = user
+        .req_raw(
+            "PUT",
+            "/api/settings",
+            Some(json!({"ask_on_first_use": false})),
+        )
+        .await;
+    assert_eq!(st, 200, "{v}");
+    // an ordinary change asks nothing
+    let before = e.verifier.prompts().len();
     let (st, _, _) = user
         .req_raw("PUT", "/api/settings", Some(json!({"retention_days": 3})))
         .await;
     assert_eq!(st, 200);
-    let fresh = e.web_login().await;
-    let (st, _, _) = fresh
-        .req_raw("POST", "/api/settings/confirm", Some(json!({})))
-        .await;
-    assert_eq!(st, 200);
+    assert_eq!(e.verifier.prompts().len(), before);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -412,7 +504,8 @@ async fn key_derivation_the_server_address_changes_only_with_a_confirmation_and_
         &e,
         &e.app()
             .window
-            .login_url_for("status", Some("claude-code"), "dev"),
+            .login_url_for("status", Some("claude-code"), "dev")
+            .unwrap(),
     )
     .await;
     let (st, v, _) = agent
@@ -547,7 +640,7 @@ async fn window_session_the_session_is_a_header_and_a_cookie_is_no_session() {
     assert!(r.headers().get("access-control-allow-origin").is_none());
     assert!(r.headers().get("access-control-allow-headers").is_none());
     // the session response carries the id in the body only
-    let url = e.app().window.login_url("status");
+    let url = e.app().window.login_url("status").unwrap();
     let token = url
         .split("token=")
         .nth(1)
@@ -837,7 +930,7 @@ async fn state_file_integrity_settings_edited_behind_the_daemon_are_reset_and_re
     let (_, s, _) = w.req("GET", "/api/settings", None).await;
     assert_eq!(
         s["settings"],
-        json!({"server": "", "email": "", "retention_days": 7, "ask_on_first_use": true, "bind_host": true, "idle_lock_minutes": 0, "headless": "auto", "update_policy": "auto", "language": "auto", "approval_mode": "ask", "allow_all_until": null}),
+        json!({"server": "", "email": "", "retention_days": 7, "ask_on_first_use": true, "bind_host": true, "idle_lock_minutes": 0, "headless": "auto", "update_policy": "notify", "language": "auto", "approval_mode": "ask", "allow_all_until": null}),
         "the settings are back to the safe defaults"
     );
     let notice = w.status().await["tamper_notice"].clone();

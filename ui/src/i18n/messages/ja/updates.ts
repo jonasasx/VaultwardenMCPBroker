@@ -6,8 +6,9 @@ export default {
   'updates.policy.auto': '自動でインストール',
   'updates.policy.notify': '通知のみ',
   'updates.policy.off': '確認しない',
-  'updates.policy.autoHelp': 'ブローカーはアップデートを確認し、署名付きのバージョンをダウンロードして、エージェントのリクエストが回答待ちでないときにインストールします。',
-  'updates.policy.notifyHelp': 'ブローカーはアップデートを確認して、お知らせします。バージョンのインストールは「今すぐアップデート」ボタンで自分で行います。必須のアップデートは自動でインストールされます。',
+  'updates.policy.autoHelp':
+    'ブローカーはアップデートを確認し、署名付きのバージョンをダウンロードして、エージェントのリクエストが待機していないときに自動でインストールします。その後、新しいコードがあなたの確認なしに実行されます。リリースチャネルを信頼できる場合にのみオンにしてください。',
+  'updates.policy.notifyHelp': '既定の設定です。ブローカーはアップデートを確認して知らせ、ワンクリックでインストールできます。必須のアップデートも表示されるだけで、あなたの操作なしにはインストールされません。',
   'updates.policy.offHelp': 'ブローカーはアップデートを探しません。「今すぐ確認」ボタンで手動で確認できます。',
 
   // State line
@@ -38,6 +39,8 @@ export default {
   // Banner on the home page
   'updates.banner.released': 'バージョン{version}が公開されました。',
   'updates.banner.forced': '必須です。お使いのバージョンはサポートが終了しています。',
-  'updates.banner.install': '設定からインストールできます。',
+  'updates.banner.install': 'ブローカーが自動でインストールすることはありません。',
   'updates.banner.open': '設定を開く',
+  'updates.banner.installNow': 'アップデートをインストール',
+  'updates.banner.installing': 'インストール中…',
 } satisfies Dict;

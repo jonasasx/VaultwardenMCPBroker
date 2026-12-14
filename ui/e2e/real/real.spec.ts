@@ -76,6 +76,7 @@ interface Status {
   memory_only: boolean;
   policy: { default_server?: string };
   protection: { ask_on_first_use: boolean; bind_host: boolean };
+  verification: { mode: string };
 }
 const apiStatus = async (page: Page) => (await api<Status>(page, '/status')).body;
 
@@ -117,6 +118,9 @@ test('first-run wizard: one form, address check, password with 2FA and a 14-day 
   await expect(page.getByTestId('wizard-check')).toContainText('Check that everything works');
   await page.getByRole('button', { name: 'Continue' }).click();
   await expect(page.getByRole('radio', { name: 'Ask me for every request' })).toHaveAttribute('aria-checked', 'true');
+  await page.getByRole('button', { name: 'Continue' }).click();
+  // step 4: updates, "Only notify" is the default
+  await expect(page.getByRole('radio', { name: 'Only notify' })).toHaveAttribute('aria-checked', 'true');
   await page.getByRole('button', { name: 'Go to the home page' }).click();
   await expect(page.getByRole('heading', { name: /Vault unlocked until/ })).toBeVisible();
   await expect(page.getByText(/Done: the vault is unlocked until/)).toBeVisible();
@@ -294,21 +298,19 @@ test('lock: indicator in the header, the agent is refused, unlocking with 2FA re
   expect(await apiStatus(page)).toMatchObject({ retention_days: 14 });
 });
 
-test('settings: turning off the question requires the code from the window, takes effect, the "Protection weakened" label', async ({ page }) => {
+test('settings: turning off the question is confirmed by the system (here: yes), takes effect, the "Protection weakened" label', async ({ page }) => {
   await openWindow(page, 'status', '/settings');
   const ask = page.getByRole('switch', { name: 'Ask on first use of an item' });
   await expect(ask).toBeChecked();
   await ask.click();
   const dlg = page.getByRole('dialog');
   await expect(dlg).toContainText('without your knowledge');
-  // the daemon issued a code, the window showed it; without input the button is unavailable
-  const code = ((await dlg.getByTestId('risk-code').innerText()) ?? '').replace(/\s+/g, '');
-  expect(code).toMatch(/^\d{6}$/);
-  await expect(dlg.getByRole('button', { name: 'Turn off anyway' })).toBeDisabled();
-  // without the code the daemon does not accept the change even bypassing the window
-  const raw = await api<{ error: { code: string } }>(page, '/settings', { method: 'PUT', body: { ask_on_first_use: false } });
-  expect(raw).toMatchObject({ status: 409, body: { error: { code: 'confirmation_required' } } });
-  await dlg.getByLabel('Enter the code').fill(code);
+  // the daemon says how the person is asked, the window shows no code of its own, and no call hands out a code
+  await expect(dlg.getByTestId('risk-verify-note')).toContainText('the system asks you once more on the screen of this computer');
+  await expect(dlg.getByTestId('risk-code')).toHaveCount(0);
+  expect((await apiStatus(page)).verification).toEqual({ mode: 'system' });
+  const gone = await api<{ error: { code: string } }>(page, '/settings/confirm', { method: 'POST', body: {} });
+  expect(gone.status).toBe(404);
   await dlg.getByRole('button', { name: 'Turn off anyway' }).click();
   await expect(ask).not.toBeChecked();
   expect((await apiStatus(page)).protection.ask_on_first_use).toBe(false);

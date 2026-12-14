@@ -28,7 +28,7 @@ export default async function globalSetup() {
   }
   const sbTmp = process.env.VW_MCP_BROKER_TMP ?? path.join(os.tmpdir(), 'sb-ui-e2e');
   fs.mkdirSync(sbTmp, { recursive: true });
-  const env: NodeJS.ProcessEnv = { ...process.env, VW_MCP_BROKER_TMP: sbTmp, VW_MCP_BROKER_NO_BROWSER: '1', VW_MCP_BROKER_LANG: 'en' }; // daemon texts (errors, notices) are English, not the OS language
+  const env: NodeJS.ProcessEnv = { ...process.env, VW_MCP_BROKER_TMP: sbTmp, VW_MCP_BROKER_NO_BROWSER: '1', VW_MCP_BROKER_LANG: 'en', VW_MCP_BROKER_VERIFIER: 'approve', VW_MCP_BROKER_SESSION: 'screen' }; // daemon texts (errors, notices) are English, not the OS language; the person at the screen says yes to every question of the system (the real dialogs do not run here)
   delete env.VW_MCP_BROKER_UI_DIR; // the embedded build is tested, not a directory on disk
   const args = ['--approval-timeout', process.env.DEV_STACK_APPROVAL_TIMEOUT ?? '15'];
   const child = spawn(exePath(), args, { env, stdio: ['pipe', 'pipe', 'inherit'] });

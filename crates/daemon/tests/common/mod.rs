@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use daemon::app::App;
 use daemon::clock::ManualClock;
+use daemon::verify::{Mode, Outcome, Scripted};
 use daemon::window::{Notifier, Opener};
 use daemon::{ClientConfig, Daemon, DaemonClient, DaemonConfig, Paths};
 use engine::testkit::{TmpDir, tmp_dir};
@@ -103,6 +104,9 @@ pub struct Env {
     pub clock: Arc<ManualClock>,
     pub opener: Arc<RecOpener>,
     pub notifier: Arc<RecNotifier>,
+    /// What the person answers to the question of the operating system: yes, by default. Tests change the mode
+    /// and the outcome as the case needs.
+    pub verifier: Arc<Scripted>,
     pub opts: Opts,
     pub daemon: Option<Daemon>,
 }
@@ -145,6 +149,7 @@ impl Env {
             clock: Arc::new(ManualClock::new()),
             opener: Arc::new(RecOpener::default()),
             notifier: Arc::new(RecNotifier::default()),
+            verifier: Arc::new(Scripted::new(Some(Mode::System), Outcome::Granted)),
             opts,
             daemon: None,
         };
@@ -174,6 +179,7 @@ impl Env {
         c.console = Some(self.opts.console.unwrap_or(true));
         c.opener = self.opener.clone();
         c.notifier = self.notifier.clone();
+        c.verifier = self.verifier.clone();
         c.clock = self.clock.clone();
         c.http_port = 0;
         c.approval_timeout = self.opts.approval_timeout;
@@ -207,6 +213,7 @@ impl Env {
         std::fs::write(dir.join("policy.json"), policy).unwrap();
         let clock = Arc::new(ManualClock::new());
         let opener = Arc::new(RecOpener::default());
+        let verifier = Arc::new(Scripted::new(Some(Mode::System), Outcome::Granted));
         let endpoint = test_endpoint(dir.path());
         let mut c = DaemonConfig::new(Paths::new(dir.join("data")));
         c.policy_path = dir.join("policy.json");
@@ -215,6 +222,7 @@ impl Env {
         c.skip_agent_check = skip_agent_check;
         c.opener = opener.clone();
         c.notifier = Arc::new(RecNotifier::default());
+        c.verifier = verifier.clone();
         c.clock = clock.clone();
         c.http_port = 0;
         c.approval_timeout = Duration::from_secs(30);
@@ -227,6 +235,7 @@ impl Env {
             daemon: Some(daemon),
             clock,
             opener,
+            verifier,
             endpoint,
         }
     }
@@ -307,6 +316,7 @@ pub struct Node {
     pub daemon: Option<Daemon>,
     pub clock: Arc<ManualClock>,
     pub opener: Arc<RecOpener>,
+    pub verifier: Arc<Scripted>,
     pub endpoint: String,
 }
 
@@ -339,7 +349,7 @@ impl Web {
     }
 
     pub async fn login(&mut self, app: &App) {
-        let url = app.window.login_url("status");
+        let url = app.window.login_url("status").unwrap();
         self.login_url(&url).await;
     }
 
@@ -370,29 +380,14 @@ impl Web {
         self.session = Some(v["session"].as_str().unwrap().to_string());
     }
 
-    /// A request as the page would send it. A change of the settings that weakens the protection gets the
-    /// confirmation code the way the page does: ask for a code, send it with the change. (`req_raw` does not.)
+    /// A request as the page would send it. (A change that weakens the protection is verified by the daemon itself:
+    /// with the default fake of the harness the system says yes, so the page has nothing to add.)
     pub async fn req(
         &self,
         method: &str,
         path: &str,
         body: Option<Value>,
     ) -> (u16, Value, reqwest::header::HeaderMap) {
-        let mut body = body;
-        if method == "PUT"
-            && path == "/api/settings"
-            && let Some(b) = body.as_mut()
-            && (b["ask_on_first_use"] == json!(false)
-                || b["bind_host"] == json!(false)
-                || b["approval_mode"] == json!("allow_all"))
-            && b.get("confirm_code").is_none()
-        {
-            let (st, v, _) = self
-                .req_raw("POST", "/api/settings/confirm", Some(json!({})))
-                .await;
-            assert_eq!(st, 200, "confirmation code: {v}");
-            b["confirm_code"] = v["code"].clone();
-        }
         self.req_raw(method, path, body).await
     }
 

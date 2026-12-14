@@ -68,7 +68,7 @@ export default {
   'settings.wrap.description':
     'エージェントがブラウザーを操作する場合、ブローカーはエージェントに見せることなく、ページにパスワードを入力できます。変更はエージェントを再起動すると反映されます。',
   'settings.updates.title': 'アップデート',
-  'settings.updates.description': 'ブローカーの新しいバージョンには開発元の署名が付いています。ブローカーは署名のないファイルをインストールしません。',
+  'settings.updates.description': 'ブローカーの新しいバージョンには開発者の署名が付いており、署名のないファイルはインストールされません。既定では、新しいバージョンが出たことを知らせるだけで、インストールはご自身で行います。',
   'settings.updates.policySaved': 'アップデート方法を保存しました。',
 
   'settings.about.title': 'バージョン情報',
@@ -92,4 +92,5 @@ export default {
   'settings.language.group': '表示言語',
   'settings.language.system': 'システムの既定',
   'settings.language.systemNow': '現在は{language}',
+  'settings.verifyUnavailable': 'このコンピューターは画面であなたに確認できないため、ここでは保護を弱める変更と、エージェントを通す回答は拒否されます。',
 } satisfies Dict;

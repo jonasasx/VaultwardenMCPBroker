@@ -83,7 +83,7 @@ async fn token_is_single_use_expires_and_the_session_is_returned_in_the_body() {
     let e = Env::new(Opts::default()).await;
     let w = e.web();
     let take = || {
-        let u = e.app().window.login_url("status");
+        let u = e.app().window.login_url("status").unwrap();
         u.split("token=")
             .nth(1)
             .unwrap()
@@ -528,7 +528,7 @@ async fn api_contract_status_settings_audit() {
     let (_, s, _) = w.req("GET", "/api/settings", None).await;
     assert_eq!(
         s["settings"],
-        json!({"server": "", "email": "", "retention_days": 7, "ask_on_first_use": true, "bind_host": true, "idle_lock_minutes": 0, "headless": "auto", "update_policy": "auto", "language": "auto", "approval_mode": "ask", "allow_all_until": null})
+        json!({"server": "", "email": "", "retention_days": 7, "ask_on_first_use": true, "bind_host": true, "idle_lock_minutes": 0, "headless": "auto", "update_policy": "notify", "language": "auto", "approval_mode": "ask", "allow_all_until": null})
     );
     let (st, s, _) = w
         .req("PUT", "/api/settings", Some(json!({"server": "https://vw.example.test", "email": "me@example.test", "ask_on_first_use": false})))

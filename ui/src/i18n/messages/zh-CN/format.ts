@@ -115,4 +115,6 @@ export default {
   'format.vault.retentionShortened': '记忆时长已缩短',
   'format.vault.saveFailed': '无法将密码记在磁盘上',
   'format.vault.other': '密码库',
+  'format.action.verify': '在电脑屏幕上确认',
+  'format.action.policy': '管理员策略',
 } satisfies Dict;

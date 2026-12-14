@@ -101,6 +101,8 @@ export interface Status {
   approval?: ApprovalState;
   /** What the product starts with and the first-run step preselects. */
   approval_default?: ApprovalMode;
+  /** How the person is asked before the key leaves or the protection is weakened (docs/user-verification.md). */
+  verification?: { mode: VerifyMode };
   /** The setting `language`: `auto` (follow the system) or a locale id. */
   language: string;
   /** The language id the daemon actually uses. */
@@ -188,12 +190,31 @@ export interface Settings {
   allow_all_until?: string | null;
 }
 
-/** The service fields of `PUT /api/settings` (docs/daemon-api.md): the code that confirms weakening the protection and the confirmation of a server change. */
+/**
+ * The service fields of `PUT /api/settings` (docs/daemon-api.md): the answer to a verification of the person and the confirmation of a
+ * server change.
+ */
 export interface SettingsConfirm {
   /** With `approval_mode: 'allow_all'`: how long it stays on. */
   allow_all_for?: AllowAllFor;
-  confirm_code?: string;
+  /** The code that the dialog on the screen of the computer showed (only when the system has nothing to ask with). */
+  verify?: VerifyProof;
   confirm_server_change?: boolean;
+}
+
+/** How the person is asked before the protection is weakened: the operating system, a dialog with a code, not at all, or the administrator turned it off. */
+export type VerifyMode = 'system' | 'challenge' | 'unavailable' | 'off';
+
+/** The challenge of a refused verification (`error.verify` of the answer) and its answer. */
+export interface VerifyChallenge {
+  id: string;
+  mode: 'challenge';
+  /** Tries left after a wrong code. */
+  left?: number;
+}
+export interface VerifyProof {
+  id: string;
+  code: string;
 }
 
 export interface SettingsResponse {

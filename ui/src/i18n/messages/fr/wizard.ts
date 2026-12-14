@@ -36,4 +36,13 @@ export default {
   'wizard.requests.neverHint':
     'Mode sans surveillance : les agents obtiennent les secrets sans vous demander. Pour un ordinateur où des agents travaillent sans personne devant l’écran. Vous pouvez réactiver les questions à tout moment.',
   'wizard.done': 'Aller à l’accueil',
+  'wizard.step.updates': 'Mises à jour',
+  'wizard.updates.title': 'Comment gérer les mises à jour ?',
+  'wizard.updates.text':
+    'Les nouvelles versions du broker sont signées par le développeur. Le broker peut se contenter de signaler qu’une version est sortie, ou l’installer lui-même.',
+  'wizard.updates.group': 'Gestion des mises à jour',
+  'wizard.updates.notifyHint':
+    'La nouvelle version s’affiche sur la page d’accueil et vous l’installez en un clic, quand vous le souhaitez. Recommandé.',
+  'wizard.updates.autoHint':
+    'Les nouvelles versions sont installées sans vous demander : du code que vous n’avez pas vu s’exécute alors à côté du coffre. N’activez cette option que si vous faites confiance au canal de publication.',
 } satisfies Dict;

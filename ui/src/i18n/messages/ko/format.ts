@@ -115,4 +115,6 @@ export default {
   'format.vault.retentionShortened': '기억 기간 단축됨',
   'format.vault.saveFailed': '비밀번호를 디스크에 기억하지 못함',
   'format.vault.other': '보관함',
+  'format.action.verify': '컴퓨터 화면에서의 확인',
+  'format.action.policy': '관리자 정책',
 } satisfies Dict;

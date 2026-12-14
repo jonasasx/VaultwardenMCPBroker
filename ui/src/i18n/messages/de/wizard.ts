@@ -36,4 +36,13 @@ export default {
   'wizard.requests.neverHint':
     'Unbeaufsichtigter Modus: Agenten erhalten Geheimnisse, ohne Sie zu fragen. Für einen Rechner, auf dem Agenten laufen, ohne dass jemand am Bildschirm sitzt. Sie können die Fragen jederzeit wieder einschalten.',
   'wizard.done': 'Zur Startseite',
+  'wizard.step.updates': 'Updates',
+  'wizard.updates.title': 'Wie sollen Updates behandelt werden?',
+  'wizard.updates.text':
+    'Neue Versionen des Brokers sind vom Entwickler signiert. Der Broker kann nur melden, dass eine Version erschienen ist, oder sie selbst installieren.',
+  'wizard.updates.group': 'Umgang mit Updates',
+  'wizard.updates.notifyHint':
+    'Die neue Version wird auf der Startseite angezeigt, und Sie installieren sie mit einem Klick, wann Sie möchten. Empfohlen.',
+  'wizard.updates.autoHint':
+    'Neue Versionen werden ohne Rückfrage installiert, sodass Code, den Sie nicht gesehen haben, neben dem Tresor läuft. Aktivieren Sie das nur, wenn Sie dem Release-Kanal vertrauen.',
 } satisfies Dict;

@@ -33,6 +33,13 @@ pub struct Policy {
     /// The server the connection form offers when none is saved yet (`policy.json`: `default_server`); empty
     /// when the administrator gave none or the value is not a valid address.
     pub default_server: String,
+    /// The administrator turned the user verification off (`policy.json`: `"user_verification": "off"`): a machine
+    /// without a screen, where nothing can ask a person (docs/user-verification.md). Only the word `off` does it,
+    /// and only in a file that an administrator owns (the user account cannot have written it); anything else, and a
+    /// damaged file, leave the check on.
+    pub user_verification_off: bool,
+    /// The file asks for `off`, but it is not owned by an administrator: the request is ignored (and journalled).
+    pub user_verification_untrusted: bool,
 }
 
 impl Default for Policy {
@@ -42,6 +49,8 @@ impl Default for Policy {
             invalid: false,
             allow_weak_kdf: false,
             default_server: String::new(),
+            user_verification_off: false,
+            user_verification_untrusted: false,
         }
     }
 }
@@ -51,6 +60,19 @@ struct PolicyFile {
     max_retention_days: Option<u32>,
     allow_weak_kdf: Option<bool>,
     default_server: Option<String>,
+    user_verification: Option<String>,
+}
+
+fn wants_off(p: &PolicyFile) -> bool {
+    p.user_verification
+        .as_ref()
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("off"))
+}
+
+/// Whether a policy file may turn the verification off: an administrator owns it (a development build, which runs in
+/// folders of the user, believes any file).
+fn trusted(path: &Path) -> bool {
+    crate::DEV_ENV || crate::sys::owned_by_administrator(path)
 }
 
 impl Policy {
@@ -59,29 +81,34 @@ impl Policy {
     pub fn load(path: &Path) -> Policy {
         match std::fs::read(path) {
             Ok(b) => match serde_json::from_slice::<PolicyFile>(&b) {
-                Ok(p) => Policy {
-                    max_retention_days: p.max_retention_days.unwrap_or(DEFAULT_MAX_RETENTION_DAYS),
-                    invalid: false,
-                    allow_weak_kdf: p.allow_weak_kdf.unwrap_or(false),
-                    default_server: p
-                        .default_server
-                        .map(|u| u.trim().trim_end_matches('/').to_string())
-                        .filter(|u| check_server(u).is_ok())
-                        .unwrap_or_default(),
-                },
+                Ok(p) => {
+                    let off = wants_off(&p);
+                    Policy {
+                        max_retention_days: p
+                            .max_retention_days
+                            .unwrap_or(DEFAULT_MAX_RETENTION_DAYS),
+                        invalid: false,
+                        allow_weak_kdf: p.allow_weak_kdf.unwrap_or(false),
+                        default_server: p
+                            .default_server
+                            .map(|u| u.trim().trim_end_matches('/').to_string())
+                            .filter(|u| check_server(u).is_ok())
+                            .unwrap_or_default(),
+                        user_verification_off: off && trusted(path),
+                        user_verification_untrusted: off && !trusted(path),
+                    }
+                }
                 Err(_) => Policy {
                     max_retention_days: 0,
                     invalid: true,
-                    allow_weak_kdf: false,
-                    default_server: String::new(),
+                    ..Policy::default()
                 },
             },
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Policy::default(),
             Err(_) => Policy {
                 max_retention_days: 0,
                 invalid: true,
-                allow_weak_kdf: false,
-                default_server: String::new(),
+                ..Policy::default()
             },
         }
     }
@@ -171,11 +198,12 @@ impl HeadlessMode {
 /// What the daemon does about a new release.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum UpdatePolicy {
-    /// Check, download, verify and install by itself when nothing is waiting for an answer.
-    #[default]
+    /// Check, download, verify and install by itself when nothing is waiting for an answer. An explicit choice:
+    /// code arrives without a question, so it is never the default.
     #[serde(rename = "auto")]
     Auto,
-    /// Check and tell; installing is the user's click or command.
+    /// Check and tell (the default); installing is the user's click or command, a forced update too.
+    #[default]
     #[serde(rename = "notify")]
     Notify,
     /// No checks.
@@ -270,6 +298,89 @@ pub fn parse_allow_all_for(s: &str) -> Result<Option<std::time::Duration>, ()> {
 /// not written by it.
 pub const ALLOW_ALL_MAX: std::time::Duration = std::time::Duration::from_secs(604_800);
 
+/// A change of the settings that takes protection away. Each needs the verification of the person
+/// (docs/user-verification.md) from every way in: the window, the terminal and the installer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Weakening {
+    /// Questions on the first use are turned off.
+    AskOnFirstUse,
+    /// The binding of a value to the host of the item is turned off.
+    BindHost,
+    /// The unattended mode comes on, or its end moves away.
+    Unattended,
+    /// Updates install themselves.
+    AutoUpdate,
+    /// The program stops looking for updates: a fixed version stays, security fixes and a required update included.
+    UpdatesOff,
+    /// The saved sign-in is kept longer than the default.
+    Retention,
+    /// The vault locks after a longer idle time, or never.
+    IdleLock,
+    /// The vault password goes to another server from now on.
+    ServerAddress,
+    /// The machine is declared to have no screen: the verification itself would no longer find one.
+    Headless,
+}
+
+impl Weakening {
+    /// The key of the sentence in the dictionary (`daemon.verify.weaken.<key>`).
+    #[must_use]
+    pub fn key(self) -> &'static str {
+        match self {
+            Weakening::AskOnFirstUse => "askOnFirstUse",
+            Weakening::BindHost => "bindHost",
+            Weakening::Unattended => "unattended",
+            Weakening::AutoUpdate => "autoUpdate",
+            Weakening::UpdatesOff => "updatesOff",
+            Weakening::Retention => "retention",
+            Weakening::IdleLock => "idleLock",
+            Weakening::ServerAddress => "serverAddress",
+            Weakening::Headless => "headless",
+        }
+    }
+}
+
+/// What `new` takes away from `old`. Empty: the change is not a weakening.
+#[must_use]
+pub fn weakenings(old: &Settings, new: &Settings) -> Vec<Weakening> {
+    let mut v = Vec::new();
+    if old.ask_on_first_use && !new.ask_on_first_use {
+        v.push(Weakening::AskOnFirstUse);
+    }
+    if old.bind_host && !new.bind_host {
+        v.push(Weakening::BindHost);
+    }
+    if crate::http::allow_all_widened(old, new) {
+        v.push(Weakening::Unattended);
+    }
+    if old.update_policy != UpdatePolicy::Auto && new.update_policy == UpdatePolicy::Auto {
+        v.push(Weakening::AutoUpdate);
+    }
+    if old.update_policy != UpdatePolicy::Off && new.update_policy == UpdatePolicy::Off {
+        v.push(Weakening::UpdatesOff);
+    }
+    // longer than before and longer than the default (7 days): a longer period is more time for a copy of
+    // `session.bin` to be useful; shortening, or going up to the default, is not asked
+    // (`0`, until the daemon stops, is the shortest and is smaller than any number of days)
+    if new.retention_days > old.retention_days
+        && new.retention_days > Settings::default().retention_days
+    {
+        v.push(Weakening::Retention);
+    }
+    // a longer time before the vault locks by itself (`0` is never, the longest)
+    let idle = |m: u32| if m == 0 { u32::MAX } else { m };
+    if idle(new.idle_lock_minutes) > idle(old.idle_lock_minutes) {
+        v.push(Weakening::IdleLock);
+    }
+    if !old.server.is_empty() && new.server != old.server {
+        v.push(Weakening::ServerAddress);
+    }
+    if old.headless != HeadlessMode::On && new.headless == HeadlessMode::On {
+        v.push(Weakening::Headless);
+    }
+    v
+}
+
 /// The `headless` mode written in a settings file (the installer reads it before a daemon exists); `Auto` when
 /// the file or the field is missing.
 #[must_use]
@@ -329,7 +440,7 @@ impl Default for Settings {
             idle_lock_minutes: 0,
             device_id: String::new(),
             headless: HeadlessMode::Auto,
-            update_policy: UpdatePolicy::Auto,
+            update_policy: UpdatePolicy::Notify,
             language: i18n::AUTO.to_string(),
             approval_mode: DEFAULT_APPROVAL_MODE,
             allow_all_until: None,

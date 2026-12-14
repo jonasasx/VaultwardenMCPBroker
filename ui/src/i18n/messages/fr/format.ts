@@ -115,4 +115,6 @@ export default {
   'format.vault.retentionShortened': 'Durée de mémorisation raccourcie',
   'format.vault.saveFailed': 'Le mot de passe n’a pas pu être mémorisé sur le disque',
   'format.vault.other': 'Coffre',
+  'format.action.verify': 'Confirmation sur l’écran de l’ordinateur',
+  'format.action.policy': 'Politique de l’administrateur',
 } satisfies Dict;

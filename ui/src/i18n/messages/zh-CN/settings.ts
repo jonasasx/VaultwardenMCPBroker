@@ -68,7 +68,7 @@ export default {
   'settings.wrap.description':
     '如果代理控制浏览器，Broker 可以自行把密码填入页面，而不让代理看到。代理在重启后才会应用此更改。',
   'settings.updates.title': '更新',
-  'settings.updates.description': 'Broker 的新版本带有开发者签名。Broker 不会安装未签名的文件。',
+  'settings.updates.description': 'Broker 的新版本由开发者签名，Broker 不会安装未签名的文件。默认情况下它只会告诉您有新版本发布，由您自己安装。',
   'settings.updates.policySaved': '更新方式已保存。',
 
   'settings.about.title': '关于',
@@ -92,4 +92,5 @@ export default {
   'settings.language.group': '界面语言',
   'settings.language.system': '跟随系统',
   'settings.language.systemNow': '当前为{language}',
+  'settings.verifyUnavailable': '这台电脑无法在其屏幕上询问您，因此这里会拒绝降低保护级别的更改，以及放行代理的答复。',
 } satisfies Dict;

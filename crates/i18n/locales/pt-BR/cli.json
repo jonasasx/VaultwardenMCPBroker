@@ -134,12 +134,11 @@
   "cli.settings.desc.idle_lock_minutes": "bloquear após N minutos sem uso (0: desativado)",
   "cli.settings.desc.approval_mode": "ask (uma pessoa responde às solicitações) ou allow_all (sem supervisão: sem perguntas); por tempo limitado, adicione --for 1h, 24h ou 7d",
   "cli.settings.desc.headless": "máquina sem tela: auto, true ou false",
-  "cli.settings.desc.update_policy": "atualizações: auto (instalar sozinho), notify (apenas avisar), off (não verificar)",
+  "cli.settings.desc.update_policy": "atualizações: notify (apenas avisar, padrão), auto (instalar sozinho), off (não verificar)",
   "cli.settings.desc.language": "idioma dos textos: auto (seguir o sistema) ou um destes: {languages}",
   "cli.settings.headlessNow": "No momento, esta máquina está funcionando sem tela.",
   "cli.settings.changed": "Configuração {key} alterada.",
   "cli.settings.protectionWeakened": "A proteção será reduzida.",
-  "cli.settings.confirmPhrase": "Para confirmar, digite a frase: {phrase}",
   "cli.settings.allowAllUntil": "O modo sem supervisão termina {time}.",
   "cli.setup.approvalAsk": "Modo de aprovação: ask (você responde a cada solicitação).",
   "cli.setup.daemonRunning": "O broker já está em execução: altere o modo com `vaultwarden-mcp-broker settings set approval_mode …`.",
@@ -255,5 +254,14 @@
   "cli.transfer.lockedHere": "O cofre está bloqueado neste computador: não há nada para enviar. Execute antes `vaultwarden-mcp-broker unlock`.",
   "cli.transfer.sshStart": "Não foi possível iniciar {program}: {reason}. Instale um cliente OpenSSH.",
   "cli.transfer.ioNotFound": "programa não encontrado",
-  "cli.transfer.ioFailed": "falha ao iniciar"
+  "cli.transfer.ioFailed": "falha ao iniciar",
+
+  "cli.verify.system": "Confirme na tela deste computador: o sistema pedirá seu PIN, sua impressão digital ou sua senha…",
+  "cli.verify.typeCode": "Há uma caixa de diálogo com um código aberta na tela deste computador. Digite o código:",
+  "cli.settings.weakenQuestion": "Fazer esta alteração mesmo assim?",
+  "cli.setup.updatePolicySet": "Atualizações: {policy}.",
+  "cli.status.verifySystem": "Confirmações: o sistema pergunta a você na tela (PIN, impressão digital ou senha).",
+  "cli.status.verifyChallenge": "Confirmações: uma caixa de diálogo com um código na tela; o código é digitado aqui.",
+  "cli.status.verifyUnavailable": "Confirmações: indisponíveis aqui (sem tela ou outra sessão). Enviar o login, reduzir a proteção e responder solicitações são recusados.",
+  "cli.status.verifyOff": "Confirmações: desativadas pelo administrador (policy.json)."
 }

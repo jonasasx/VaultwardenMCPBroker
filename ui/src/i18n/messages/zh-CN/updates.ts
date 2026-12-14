@@ -6,8 +6,8 @@ export default {
   'updates.policy.auto': '自动安装',
   'updates.policy.notify': '仅通知',
   'updates.policy.off': '不检查',
-  'updates.policy.autoHelp': 'Broker 会检查更新，下载已签名的版本，并在没有代理请求等待回复时安装。',
-  'updates.policy.notifyHelp': 'Broker 会检查更新并通知您。您可以点击“立即更新”按钮自行安装新版本。必需的更新会自动安装。',
+  'updates.policy.autoHelp': 'Broker 会检查更新、下载已签名的版本，并在没有待处理的代理请求时自行安装。新代码将不经您确认就运行：只有在您信任发布渠道时才开启。',
+  'updates.policy.notifyHelp': '默认选项。Broker 会检查更新并通知您，您一键即可安装新版本。必需的更新也只会显示，绝不会在未经您同意的情况下安装。',
   'updates.policy.offHelp': 'Broker 不会查找更新。您可以点击“立即检查”按钮手动检查。',
 
   // State line
@@ -38,6 +38,8 @@ export default {
   // Banner on the home page
   'updates.banner.released': '版本 {version} 已发布。',
   'updates.banner.forced': '必须更新：您的版本已不再受支持。',
-  'updates.banner.install': '您可以在设置中安装。',
+  'updates.banner.install': 'Broker 不会自行安装。',
   'updates.banner.open': '打开设置',
+  'updates.banner.installNow': '安装更新',
+  'updates.banner.installing': '正在安装…',
 } satisfies Dict;

@@ -63,7 +63,7 @@ describe('Updates section', () => {
   });
 
   it('the glossary terms and no forbidden words', () => {
-    expect(policyOptions().map((o) => o.label)).toEqual(['Install automatically', 'Only notify', 'Do not check']);
+    expect(policyOptions().map((o) => o.label)).toEqual(['Only notify', 'Install automatically', 'Do not check']);
     const all = [...policyOptions().map((o) => o.label), policyHelp('auto'), policyHelp('notify'), policyHelp('off'), statusLine({ ...base, state: 'available', latest: '1', forced: true })].join(' ');
     expect(all).not.toMatch(FORBIDDEN);
   });
@@ -71,7 +71,7 @@ describe('Updates section', () => {
   it('Russian: texts, version and date in the language of the window', async () => {
     await initLocale('ru');
     expect(statusLine({ ...base, state: 'available', latest: '0.2.0' })).toBe('Доступна версия 0.2.0. Проверено 13 декабря 2026, 10:00.');
-    expect(policyOptions().map((o) => o.label)).toEqual(['Ставить автоматически', 'Только сообщать', 'Не проверять']);
+    expect(policyOptions().map((o) => o.label)).toEqual(['Только сообщать', 'Ставить автоматически', 'Не проверять']);
     expect(resultLine({ at: '2026-12-13T10:00:00Z', from: '0.1.1', to: '0.2.0', detail: 'Не запустился.', outcome: 'rolled_back' })).toMatch(
       /возвращена версия 0\.1\.1\. Не запустился\.$/,
     );

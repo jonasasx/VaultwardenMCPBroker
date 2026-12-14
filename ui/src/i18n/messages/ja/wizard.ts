@@ -32,4 +32,10 @@ export default {
   'wizard.requests.never': '確認しない',
   'wizard.requests.neverHint': '無人モード: エージェントは確認なしでシークレットを取得します。画面の前に誰もいない状態でエージェントを動かすコンピューター向けです。確認はいつでも再開できます。',
   'wizard.done': 'ホームに移動',
+  'wizard.step.updates': 'アップデート',
+  'wizard.updates.title': 'アップデートをどのように扱いますか？',
+  'wizard.updates.text': 'ブローカーの新しいバージョンには開発者の署名が付いています。ブローカーは、新しいバージョンが出たことを知らせるだけにするか、自動でインストールするかを選べます。',
+  'wizard.updates.group': 'アップデートの扱い',
+  'wizard.updates.notifyHint': '新しいバージョンはホームページに表示され、好きなときにワンクリックでインストールできます。おすすめです。',
+  'wizard.updates.autoHint': '新しいバージョンは確認なしでインストールされるため、あなたが見ていないコードが保管庫のそばで実行されます。リリースチャネルを信頼できる場合にのみオンにしてください。',
 } satisfies Dict;

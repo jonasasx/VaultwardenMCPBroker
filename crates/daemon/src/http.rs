@@ -24,8 +24,9 @@ use zeroize::Zeroizing;
 
 use crate::app::{App, found_agents};
 use crate::clock::parse_rfc3339;
-use crate::settings::{Invalid, RETENTION_CHOICES};
+use crate::settings::{Invalid, RETENTION_CHOICES, Settings, weakenings};
 use crate::vault::{Factor, UnlockOutcome, UnlockRequest, VaultError};
+use crate::verify::{Denied, Proof, Purpose, require_user, weakening_detail};
 use crate::window::SessionInfo;
 
 /// Largest request body.
@@ -141,6 +142,41 @@ pub(crate) fn err(status: StatusCode, code: &str, message: &str) -> Resp {
         status,
         &json!({"error": {"code": code, "message": message}}),
     )
+}
+
+/// The answer to a refused verification: for a challenge the data (`id`, `mode`) are in `error.verify`, so that the
+/// page can ask for the code and send the request again with `verify: {id, code}`. The code itself is never here.
+pub(crate) fn verify_resp(d: &Denied) -> Resp {
+    let status = match d {
+        Denied::Required { .. } | Denied::WrongCode { .. } | Denied::Expired => {
+            StatusCode::CONFLICT
+        }
+        Denied::Refused => StatusCode::FORBIDDEN,
+        Denied::Busy => StatusCode::TOO_MANY_REQUESTS,
+        Denied::TimedOut => StatusCode::GATEWAY_TIMEOUT,
+        Denied::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
+        Denied::Failed => StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    json_resp(
+        status,
+        &json!({"error": {"code": d.code(), "message": d.text(), "verify": d.data()}}),
+    )
+}
+
+/// `verify` of a request body.
+#[derive(Deserialize)]
+pub(crate) struct ProofBody {
+    id: String,
+    code: String,
+}
+
+impl ProofBody {
+    pub(crate) fn proof(&self) -> Proof {
+        Proof {
+            id: self.id.clone(),
+            code: self.code.clone(),
+        }
+    }
 }
 
 fn err_field(status: StatusCode, code: &str, field: &str, message: &str) -> Resp {
@@ -445,6 +481,7 @@ async fn handle(app: Arc<App>, port: u16, req: Request<Incoming>) -> Resp {
             #[derive(Deserialize)]
             struct B {
                 decision: String,
+                verify: Option<ProofBody>,
             }
             let b: B = match parse(&body) {
                 Ok(b) => b,
@@ -478,6 +515,27 @@ async fn handle(app: Arc<App>, port: u16, req: Request<Incoming>) -> Resp {
                     );
                 }
             };
+            // an answer that lets an agent in needs the person on the screen: "Allow once" once in a few minutes per window
+            // session, "Always allow" every time (it outlives the session). A machine that cannot ask refuses it too
+            // (docs/user-verification.md): the administrator's `policy.json` is the way out for a server
+            if d != Decision::Deny && (d == Decision::AllowAlways || !app.window.is_verified(&sid))
+            {
+                let proof = b.verify.as_ref().map(ProofBody::proof);
+                let detail = approval_detail(&app, &id);
+                match require_user(
+                    &app,
+                    Purpose::Approve,
+                    &detail,
+                    proof.as_ref(),
+                    "window",
+                    &format!("sid:{sid}"),
+                )
+                .await
+                {
+                    Ok(()) => app.window.mark_verified(&sid),
+                    Err(d) => return verify_resp(&d),
+                }
+            }
             if app.approvals.decide(&id, d) {
                 json_resp(StatusCode::OK, &json!({"result": "ok"}))
             } else {
@@ -490,7 +548,6 @@ async fn handle(app: Arc<App>, port: u16, req: Request<Incoming>) -> Resp {
         }
         (&Method::GET, ["audit"]) => audit(&app, &query),
         (&Method::GET, ["settings"]) => json_resp(StatusCode::OK, &settings_json(&app)),
-        (&Method::POST, ["settings", "confirm"]) => settings_confirm(&app, &sid, &info),
         (&Method::PUT, ["settings"]) => put_settings(&app, req, &sid, &info).await,
         (&Method::GET, ["decisions"]) => {
             json_resp(StatusCode::OK, &json!({"decisions": app.decisions.list()}))
@@ -578,6 +635,19 @@ async fn server_check(app: &Arc<App>, req: Request<Incoming>) -> Resp {
     }
 }
 
+/// What a request of an agent says in the question that the system asks: the agent and the item.
+fn approval_detail(app: &App, id: &str) -> String {
+    app.approvals
+        .list()
+        .into_iter()
+        .find(|a| a.id == id)
+        .map(|a| {
+            let who = a.agent.clone().unwrap_or_else(|| a.client.clone());
+            format!("{who} → {} ({})", a.item, a.action)
+        })
+        .unwrap_or_default()
+}
+
 fn status_json(app: &App, session: Option<&SessionInfo>) -> Value {
     let v = app.vault.status();
     let s = app.settings.get();
@@ -609,6 +679,7 @@ fn status_json(app: &App, session: Option<&SessionInfo>) -> Value {
         "policy": policy_json(app),
         "window": {"port": app.window.port()},
         "protection": {"ask_on_first_use": s.ask_on_first_use, "bind_host": s.bind_host},
+        "verification": app.verifier.status_json(),
         "approval": app.allow_all.state_json(),
         "approval_default": crate::settings::DEFAULT_APPROVAL_MODE.as_str(),
     })
@@ -647,9 +718,10 @@ fn settings_json(app: &App) -> Value {
     })
 }
 
-/// The window that asks for a change that weakens the protection: opened by the user (not by an agent) and
-/// young. A refusal explains how to get such a window.
-fn require_user_window(app: &App, info: &SessionInfo) -> Result<(), Resp> {
+/// The window that asks for a change that weakens the protection must not be one that an agent was seen to open.
+/// This is a hint (a detached process is not seen); the authority is the verification of the person
+/// (docs/user-verification.md). A refusal explains how to get a window of one's own.
+fn require_user_window(info: &SessionInfo) -> Result<(), Resp> {
     if info.opened_by_agent.is_some() {
         return Err(err(
             StatusCode::FORBIDDEN,
@@ -658,13 +730,6 @@ fn require_user_window(app: &App, info: &SessionInfo) -> Result<(), Resp> {
                 "daemon.http.agentWindowSettings",
                 menu = crate::proto::menu_path()
             ),
-        ));
-    }
-    if !app.window.is_fresh(info) {
-        return Err(err(
-            StatusCode::FORBIDDEN,
-            "fresh_session_required",
-            &i18n::t!("daemon.http.freshSession", menu = crate::proto::menu_path()),
         ));
     }
     Ok(())
@@ -692,64 +757,32 @@ pub fn allow_all_widened(old: &crate::settings::Settings, new: &crate::settings:
     }
 }
 
-/// `POST /api/settings/confirm`: a one-time code for a change that weakens the protection. The window shows it
-/// to the user, who types it back with the change.
-fn settings_confirm(app: &App, sid: &str, info: &SessionInfo) -> Resp {
-    if let Err(r) = require_user_window(app, info) {
-        return r;
-    }
-    let code = app.window.issue_confirm(sid);
-    json_resp(
-        StatusCode::OK,
-        &json!({"code": code, "expires_in": crate::window::CONFIRM_TTL.as_secs()}),
-    )
+/// The body of `PUT /api/settings`.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct PutSettings {
+    server: Option<String>,
+    email: Option<String>,
+    retention_days: Option<u32>,
+    ask_on_first_use: Option<bool>,
+    bind_host: Option<bool>,
+    idle_lock_minutes: Option<u32>,
+    headless: Option<String>,
+    update_policy: Option<String>,
+    language: Option<String>,
+    approval_mode: Option<String>,
+    allow_all_for: Option<String>,
+    confirm_server_change: Option<bool>,
+    verify: Option<ProofBody>,
 }
 
-async fn put_settings(
-    app: &Arc<App>,
-    req: Request<Incoming>,
-    sid: &str,
-    info: &SessionInfo,
-) -> Resp {
-    let body = match read_body(req).await {
-        Ok(b) => b,
-        Err(r) => return r,
-    };
-    #[derive(Deserialize, Default)]
-    #[serde(default)]
-    struct B {
-        server: Option<String>,
-        email: Option<String>,
-        retention_days: Option<u32>,
-        ask_on_first_use: Option<bool>,
-        bind_host: Option<bool>,
-        idle_lock_minutes: Option<u32>,
-        headless: Option<String>,
-        update_policy: Option<String>,
-        language: Option<String>,
-        approval_mode: Option<String>,
-        allow_all_for: Option<String>,
-        confirm_code: Option<String>,
-        confirm_server_change: Option<bool>,
-    }
-    let b: B = match parse(&body) {
-        Ok(b) => b,
-        Err(r) => return r,
-    };
-    let (confirm_code, confirm_server) = (
-        b.confirm_code.clone().unwrap_or_default(),
-        b.confirm_server_change.unwrap_or(false),
-    );
-    // a timed unattended mode that has run out is closed first, so that `old` is what is in force
-    let _ = app.allow_all.is_on();
-    // read, change, save: one writer at a time (no `await` below)
-    let txn = app.settings.txn();
-    let mut s = app.settings.get();
-    let old = s.clone();
-    if let Some(v) = b.server {
+/// The settings that the body asks for, on top of `old`.
+fn put_apply(app: &App, b: &PutSettings, old: &Settings) -> Result<Settings, Resp> {
+    let mut s = old.clone();
+    if let Some(v) = &b.server {
         s.server = v.trim().to_string();
     }
-    if let Some(v) = b.email {
+    if let Some(v) = &b.email {
         s.email = v.trim().to_string();
     }
     if let Some(v) = b.retention_days {
@@ -768,10 +801,10 @@ async fn put_settings(
         match crate::settings::HeadlessMode::parse(v) {
             Some(m) => s.headless = m,
             None => {
-                return invalid_resp(&Invalid {
+                return Err(invalid_resp(&Invalid {
                     field: "headless",
                     message: i18n::t!("daemon.http.headlessValues"),
-                });
+                }));
             }
         }
     }
@@ -779,10 +812,10 @@ async fn put_settings(
         match crate::settings::UpdatePolicy::parse(v) {
             Some(m) => s.update_policy = m,
             None => {
-                return invalid_resp(&Invalid {
+                return Err(invalid_resp(&Invalid {
                     field: "update_policy",
                     message: i18n::t!("daemon.http.updatePolicyValues"),
-                });
+                }));
             }
         }
     }
@@ -795,10 +828,10 @@ async fn put_settings(
                 let Ok(dur) =
                     crate::settings::parse_allow_all_for(b.allow_all_for.as_deref().unwrap_or(""))
                 else {
-                    return invalid_resp(&Invalid {
+                    return Err(invalid_resp(&Invalid {
                         field: "allow_all_for",
                         message: i18n::t!("daemon.http.allowAllForValues"),
-                    });
+                    }));
                 };
                 s.approval_mode = crate::settings::ApprovalMode::AllowAll;
                 s.allow_all_until = dur.map(|d| app.allow_all.end_after(d));
@@ -808,16 +841,41 @@ async fn put_settings(
                 s.allow_all_until = None;
             }
             None => {
-                return invalid_resp(&Invalid {
+                return Err(invalid_resp(&Invalid {
                     field: "approval_mode",
                     message: i18n::t!("daemon.http.approvalModeValues"),
-                });
+                }));
             }
         }
     }
     if let Err(i) = s.validate(&app.policy) {
-        return invalid_resp(&i);
+        return Err(invalid_resp(&i));
     }
+    Ok(s)
+}
+
+async fn put_settings(
+    app: &Arc<App>,
+    req: Request<Incoming>,
+    sid: &str,
+    info: &SessionInfo,
+) -> Resp {
+    let body = match read_body(req).await {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    let b: PutSettings = match parse(&body) {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    let confirm_server = b.confirm_server_change.unwrap_or(false);
+    // a timed unattended mode that has run out is closed first, so that `old` is what is in force
+    let _ = app.allow_all.is_on();
+    let old = app.settings.get();
+    let s = match put_apply(app, &b, &old) {
+        Ok(s) => s,
+        Err(r) => return r,
+    };
     if (s.server != old.server || s.email != old.email) && app.vault.status().unlocked {
         return err(
             StatusCode::CONFLICT,
@@ -827,10 +885,8 @@ async fn put_settings(
     }
     // a changed server address: the master password goes there from now on
     if !old.server.is_empty() && s.server != old.server {
-        if info.opened_by_agent.is_some() {
-            return require_user_window(app, info)
-                .err()
-                .unwrap_or_else(forbidden);
+        if let Err(r) = require_user_window(info) {
+            return r;
         }
         if !confirm_server {
             return err_field(
@@ -841,30 +897,48 @@ async fn put_settings(
             );
         }
     }
-    // a change that takes protection away: a window the user opened, a fresh session, a code from the window
-    // the unattended mode counts too: turning it on, or moving its end further away
-    let weakens = (old.ask_on_first_use && !s.ask_on_first_use)
-        || (old.bind_host && !s.bind_host)
-        || allow_all_widened(&old, &s);
-    if weakens {
-        if let Err(r) = require_user_window(app, info) {
+    // a change that takes protection away (the unattended mode counts too: turning it on, or moving its end
+    // further away): the operating system asks the person on the screen. The page cannot answer for him: the
+    // answer comes to the daemon, and a code, when there is one, is only in the dialog.
+    let weak = weakenings(&old, &s);
+    if !weak.is_empty() {
+        if let Err(r) = require_user_window(info) {
             return r;
         }
-        if confirm_code.is_empty() {
-            return err(
-                StatusCode::CONFLICT,
-                "confirmation_required",
-                &i18n::t!("daemon.http.weakenConfirm"),
-            );
-        }
-        if !app.window.consume_confirm(sid, &confirm_code) {
-            return err(
-                StatusCode::FORBIDDEN,
-                "invalid_confirm_code",
-                &i18n::t!("daemon.http.confirmCodeInvalid"),
-            );
+        let proof = b.verify.as_ref().map(ProofBody::proof);
+        if let Err(d) = require_user(
+            app,
+            Purpose::Settings,
+            &weakening_detail(&weak, &s),
+            proof.as_ref(),
+            "window",
+            &format!("sid:{sid}"),
+        )
+        .await
+        {
+            return verify_resp(&d);
         }
     }
+    // read, change, save: one writer at a time (no `await` below)
+    let txn = app.settings.txn();
+    let cur = app.settings.get();
+    let s = if cur == old {
+        s
+    } else {
+        match put_apply(app, &b, &cur) {
+            Ok(s) => s,
+            Err(r) => return r,
+        }
+    };
+    // the settings moved while the person was asked: what was verified must cover what is saved
+    if !weakenings(&cur, &s).iter().all(|w| weak.contains(w)) {
+        return err(
+            StatusCode::CONFLICT,
+            "conflict",
+            &i18n::t!("daemon.msg.settingsChangedRetry"),
+        );
+    }
+    let old = cur;
     if app.settings.set(s.clone()).is_err() {
         return err(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -884,6 +958,24 @@ async fn put_settings(
                     "ask_on_first_use={} bind_host={}",
                     s.ask_on_first_use, s.bind_host
                 )),
+            )],
+        );
+    }
+    if s.update_policy != old.update_policy {
+        app.audit.daemon_event(
+            "settings",
+            &[(
+                "note",
+                json!(format!("update_policy={}", s.update_policy.as_str())),
+            )],
+        );
+    }
+    if s.retention_days != old.retention_days {
+        app.audit.daemon_event(
+            "settings",
+            &[(
+                "note",
+                json!(format!("retention_days={}", s.retention_days)),
             )],
         );
     }
@@ -970,9 +1062,7 @@ async fn unlock(app: &Arc<App>, req: Request<Incoming>, info: &SessionInfo) -> R
             && given != saved.trim_end_matches('/').to_lowercase()
         {
             if info.opened_by_agent.is_some() {
-                return require_user_window(app, info)
-                    .err()
-                    .unwrap_or_else(forbidden);
+                return require_user_window(info).err().unwrap_or_else(forbidden);
             }
             if !b.confirm_server_change.unwrap_or(false) {
                 return err_field(

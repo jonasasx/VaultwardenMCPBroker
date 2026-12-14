@@ -112,6 +112,8 @@ impl Sb {
             .env("VW_MCP_BROKER_START_MENU_DIR", self.start_menu())
             .env("VW_MCP_BROKER_NO_BROWSER", "1")
             .env("VW_MCP_BROKER_SESSION", "screen")
+            // the person at the screen says yes to every question of the system (the real dialogs never run in tests)
+            .env("VW_MCP_BROKER_VERIFIER", "approve")
             .env("VW_MCP_BROKER_KEY_STORE", "file")
             // the texts the tests read are English, whatever the language of the machine is
             .env("VW_MCP_BROKER_LANG", "en")
@@ -1805,7 +1807,7 @@ async fn the_window_checks_and_installs_through_the_helper() {
         (v["state"].clone(), v["latest"].clone()),
         (json!("available"), json!("9.9.9"))
     );
-    assert_eq!(v["policy"], "auto");
+    assert_eq!(v["policy"], "notify", "the default is to tell");
     let (code, v) = w.req("POST", "/api/update/apply", Some(json!({}))).await;
     assert_eq!(code, 200, "{v}");
     assert_eq!(v["result"], "started");
@@ -1832,7 +1834,7 @@ async fn the_window_checks_and_installs_through_the_helper() {
 }
 
 #[test]
-fn the_automatic_policy_installs_without_being_asked() {
+fn the_automatic_policy_is_an_explicit_choice_and_then_installs_without_being_asked() {
     let sb = Sb::new(&["claude"]);
     let srv = serve();
     let k = keys(11);
@@ -1845,11 +1847,26 @@ fn the_automatic_policy_installs_without_being_asked() {
         // the new version is published before the daemon starts, but the program that starts it is the old one
         let new_bytes = with_tail(&exe0, "version=9.9.9");
         publish(&srv, &k, &Pub::new("9.9.9", new_bytes));
-        sb.cmd_up(&exe0, &srv, &k)
+        // `auto` is an explicit choice and a weakening: a person at a terminal reads the risk and says yes (the pipe
+        // stands for the terminal in a development build), and the system, here a fake that answers yes, is asked
+        let mut child = sb
+            .cmd_up(&exe0, &srv, &k)
             .env("VW_MCP_BROKER_UPDATE_TICK_MS", "300")
-            .args(["setup", "--no-open"])
-            .output()
-            .unwrap()
+            .env("VW_MCP_BROKER_ASSUME_TTY", "1")
+            .env("VW_MCP_BROKER_VERIFIER", "approve")
+            .env("VW_MCP_BROKER_SESSION", "screen")
+            .args(["setup", "--no-open", "--update-policy", "auto"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        {
+            use std::io::Write;
+            let mut stdin = child.stdin.take().unwrap();
+            stdin.write_all(b"y\n").unwrap();
+        }
+        child.wait_with_output().unwrap()
     };
     assert!(o.status.success(), "{}", text(&o));
     let exe = sb.installed();

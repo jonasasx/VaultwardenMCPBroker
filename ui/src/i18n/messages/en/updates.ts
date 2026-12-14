@@ -4,8 +4,10 @@ export default {
   'updates.policy.auto': 'Install automatically',
   'updates.policy.notify': 'Only notify',
   'updates.policy.off': 'Do not check',
-  'updates.policy.autoHelp': 'The broker checks for updates, downloads the signed version and installs it when no agent requests are waiting for an answer.',
-  'updates.policy.notifyHelp': 'The broker checks for updates and tells you about them. You install a version yourself with the “Update now” button. Required updates are installed automatically.',
+  'updates.policy.autoHelp':
+    'The broker checks for updates, downloads the signed version and installs it by itself when no agent requests are waiting. New code then runs without your confirmation: turn this on only if you trust the release channel.',
+  'updates.policy.notifyHelp':
+    'The default. The broker checks for updates and tells you about them, and you install a version with one click. A required update is shown too, but never installed without you.',
   'updates.policy.offHelp': 'The broker does not look for updates. You can check manually with the “Check now” button.',
 
   // State line
@@ -36,6 +38,8 @@ export default {
   // Banner on the home page
   'updates.banner.released': 'Version {version} is out.',
   'updates.banner.forced': 'It is required: your version is no longer supported.',
-  'updates.banner.install': 'You can install it in settings.',
+  'updates.banner.install': 'The broker does not install it by itself.',
   'updates.banner.open': 'Open settings',
+  'updates.banner.installNow': 'Install update',
+  'updates.banner.installing': 'Installing…',
 };

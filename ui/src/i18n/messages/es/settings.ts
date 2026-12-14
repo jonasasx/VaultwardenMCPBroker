@@ -69,7 +69,8 @@ export default {
   'settings.wrap.description':
     'Si un agente controla un navegador, el broker puede rellenar las contraseñas en las páginas por sí mismo sin mostrárselas al agente. El agente recoge el cambio tras reiniciarse.',
   'settings.updates.title': 'Actualizaciones',
-  'settings.updates.description': 'Las nuevas versiones del broker llegan con la firma del desarrollador. El broker no instala un archivo sin firmar.',
+  'settings.updates.description':
+    'Las versiones nuevas del broker están firmadas por el desarrollador y el broker no instala un archivo sin firma. De forma predeterminada solo te avisa de que hay una versión nueva; la instalas tú.',
   'settings.updates.policySaved': 'Método de actualización guardado.',
 
   'settings.about.title': 'Acerca de',
@@ -95,4 +96,6 @@ export default {
   'settings.language.group': 'Idioma de la interfaz',
   'settings.language.system': 'Predeterminado del sistema',
   'settings.language.systemNow': 'ahora {language}',
+  'settings.verifyUnavailable':
+    'Este equipo no puede preguntarte en su pantalla, así que aquí se rechazan los cambios que reducen la protección y las respuestas que dejan pasar a un agente.',
 } satisfies Dict;

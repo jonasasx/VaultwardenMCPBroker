@@ -231,7 +231,7 @@ function vaultAction(note: string | undefined): string {
 
 /** The human view of a log event for the table and the "Recent activity" feed. */
 export function describeEvent(e: AuditEvent): EventView {
-  const system = ['vault', 'daemon', 'settings', 'ipc'].includes(e.tool);
+  const system = ['vault', 'daemon', 'settings', 'ipc', 'verify', 'policy'].includes(e.tool);
   const agent = system ? t('format.broker') : agentName(e.client && e.client !== 'unknown' ? e.client : e.agent);
   const record = (e.placeholders ?? []).map(placeholderLabel).join(', ');
   let address = '';
@@ -246,6 +246,8 @@ export function describeEvent(e: AuditEvent): EventView {
   else if (e.tool === 'vault') action = vaultAction(e.note);
   else if (e.tool === 'settings') action = t('format.action.settings');
   else if (e.tool === 'ipc') action = t('format.action.ipc');
+  else if (e.tool === 'verify') action = t('format.action.verify');
+  else if (e.tool === 'policy') action = t('format.action.policy');
   else if (e.tool === 'daemon') action = e.note === 'stop' ? t('format.action.daemonStop') : t('format.action.daemonStart');
   if (!action) action = t('format.action.tool', { tool: e.tool });
 

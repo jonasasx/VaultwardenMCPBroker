@@ -1,5 +1,6 @@
 //! Updates of the program, as the daemon sees them: the window shows the state and asks for a check or an
-//! install, and a background task does the same by itself under the `auto` policy.
+//! install, and a background task does the same by itself under the `auto` policy (an explicit choice: the default
+//! is `notify`, which only shows that a version is there, and so does a forced update).
 //!
 //! The daemon knows only the [`Updater`] interface; `crates/installer` implements it (it downloads, verifies the
 //! signed manifest and the file, and starts the helper that replaces the program and restarts the daemon) and
@@ -338,9 +339,10 @@ pub async fn auto_step(app: &Arc<App>, timing: &AutoTiming) -> bool {
     if st.state != UpdateState::Available || st.auto_hold {
         return false;
     }
-    // a forced update (the installed version is below `min_version`) goes without asking, unless the user switched
-    // the checks off
-    if policy != UpdatePolicy::Auto && !st.forced {
+    // only the `auto` policy installs by itself. A forced update (the installed version is below the `min_version` of
+    // the manifest) is shown, never installed behind the user's back under `notify`: whoever holds the signing key
+    // would otherwise decide for every installation (docs/releasing.md, "Threat model of updates")
+    if policy != UpdatePolicy::Auto {
         return false;
     }
     if gate_now(app, false).is_err() {

@@ -301,6 +301,9 @@ pub struct Checked {
     pub verdict: Verdict,
     /// The file for this system (`Some` when a newer version is offered).
     pub asset: Option<Asset>,
+    /// The bytes of the manifest that was verified, and its signature: the helper that installs verifies them again
+    /// itself, so that no hash typed on a command line stands for the signature.
+    pub raw: (Vec<u8>, Vec<u8>),
 }
 
 /// Fetches and verifies the manifest and compares it with the installed version.
@@ -322,6 +325,7 @@ pub async fn check(env: &Env, now: SystemTime) -> Result<Checked, UpdateError> {
         manifest: m,
         verdict,
         asset,
+        raw: (manifest.to_vec(), sig.to_vec()),
     })
 }
 
@@ -529,11 +533,21 @@ impl Updater for UpdateService {
         let file = download(&asset, &dir)
             .await
             .map_err(|e| fail(FailKind::Failed, "update_download_failed", e.to_string()))?;
+        // the signed manifest goes next to the file: the helper checks the signature and the hash itself. A hash on
+        // the command line would be the caller's word, which anything that can run the program could also give
+        let manifest_file = dir.join("latest.json");
+        let signature_file = dir.join("latest.json.sig");
+        std::fs::write(&manifest_file, &c.raw.0)
+            .and_then(|()| std::fs::write(&signature_file, &c.raw.1))
+            .map_err(|_| fail(FailKind::Failed, "update_download_failed", text::disk()))?;
         let mut cmd = std::process::Command::new(&self.cfg.self_exe);
         cmd.arg("update")
             .arg("--from")
             .arg(&file)
-            .args(["--sha256", &asset.sha256])
+            .arg("--manifest")
+            .arg(&manifest_file)
+            .arg("--signature")
+            .arg(&signature_file)
             .args(["--expect-version", c.manifest.version.as_str()])
             .args(["--delay", &HELPER_DELAY_SECS.to_string()])
             .args(["--source", "auto"]);

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { addApproval, CONFIRM_CODE, PASSWORD, scenario } from './helpers';
+import { addApproval, PASSWORD, scenario } from './helpers';
 
 // Screenshots of all screens and states: light and dark theme, 360 and 1280 px. The e2e/screenshots folder is in .gitignore;
 // the screenshots are reviewed by eye (docs/ui.md). The spec runs once, in the light project, and loops over the themes itself.
@@ -191,15 +191,18 @@ for (const theme of THEMES) {
       await page.locator('[data-expert]').filter({ hasText: 'vaultwarden-mcp-broker open' }).locator('summary').click();
       await snap('26-settings-expert');
       await page.getByRole('switch', { name: 'Bind to the address of the item' }).click();
-      await expect(page.getByTestId('risk-code')).toBeVisible();
+      await expect(page.getByTestId('risk-verify-note')).toBeVisible();
       await snap('27-settings-risk-dialog');
-      await page.getByRole('dialog').getByLabel('Enter the code').fill(CONFIRM_CODE);
-      await snap('28-settings-risk-code-typed');
+      await scenario(request, { verification: 'system', verifyDelayMs: 6000 });
+      await page.getByRole('dialog').getByRole('button', { name: 'Turn off anyway' }).click();
+      await expect(page.getByTestId('verify-waiting')).toBeVisible();
+      await snap('28-settings-risk-waiting-for-system');
       await page.keyboard.press('Escape');
-      await scenario(request, { sessionStale: true });
+      await scenario(request, { verification: 'system', verifyOutcome: 'denied', verifyDelayMs: 0 });
       await open('', '/settings');
       await page.getByRole('switch', { name: 'Bind to the address of the item' }).click();
-      await expect(page.getByRole('dialog')).toContainText('fresh window session');
+      await page.getByRole('dialog').getByRole('button', { name: 'Turn off anyway' }).click();
+      await expect(page.getByRole('dialog')).toContainText('The confirmation was declined');
       await snap('29-settings-risk-refused');
       await page.keyboard.press('Escape');
 

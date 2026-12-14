@@ -36,4 +36,12 @@ export default {
   'wizard.requests.neverHint':
     'Modo desatendido: los agentes obtienen secretos sin preguntarte. Para un equipo en el que los agentes trabajan sin nadie delante de la pantalla. Puedes volver a activar las preguntas en cualquier momento.',
   'wizard.done': 'Ir a la página de inicio',
+  'wizard.step.updates': 'Actualizaciones',
+  'wizard.updates.title': '¿Cómo se deben gestionar las actualizaciones?',
+  'wizard.updates.text':
+    'Las versiones nuevas del broker están firmadas por el desarrollador. El broker puede limitarse a avisarte de que hay una versión nueva o instalarla por sí solo.',
+  'wizard.updates.group': 'Gestión de las actualizaciones',
+  'wizard.updates.notifyHint': 'La versión nueva aparece en la página de inicio y la instalas con un clic cuando quieras. Recomendado.',
+  'wizard.updates.autoHint':
+    'Las versiones nuevas se instalan sin preguntarte, así que código que no has visto se ejecuta junto a tu caja fuerte. Actívalo solo si confías en el canal de publicación.',
 } satisfies Dict;

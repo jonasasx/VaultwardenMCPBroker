@@ -221,6 +221,17 @@ mod unix {
         true
     }
 
+    /// Whether `path` and the folder it is in belong to the administrator (root) and nobody else can write to them:
+    /// the user account cannot have made or changed them. `policy.json` is believed to turn the verification off only
+    /// then (docs/user-verification.md).
+    #[must_use]
+    pub fn owned_by_administrator(path: &Path) -> bool {
+        use std::os::unix::fs::MetadataExt;
+        let ok =
+            |p: &Path| std::fs::metadata(p).is_ok_and(|m| m.uid() == 0 && m.mode() & 0o022 == 0);
+        ok(path) && path.parent().is_some_and(ok)
+    }
+
     /// Restricts a file (0600) or a directory (0700) to the owner.
     ///
     /// # Errors
@@ -398,15 +409,15 @@ mod win {
     };
     use windows_sys::Win32::Security::Authorization::{
         ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
-        SE_FILE_OBJECT, SetNamedSecurityInfoW,
+        GetNamedSecurityInfoW, SE_FILE_OBJECT, SetNamedSecurityInfoW,
     };
     use windows_sys::Win32::Security::Cryptography::{
         CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
     };
     use windows_sys::Win32::Security::{
         ACL, DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, GetTokenInformation,
-        PROTECTED_DACL_SECURITY_INFORMATION, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER,
-        TokenUser,
+        OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, SECURITY_ATTRIBUTES,
+        TOKEN_QUERY, TOKEN_USER, TokenUser,
     };
     use windows_sys::Win32::Storage::FileSystem::QueryDosDeviceW;
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
@@ -533,6 +544,49 @@ mod win {
         // SAFETY: allocated by the OS with LocalAlloc.
         unsafe { LocalFree(s.cast()) };
         Ok(out)
+    }
+
+    /// Whether `path` and the folder it is in are owned by an administrator account (Administrators, SYSTEM or a
+    /// service such as TrustedInstaller): a file that the user account made is owned by the user, and a process
+    /// that runs as the user cannot give a file to the administrators. `policy.json` is believed to turn the
+    /// verification off only then (docs/user-verification.md).
+    #[must_use]
+    pub fn owned_by_administrator(path: &Path) -> bool {
+        fn owner_ok(path: &Path) -> bool {
+            let wp = wide_path(path);
+            let mut owner: *mut c_void = ptr::null_mut();
+            let mut sd: *mut c_void = ptr::null_mut();
+            // SAFETY: a valid path and valid out-pointers; the descriptor is freed below.
+            let rc = unsafe {
+                GetNamedSecurityInfoW(
+                    wp.as_ptr(),
+                    SE_FILE_OBJECT,
+                    OWNER_SECURITY_INFORMATION,
+                    &raw mut owner,
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                    &raw mut sd,
+                )
+            };
+            if rc != 0 || owner.is_null() {
+                return false;
+            }
+            let mut s: *mut u16 = ptr::null_mut();
+            // SAFETY: `owner` points into the descriptor that is still alive.
+            let text = if unsafe { ConvertSidToStringSidW(owner, &raw mut s) } == 0 {
+                String::new()
+            } else {
+                let t = from_wide_ptr(s);
+                // SAFETY: allocated by the OS with LocalAlloc.
+                unsafe { LocalFree(s.cast()) };
+                t
+            };
+            // SAFETY: allocated by the OS with LocalAlloc.
+            unsafe { LocalFree(sd) };
+            matches!(text.as_str(), "S-1-5-32-544" | "S-1-5-18") || text.starts_with("S-1-5-80-")
+        }
+        owner_ok(path) && path.parent().is_some_and(owner_ok)
     }
 
     /// Replaces the ACL of a file or directory with "full control for the current user only", without
@@ -1154,6 +1208,48 @@ mod win {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_the_user_made_is_not_owned_by_an_administrator() {
+        let dir = std::env::temp_dir().join(format!("vwmb-owner-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("policy.json");
+        std::fs::write(&f, b"{}").unwrap();
+        // a process that runs as an elevated administrator (or root) owns what it makes: only the plain user is certain
+        #[cfg(unix)]
+        let plain_user = {
+            #[allow(unsafe_code)]
+            // SAFETY: geteuid has no preconditions.
+            let uid = unsafe { libc::geteuid() };
+            uid != 0
+        };
+        #[cfg(windows)]
+        let plain_user = false;
+        if plain_user {
+            assert!(!owned_by_administrator(&f));
+        }
+        assert!(
+            !owned_by_administrator(&dir.join("missing.json")),
+            "a missing file is not trusted"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_of_root_that_nobody_else_can_write_is_trusted() {
+        assert!(owned_by_administrator(std::path::Path::new("/etc/passwd")));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_of_the_system_is_trusted() {
+        let root = std::env::var_os("SystemRoot")
+            .map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+        assert!(owned_by_administrator(
+            &root.join(r"System32\drivers\etc\hosts")
+        ));
+    }
 
     fn drives() -> Vec<(char, String)> {
         vec![

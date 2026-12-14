@@ -13,8 +13,13 @@ use crate::text::{
     Style, card, event_line, field, human_span, human_time, para, parse_since, styled,
 };
 use crate::{
-    EXIT_FAIL, EXIT_OK, EXIT_USAGE, Fail, Line, Term, call, confirm, report, require_terminal,
+    EXIT_FAIL, EXIT_OK, EXIT_USAGE, Fail, Line, Term, call, call_verified, confirm, report,
+    require_terminal,
 };
+
+/// How long a command waits for the person to answer the question of the operating system (the daemon gives up at
+/// 75 seconds).
+pub const VERIFY_WAIT: Duration = Duration::from_secs(100);
 
 fn s_of<'a>(v: &'a Value, k: &str) -> &'a str {
     v.get(k).and_then(Value::as_str).unwrap_or("")
@@ -136,6 +141,23 @@ pub async fn status(client: &Arc<DaemonClient>, term: &mut dyn Term) -> i32 {
             i18n::t!("cli.status.notUserSession", hint = hint)
         ));
     }
+    // how the person is asked before the sign-in leaves or the protection is weakened
+    if let Some(v) = s
+        .get("verification")
+        .and_then(|v| v.get("mode"))
+        .and_then(Value::as_str)
+    {
+        let key = match v {
+            "system" => "cli.status.verifySystem",
+            "challenge" => "cli.status.verifyChallenge",
+            "off" => "cli.status.verifyOff",
+            _ => "cli.status.verifyUnavailable",
+        };
+        o.push_str(&format!(
+            "{}\n",
+            i18n::translate(i18n::language(), key, &[])
+        ));
+    }
     let win = s.get("windows").cloned().unwrap_or(Value::Null);
     o.push_str(&format!(
         "{}\n",
@@ -252,14 +274,14 @@ pub async fn approve(
     if let Err(f) = require_terminal(term) {
         return report(term, &f);
     }
-    match call(
-        client,
-        term,
-        "cli_approve",
-        json!({"id": id, "decision": d}),
-    )
-    .await
-    {
+    let params = json!({"id": id, "decision": d});
+    let res = if d == "deny" {
+        call(client, term, "cli_approve", params).await
+    } else {
+        // the operating system asks the person before an agent is let in (where the machine can ask)
+        call_verified(client, term, "cli_approve", params, VERIFY_WAIT).await
+    };
+    match res {
         Ok(_) => {
             let said = match d {
                 "allow_once" => i18n::t!("cli.approve.resultOnce"),
@@ -640,12 +662,27 @@ pub async fn settings(client: &Arc<DaemonClient>, term: &mut dyn Term, cmd: &Set
             if let (Some(d), Some(o)) = (duration, params.as_object_mut()) {
                 o.insert("for".into(), json!(d));
             }
-            let mut phrase_sent = false;
             loop {
-                match call(client, term, "cli_settings_set", params.clone()).await {
+                // a change that weakens the protection is asked of the person by the operating system (on the
+                // screen of this computer); the first answers only tell what it costs
+                let confirmed = params.get("confirm_risk").is_some();
+                let res = if confirmed {
+                    call_verified(
+                        client,
+                        term,
+                        "cli_settings_set",
+                        params.clone(),
+                        VERIFY_WAIT,
+                    )
+                    .await
+                } else {
+                    call(client, term, "cli_settings_set", params.clone()).await
+                };
+                match res {
                     Ok(_) => {
                         term.out(&format!(
-                            "{}\n",
+                            "{}
+",
                             st.good(&i18n::t!("cli.settings.changed", key = key))
                         ));
                         return EXIT_OK;
@@ -654,15 +691,9 @@ pub async fn settings(client: &Arc<DaemonClient>, term: &mut dyn Term, cmd: &Set
                         code: c,
                         message,
                         data,
-                    }) if c == code::CONFIRMATION_REQUIRED || c == code::INVALID_CONFIRM_PHRASE => {
-                        if c == code::INVALID_CONFIRM_PHRASE || phrase_sent {
-                            term.err(&styled(&message, w, |l| st.alarm(l)));
-                            return EXIT_FAIL;
-                        }
+                    }) if c == code::CONFIRMATION_REQUIRED => {
                         match data.get("kind").and_then(Value::as_str) {
-                            Some("phrase") => {
-                                let phrase =
-                                    data.get("phrase").and_then(Value::as_str).unwrap_or("");
+                            Some("risk") if !confirmed => {
                                 let risk = data.get("risk").and_then(Value::as_str).unwrap_or("");
                                 term.out(&styled(
                                     &i18n::t!("cli.settings.protectionWeakened"),
@@ -670,19 +701,12 @@ pub async fn settings(client: &Arc<DaemonClient>, term: &mut dyn Term, cmd: &Set
                                     |l| st.alarm(l),
                                 ));
                                 term.out(&para(risk, w));
-                                term.out(&para(
-                                    &i18n::t!("cli.settings.confirmPhrase", phrase = phrase),
-                                    w,
-                                ));
-                                term.out("> ");
-                                let typed = match term.read_line(None) {
-                                    Line::Text(t) => t,
-                                    _ => return EXIT_FAIL,
-                                };
-                                if let Some(o) = params.as_object_mut() {
-                                    o.insert("confirm_phrase".into(), json!(typed));
+                                if !confirm(term, &i18n::t!("cli.settings.weakenQuestion"), false) {
+                                    return EXIT_FAIL;
                                 }
-                                phrase_sent = true;
+                                if let Some(o) = params.as_object_mut() {
+                                    o.insert("confirm_risk".into(), json!(true));
+                                }
                             }
                             Some("server_change") => {
                                 term.out(&styled(&message, w, |l| st.warn(l)));
@@ -716,22 +740,137 @@ pub async fn settings(client: &Arc<DaemonClient>, term: &mut dyn Term, cmd: &Set
     }
 }
 
-// ---------------------------------------------------------------- install-time approval mode
+// ---------------------------------------------------------------- install-time settings
+
+/// The person's answer to the question of the operating system, for a command that runs without a daemon (the
+/// installer): the same service as in the daemon, asked from this process. A code that a dialog shows is typed here.
+/// `Ok` or the exit code to return.
+async fn verify_here(
+    term: &mut dyn Term,
+    verifier: &daemon::verify::Verifier,
+    purpose: daemon::verify::Purpose,
+    detail: &str,
+) -> Result<(), i32> {
+    use daemon::verify::{Denied, Proof, reason_text};
+    let w = term.width();
+    let reason = reason_text(purpose, detail);
+    if verifier.state() == "system" {
+        term.out(&format!("{}\n", i18n::t!("cli.verify.system")));
+    }
+    let mut proof: Option<Proof> = None;
+    for _ in 0..4 {
+        match verifier
+            .require(purpose, &reason, proof.as_ref(), "installer")
+            .await
+        {
+            Ok(()) => return Ok(()),
+            Err(d @ (Denied::Required { .. } | Denied::WrongCode { .. })) => {
+                let (Denied::Required { id } | Denied::WrongCode { id, .. }) = &d else {
+                    return Err(EXIT_FAIL);
+                };
+                if matches!(d, Denied::WrongCode { .. }) {
+                    term.err(&para(&d.text(), w));
+                }
+                term.out(&format!("{}\n> ", i18n::t!("cli.verify.typeCode")));
+                let Line::Text(code) = term.read_line(None) else {
+                    return Err(EXIT_FAIL);
+                };
+                proof = Some(Proof {
+                    id: id.clone(),
+                    code,
+                });
+            }
+            Err(d) => {
+                term.err(&para(&d.text(), w));
+                return Err(EXIT_FAIL);
+            }
+        }
+    }
+    Err(EXIT_FAIL)
+}
+
+/// What a command that weakens the protection at install time does before it writes: it needs a terminal and a
+/// process that no agent is seen above (hints), then shows what is taken away and asks, then the operating system
+/// asks the person on the screen (the authority). `Ok` to go on, or the exit code.
+async fn confirm_weakening(
+    term: &mut dyn Term,
+    chain: &[daemon::sys::ProcInfo],
+    skip_agent_check: bool,
+    verifier: &daemon::verify::Verifier,
+    weakening: daemon::settings::Weakening,
+) -> Result<(), i32> {
+    let st = Style::new(term.color());
+    let w = term.width();
+    let agent = daemon::ipc_server::window_open_allowed(chain).is_err();
+    if require_terminal(term).is_err() || (agent && !skip_agent_check) {
+        return Err(report(term, &Fail::Human));
+    }
+    term.out(&styled(
+        &i18n::t!("cli.settings.protectionWeakened"),
+        w,
+        |l| st.alarm(l),
+    ));
+    term.out(&para(&daemon::cli_api::weakening_risk(weakening), w));
+    if !confirm(term, &i18n::t!("cli.settings.weakenQuestion"), false) {
+        return Err(EXIT_FAIL);
+    }
+    verify_here(
+        term,
+        verifier,
+        daemon::verify::Purpose::Settings,
+        &daemon::verify::weakening_detail(&[weakening], &daemon::settings::Settings::default()),
+    )
+    .await
+}
+
+/// `update --from <file> --sha256 <hash>`: a hash that the caller typed says nothing about who made the file, so the
+/// operating system asks the person on the screen before the program is replaced. A file whose hash a manifest signed
+/// with the release key lists needs none. `Ok` to go on, or the exit code.
+pub async fn confirm_program_change(
+    term: &mut dyn Term,
+    verifier: &daemon::verify::Verifier,
+) -> Result<(), i32> {
+    verify_here(term, verifier, daemon::verify::Purpose::Program, "").await
+}
+
+fn offline_result(
+    term: &mut dyn Term,
+    r: Result<(), daemon::daemon::OfflineError>,
+) -> Result<(), i32> {
+    let w = term.width();
+    match r {
+        Ok(()) => Ok(()),
+        Err(daemon::daemon::OfflineError::Running) => {
+            term.err(&para(&i18n::t!("cli.setup.daemonRunning"), w));
+            Err(EXIT_FAIL)
+        }
+        Err(daemon::daemon::OfflineError::Io(e)) => {
+            term.err(&para(
+                &format!("{}: {e}", i18n::t!("daemon.msg.saveFailed")),
+                w,
+            ));
+            Err(EXIT_FAIL)
+        }
+    }
+}
 
 /// `setup --approval-mode ask|allow_all [--for 1h|24h|7d]`: sets the mode in the data of a program that is not running
 /// yet. Turning the unattended mode on is a weakening of the protection and follows the rules of `settings set`: a
 /// terminal, no recognised agent among the parents of the process (`chain`; `skip_agent_check` is the debug switch of
-/// the tests) and the typed phrase. `ask` needs none of that.
-pub fn install_approval_mode(
+/// the tests), a question that names the risk, and the verification of the person by the operating system
+/// (`verifier`; docs/user-verification.md). `ask` needs none of that.
+#[allow(clippy::too_many_arguments)]
+pub async fn install_approval_mode(
     term: &mut dyn Term,
     chain: &[daemon::sys::ProcInfo],
     skip_agent_check: bool,
+    verifier: &daemon::verify::Verifier,
     paths: &daemon::Paths,
     policy_file: &std::path::Path,
     mode_text: &str,
     for_text: &str,
 ) -> i32 {
-    use daemon::settings::{ApprovalMode, parse_allow_all_for};
+    use daemon::settings::{ApprovalMode, Weakening, parse_allow_all_for};
     let st = Style::new(term.color());
     let w = term.width();
     let Some(mode) = ApprovalMode::parse(mode_text) else {
@@ -742,77 +881,83 @@ pub fn install_approval_mode(
         term.err(&para(&i18n::t!("daemon.cli.allowAllForValues"), w));
         return EXIT_USAGE;
     };
-    if mode == ApprovalMode::AllowAll {
-        let agent = daemon::ipc_server::window_open_allowed(chain).is_err();
-        if require_terminal(term).is_err() || (agent && !skip_agent_check) {
-            return report(term, &Fail::Human);
-        }
-        let Some((phrase, risk)) = daemon::cli_api::weaken_phrase("approval_mode") else {
-            return EXIT_FAIL;
-        };
-        term.out(&styled(
-            &i18n::t!("cli.settings.protectionWeakened"),
-            w,
-            |l| st.alarm(l),
-        ));
-        term.out(&para(&risk, w));
-        term.out(&para(
-            &i18n::t!("cli.settings.confirmPhrase", phrase = phrase),
-            w,
-        ));
-        term.out("> ");
-        let typed = match term.read_line(None) {
-            Line::Text(t) => t,
-            _ => return EXIT_FAIL,
-        };
-        let norm = |s: &str| {
-            s.split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-                .to_lowercase()
-        };
-        if norm(&typed) != norm(&phrase) {
-            term.err(&styled(&i18n::t!("daemon.cli.phraseMismatch"), w, |l| {
-                st.alarm(l)
-            }));
-            return EXIT_FAIL;
-        }
+    if mode == ApprovalMode::AllowAll
+        && let Err(code) = confirm_weakening(
+            term,
+            chain,
+            skip_agent_check,
+            verifier,
+            Weakening::Unattended,
+        )
+        .await
+    {
+        return code;
     }
     let clock = daemon::clock::SystemClock;
-    match daemon::daemon::set_approval_mode_offline(paths, policy_file, &clock, mode, duration) {
-        Ok(()) => {
-            match mode {
-                ApprovalMode::Ask => {
-                    term.out(&format!("{}\n", i18n::t!("cli.setup.approvalAsk")));
-                }
-                ApprovalMode::AllowAll => {
-                    term.out(&styled(&i18n::t!("cli.status.unattendedOn"), w, |l| {
-                        st.alarm(l)
-                    }));
-                    term.out(&match duration {
-                        Some(d) => format!(
-                            "{}\n",
-                            i18n::t!(
-                                "cli.status.unattendedUntil",
-                                time = human_time(&rfc3339(SystemTime::now() + d))
-                            )
-                        ),
-                        None => format!("{}\n", i18n::t!("cli.status.unattendedForever")),
-                    });
-                }
-            }
-            EXIT_OK
+    let r = daemon::daemon::set_approval_mode_offline(paths, policy_file, &clock, mode, duration);
+    if let Err(code) = offline_result(term, r) {
+        return code;
+    }
+    match mode {
+        ApprovalMode::Ask => {
+            term.out(&format!("{}\n", i18n::t!("cli.setup.approvalAsk")));
         }
-        Err(daemon::daemon::OfflineError::Running) => {
-            term.err(&para(&i18n::t!("cli.setup.daemonRunning"), w));
-            EXIT_FAIL
-        }
-        Err(daemon::daemon::OfflineError::Io(e)) => {
-            term.err(&para(
-                &format!("{}: {e}", i18n::t!("daemon.msg.saveFailed")),
-                w,
-            ));
-            EXIT_FAIL
+        ApprovalMode::AllowAll => {
+            term.out(&styled(&i18n::t!("cli.status.unattendedOn"), w, |l| {
+                st.alarm(l)
+            }));
+            term.out(&match duration {
+                Some(d) => format!(
+                    "{}\n",
+                    i18n::t!(
+                        "cli.status.unattendedUntil",
+                        time = human_time(&rfc3339(SystemTime::now() + d))
+                    )
+                ),
+                None => format!("{}\n", i18n::t!("cli.status.unattendedForever")),
+            });
         }
     }
+    EXIT_OK
+}
+
+/// `setup --update-policy auto|notify|off`: sets the policy in the data of a program that is not running yet.
+/// `auto` lets the program install new versions by itself, so it is a weakening and goes through the same steps as
+/// the unattended mode; `notify` and `off` need none.
+pub async fn install_update_policy(
+    term: &mut dyn Term,
+    chain: &[daemon::sys::ProcInfo],
+    skip_agent_check: bool,
+    verifier: &daemon::verify::Verifier,
+    paths: &daemon::Paths,
+    policy_file: &std::path::Path,
+    policy_text: &str,
+) -> i32 {
+    use daemon::settings::{UpdatePolicy, Weakening};
+    let w = term.width();
+    let Some(policy) = UpdatePolicy::parse(policy_text) else {
+        term.err(&para(&i18n::t!("daemon.cli.updatePolicyValues"), w));
+        return EXIT_USAGE;
+    };
+    if policy == UpdatePolicy::Auto
+        && let Err(code) = confirm_weakening(
+            term,
+            chain,
+            skip_agent_check,
+            verifier,
+            Weakening::AutoUpdate,
+        )
+        .await
+    {
+        return code;
+    }
+    let r = daemon::daemon::set_update_policy_offline(paths, policy_file, policy);
+    if let Err(code) = offline_result(term, r) {
+        return code;
+    }
+    term.out(&format!(
+        "{}\n",
+        i18n::t!("cli.setup.updatePolicySet", policy = policy.as_str())
+    ));
+    EXIT_OK
 }

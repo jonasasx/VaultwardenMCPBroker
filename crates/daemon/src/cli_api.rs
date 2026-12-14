@@ -8,9 +8,12 @@
 //! `tool: cli` with the initiator. Reading methods (`cli_status`, `cli_log`, `cli_decisions`, `cli_settings_get`,
 //! `cli_approvals` without `watch`) have no such condition: they return what the window shows without a login.
 //!
-//! The terminal flag comes from the client and the daemon cannot check it: it keeps an agent that runs the command
-//! with its pipes out; an agent that speaks the IPC itself is stopped by the check of the image of the process
-//! and by the chain of parents, not by this flag (docs/daemon.md, "Window and agent").
+//! The terminal flag comes from the client and the daemon cannot check it, and the chain of parents is a list of
+//! process names: both are hints that a detached process (`nohup`, `setsid`, a pty from `script`) passes. They are
+//! never the authority. What hands out key material (`cli_export`) or weakens the protection (`cli_settings_set`)
+//! also needs the verification of [`crate::verify`]: the operating system asks the person on the screen, and the
+//! answer comes to the daemon, not through the client (docs/user-verification.md). The answers to requests
+//! (`cli_approve`) need it as well wherever the machine can ask.
 
 use std::sync::Arc;
 
@@ -22,14 +25,15 @@ use zeroize::Zeroizing;
 
 use crate::app::App;
 use crate::clock::{parse_rfc3339, rfc3339};
-use crate::http::allow_all_widened;
 use crate::ipc::PeerInfo;
 use crate::ipc_server::window_open_allowed;
 use crate::proto::{code, human_required_text, message};
 use crate::settings::{
-    ApprovalMode, HeadlessMode, RETENTION_CHOICES, UpdatePolicy, parse_allow_all_for,
+    ApprovalMode, HeadlessMode, RETENTION_CHOICES, Settings, UpdatePolicy, Weakening,
+    parse_allow_all_for, weakenings,
 };
 use crate::vault::{Factor, UnlockOutcome, UnlockRequest, VaultError};
+use crate::verify::{Proof, Purpose, require_user, weakening_detail};
 
 /// A refused call: the code, the text for the person and data for the client (always an object, so that the
 /// client gets all of it).
@@ -39,7 +43,7 @@ pub struct CliFail {
     pub code: &'static str,
     /// Text for the person, in the language of the daemon.
     pub message: String,
-    /// Further fields (`field`, `phrase`, ...).
+    /// Further fields (`field`, `verify`, ...).
     pub data: Value,
 }
 
@@ -71,31 +75,61 @@ impl CliFail {
 
 type Reply = Result<Value, CliFail>;
 
-/// The phrase that confirms switching a protection off, and what the person is told about it.
+/// What the person is told about the protection that a change takes away, in the language of the daemon.
 #[must_use]
-pub fn weaken_phrase(key: &str) -> Option<(String, String)> {
-    match key {
-        "ask_on_first_use" => Some((
-            i18n::t!("daemon.cli.phraseAskOnFirstUse"),
-            i18n::t!("daemon.cli.riskAskOnFirstUse"),
-        )),
-        "bind_host" => Some((
-            i18n::t!("daemon.cli.phraseBindHost"),
-            i18n::t!("daemon.cli.riskBindHost"),
-        )),
-        "approval_mode" => Some((
-            i18n::t!("daemon.cli.phraseAllowAll"),
-            i18n::t!("daemon.cli.riskAllowAll"),
-        )),
-        _ => None,
+pub fn weakening_risk(w: Weakening) -> String {
+    match w {
+        Weakening::AskOnFirstUse => i18n::t!("daemon.cli.riskAskOnFirstUse"),
+        Weakening::BindHost => i18n::t!("daemon.cli.riskBindHost"),
+        Weakening::Unattended => i18n::t!("daemon.cli.riskAllowAll"),
+        Weakening::AutoUpdate => i18n::t!("daemon.verify.riskAutoUpdate"),
+        Weakening::UpdatesOff => i18n::t!("daemon.verify.riskUpdatesOff"),
+        Weakening::Retention => i18n::t!("daemon.verify.riskRetention"),
+        Weakening::IdleLock => i18n::t!("daemon.verify.riskIdleLock"),
+        Weakening::ServerAddress => i18n::t!("daemon.verify.riskServerAddress"),
+        Weakening::Headless => i18n::t!("daemon.verify.riskHeadless"),
     }
 }
 
-fn norm_phrase(s: &str) -> String {
-    s.split_whitespace()
+/// The risks of all the weakenings of one change, one paragraph each.
+#[must_use]
+pub fn weakening_risks(ws: &[Weakening]) -> String {
+    ws.iter()
+        .map(|w| weakening_risk(*w))
         .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase()
+        .join("\n")
+}
+
+/// Verifies the person for `purpose` and turns a refusal into the answer of the terminal methods. A challenge belongs
+/// to the process that started it (its pid): another process can neither answer it nor burn its tries.
+async fn verified(
+    app: &App,
+    peer: &PeerInfo,
+    purpose: Purpose,
+    detail: &str,
+    params: &Value,
+) -> Result<(), CliFail> {
+    let proof = Proof::from_json(params);
+    let owner = format!(
+        "pid:{}",
+        peer.pid.map_or_else(|| "?".to_string(), |p| p.to_string())
+    );
+    require_user(app, purpose, detail, proof.as_ref(), "cli", &owner)
+        .await
+        .map_err(|d| CliFail::with(d.code(), d.text(), d.data()))
+}
+
+/// What a request of an agent says in the question that the system asks: the agent and the item.
+fn approval_detail(app: &App, id: &str) -> String {
+    app.approvals
+        .list()
+        .into_iter()
+        .find(|a| a.id == id)
+        .map(|a| {
+            let who = a.agent.clone().unwrap_or_else(|| a.client.clone());
+            format!("{who} → {} ({})", a.item, a.action)
+        })
+        .unwrap_or_default()
 }
 
 fn parse_bool(v: &str) -> Option<bool> {
@@ -251,6 +285,7 @@ pub fn status_json(app: &App) -> Value {
             "shows_ui": app.window.shows_ui(),
         },
         "protection": {"ask_on_first_use": s.ask_on_first_use, "bind_host": s.bind_host},
+        "verification": app.verifier.status_json(),
         "approval": app.allow_all.state_json(),
         "approval_default": crate::settings::DEFAULT_APPROVAL_MODE.as_str(),
         "default_retention_days": s.retention_days,
@@ -314,13 +349,13 @@ pub async fn handle(
         "cli_decisions" => Ok(json!({"decisions": app.decisions.list()})),
         "cli_log" => log(app, &params),
         "cli_approvals" => approvals(app, peer, &params),
-        "cli_approve" => approve(app, peer, &params),
+        "cli_approve" => approve(app, peer, &params).await,
         "cli_decision_revoke" => revoke(app, peer, &params),
-        "cli_settings_set" => settings_set(app, peer, &params),
+        "cli_settings_set" => settings_set(app, peer, &params).await,
         "cli_server_check" => server_check(app, peer, &params).await,
         "cli_unlock" => unlock(app, peer, &mut params).await,
         "cli_unlock_email" => unlock_email(app, peer, &params).await,
-        "cli_export" => export(app, peer, &params),
+        "cli_export" => export(app, peer, &params).await,
         "cli_import" => import(app, peer, &params).await,
         "cli_receive_begin" => receive_begin(app, peer, &params),
         "cli_send_begin" => send_begin(app, peer, &params),
@@ -410,7 +445,7 @@ fn approvals(app: &App, peer: &PeerInfo, params: &Value) -> Reply {
 
 // ---------------------------------------------------------------- answers
 
-fn approve(app: &App, peer: &PeerInfo, params: &Value) -> Reply {
+async fn approve(app: &App, peer: &PeerInfo, params: &Value) -> Reply {
     human(app, peer, params, "approve", HUMAN)?;
     let id = str_of(params, "id");
     let d = match str_of(params, "decision").as_str() {
@@ -437,6 +472,20 @@ fn approve(app: &App, peer: &PeerInfo, params: &Value) -> Reply {
             ));
         }
     };
+    // an answer that lets an agent in needs the person on the screen. A machine that cannot ask refuses it as well
+    // (the administrator's `policy.json` is the way out for a server): otherwise an agent could make the machine
+    // unable to ask, by starting the daemon in another session, and answer its own requests
+    // (docs/user-verification.md)
+    if d != Decision::Deny {
+        verified(
+            app,
+            peer,
+            Purpose::Approve,
+            &approval_detail(app, &id),
+            params,
+        )
+        .await?;
+    }
     if app.approvals.decide(&id, d) {
         Ok(json!({"result": "ok"}))
     } else {
@@ -486,16 +535,11 @@ fn revoke(app: &App, peer: &PeerInfo, params: &Value) -> Reply {
 
 // ---------------------------------------------------------------- settings
 
-fn settings_set(app: &App, peer: &PeerInfo, params: &Value) -> Reply {
-    human(app, peer, params, "settings_set", HUMAN)?;
+/// The settings that the request asks for, on top of `old`; the key and the value are checked.
+fn settings_apply(app: &App, params: &Value, old: &Settings) -> Result<Settings, CliFail> {
     let key = str_of(params, "key");
     let value = str_of(params, "value");
-    // a timed unattended mode that has run out is closed first, so that `old` is what is in force
-    let _ = app.allow_all.is_on();
-    // read, change, save: one writer at a time
-    let txn = app.settings.txn();
-    let mut s = app.settings.get();
-    let old = s.clone();
+    let mut s = old.clone();
     let bool_of = |what: &str| {
         parse_bool(&value).ok_or_else(|| CliFail::field(what, i18n::t!("daemon.cli.boolValues")))
     };
@@ -560,6 +604,15 @@ fn settings_set(app: &App, peer: &PeerInfo, params: &Value) -> Reply {
     if let Err(i) = s.validate(&app.policy) {
         return Err(CliFail::field(i.field, i.message));
     }
+    Ok(s)
+}
+
+async fn settings_set(app: &App, peer: &PeerInfo, params: &Value) -> Reply {
+    human(app, peer, params, "settings_set", HUMAN)?;
+    // a timed unattended mode that has run out is closed first, so that `old` is what is in force
+    let _ = app.allow_all.is_on();
+    let old = app.settings.get();
+    let s = settings_apply(app, params, &old)?;
     if (s.server != old.server || s.email != old.email) && app.vault.status().unlocked {
         return Err(CliFail::new(
             code::LOCKED_REQUIRED,
@@ -577,40 +630,42 @@ fn settings_set(app: &App, peer: &PeerInfo, params: &Value) -> Reply {
             json!({"kind": "server_change", "field": "server", "old": old.server, "new": s.server}),
         ));
     }
-    // a change that takes protection away: a phrase typed in the terminal that names the risk
-    let weakens = (old.ask_on_first_use && !s.ask_on_first_use)
-        || (old.bind_host && !s.bind_host)
-        || allow_all_widened(&old, &s);
-    if weakens {
-        let which = if old.ask_on_first_use && !s.ask_on_first_use {
-            "ask_on_first_use"
-        } else if old.bind_host && !s.bind_host {
-            "bind_host"
-        } else {
-            "approval_mode"
-        };
-        let Some((phrase, risk)) = weaken_phrase(which) else {
-            return Err(CliFail::of(code::INTERNAL));
-        };
-        let given = params.get("confirm_phrase").and_then(Value::as_str);
-        match given {
-            None => {
-                return Err(CliFail::with(
-                    code::CONFIRMATION_REQUIRED,
-                    i18n::t!("daemon.cli.weakenConfirm"),
-                    json!({"kind": "phrase", "field": which, "phrase": phrase, "risk": risk}),
-                ));
-            }
-            Some(g) if norm_phrase(g) != norm_phrase(&phrase) => {
-                return Err(CliFail::with(
-                    code::INVALID_CONFIRM_PHRASE,
-                    i18n::t!("daemon.cli.phraseMismatch"),
-                    json!({"kind": "phrase", "field": which, "phrase": phrase, "risk": risk}),
-                ));
-            }
-            Some(_) => {}
+    // a change that takes protection away: the person reads what it costs, then the operating system asks him
+    // on the screen. Nothing the client sends stands in for that answer.
+    let weak = weakenings(&old, &s);
+    if !weak.is_empty() {
+        if params.get("confirm_risk").and_then(Value::as_bool) != Some(true) {
+            return Err(CliFail::with(
+                code::CONFIRMATION_REQUIRED,
+                i18n::t!("daemon.cli.weakenConfirm"),
+                json!({"kind": "risk", "field": weak[0].key(), "risk": weakening_risks(&weak)}),
+            ));
         }
+        verified(
+            app,
+            peer,
+            Purpose::Settings,
+            &weakening_detail(&weak, &s),
+            params,
+        )
+        .await?;
     }
+    // read, change, save: one writer at a time (no `await` below)
+    let txn = app.settings.txn();
+    let cur = app.settings.get();
+    let s = if cur == old {
+        s
+    } else {
+        settings_apply(app, params, &cur)?
+    };
+    // the settings moved while the person was asked: what was verified must cover what is saved
+    if !weakenings(&cur, &s).iter().all(|w| weak.contains(w)) {
+        return Err(CliFail::new(
+            code::CONFLICT,
+            i18n::t!("daemon.msg.settingsChangedRetry"),
+        ));
+    }
+    let old = cur;
     if app.settings.set(s.clone()).is_err() {
         return Err(CliFail::new(
             code::INTERNAL,
@@ -647,6 +702,15 @@ fn settings_set(app: &App, peer: &PeerInfo, params: &Value) -> Reply {
             &[(
                 "note",
                 json!(format!("update_policy={}", s.update_policy.as_str())),
+            )],
+        );
+    }
+    if s.retention_days != old.retention_days {
+        app.audit.daemon_event(
+            "settings",
+            &[(
+                "note",
+                json!(format!("retention_days={}", s.retention_days)),
             )],
         );
     }
@@ -858,8 +922,10 @@ async fn unlock(app: &App, peer: &PeerInfo, params: &mut Value) -> Reply {
 
 // ---------------------------------------------------------------- the key to another machine
 
-fn export(app: &App, peer: &PeerInfo, params: &Value) -> Reply {
+async fn export(app: &App, peer: &PeerInfo, params: &Value) -> Reply {
     human(app, peer, params, "send", HUMAN)?;
+    // the saved sign-in is the whole vault of the person: only after the operating system has asked him
+    verified(app, peer, Purpose::Export, "", params).await?;
     let blob = app
         .vault
         .export_transfer(opt_u32(params, "days"))

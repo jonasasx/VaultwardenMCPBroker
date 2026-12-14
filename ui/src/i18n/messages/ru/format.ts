@@ -115,4 +115,6 @@ export default {
   'format.vault.retentionShortened': 'Срок хранения сокращён',
   'format.vault.saveFailed': 'Пароль не удалось запомнить на диске',
   'format.vault.other': 'Хранилище',
+  'format.action.verify': 'Подтверждение на экране компьютера',
+  'format.action.policy': 'Политика администратора',
 } satisfies Dict;

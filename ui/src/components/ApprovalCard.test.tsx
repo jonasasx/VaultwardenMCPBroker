@@ -130,7 +130,8 @@ describe('ApprovalCard', () => {
     const btn = screen.getByRole('button', { name: new RegExp(label) });
     await user.dblClick(btn);
     expect(spy).toHaveBeenCalledTimes(1);
-    expect(spy).toHaveBeenCalledWith('ap1', decision);
+    // an answer that lets an agent in carries the proof slot (empty until the daemon asks for a code); a refusal carries none
+    expect(spy).toHaveBeenCalledWith(...(decision === 'deny' ? ['ap1', decision] : ['ap1', decision, undefined]));
     // the buttons are disabled while the request runs
     for (const b of screen.getAllByRole('button')) expect(b).toBeDisabled();
     release({ result: 'ok' });

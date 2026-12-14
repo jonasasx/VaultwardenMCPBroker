@@ -72,8 +72,24 @@ pub mod code {
     pub const TWOFACTOR_UNSUPPORTED: &str = "twofactor_unsupported";
     /// The server asks to confirm a new device.
     pub const NEW_DEVICE: &str = "new_device";
-    /// The key phrase typed to confirm a change that weakens the protection did not match.
-    pub const INVALID_CONFIRM_PHRASE: &str = "invalid_confirm_phrase";
+    /// A dialog with a code is on the screen: type the code and ask again with it (data: `id`, `mode`).
+    pub const VERIFICATION_REQUIRED: &str = "verification_required";
+    /// The person declined the question of the operating system.
+    pub const VERIFICATION_DENIED: &str = "verification_denied";
+    /// Nobody answered the question of the operating system.
+    pub const VERIFICATION_TIMEOUT: &str = "verification_timeout";
+    /// The question of the operating system could not be shown.
+    pub const VERIFICATION_FAILED: &str = "verification_failed";
+    /// Nothing on this machine can ask the person now (no screen, or the daemon is not in his session).
+    pub const VERIFICATION_UNAVAILABLE: &str = "verification_unavailable";
+    /// Another question is open, or too many were started.
+    pub const VERIFICATION_BUSY: &str = "verification_busy";
+    /// The code typed back was wrong (data: `id`, `left`).
+    pub const INVALID_VERIFICATION_CODE: &str = "invalid_verification_code";
+    /// The challenge is unknown, used up or too old.
+    pub const VERIFICATION_EXPIRED: &str = "verification_expired";
+    /// The state changed while the person was asked: ask again.
+    pub const CONFLICT: &str = "conflict";
     /// A transferred session cannot be used (format, version, lifetime, another server).
     pub const BAD_TRANSFER: &str = "bad_transfer";
     /// Daemon-side failure.

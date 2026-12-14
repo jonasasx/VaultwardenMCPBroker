@@ -115,4 +115,6 @@ export default {
   'format.vault.retentionShortened': '記憶期間を短縮',
   'format.vault.saveFailed': 'パスワードをディスクに記憶できませんでした',
   'format.vault.other': '保管庫',
+  'format.action.verify': 'コンピューターの画面での確認',
+  'format.action.policy': '管理者のポリシー',
 } satisfies Dict;

@@ -10,6 +10,7 @@ use std::time::Duration;
 use common::{Env, Opts, Web};
 use daemon::proto::ResolveResult;
 use daemon::sys::ProcInfo;
+use daemon::verify::Outcome;
 use daemon::{CallError, DaemonClient};
 use serde_json::{Value, json};
 
@@ -71,7 +72,7 @@ async fn decide(w: &Web, id: &str, d: &str) {
     assert_eq!(st, 200, "{v}");
 }
 
-/// A person switches the mode on in the window (the helper fetches the confirmation code like the page does).
+/// A person switches the mode on in the window (the fake system of the harness says yes when it is asked).
 async fn enable(w: &Web, how_long: &str) -> Value {
     let (st, v, _) = w
         .req(
@@ -508,7 +509,8 @@ async fn requests_that_wait_when_the_mode_comes_on_are_answered_and_marked() {
 // ---------------------------------------------------------------- who may switch it on
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_window_that_an_agent_opened_cannot_switch_it_on() {
+async fn a_window_that_an_agent_opened_cannot_switch_it_on_and_the_system_has_to_ask_the_person_in_any_window()
+ {
     let e = Env::new(Opts::default()).await;
     let user = e.web_login().await;
     let mut agent = e.web();
@@ -516,7 +518,8 @@ async fn a_window_that_an_agent_opened_cannot_switch_it_on() {
         .login_url(
             &e.app()
                 .window
-                .login_url_for("status", Some("claude-code"), "dev"),
+                .login_url_for("status", Some("claude-code"), "dev")
+                .unwrap(),
         )
         .await;
     let body = json!({"approval_mode": "allow_all", "allow_all_for": "forever"});
@@ -524,46 +527,66 @@ async fn a_window_that_an_agent_opened_cannot_switch_it_on() {
         let (_, s, _) = user.req_raw("GET", "/api/settings", None).await;
         s["settings"]["approval_mode"].clone()
     };
-    // the code is refused to it, and so is the change with any code
+    // there is no call that hands out a code any more
     let (st, v, _) = agent
         .req_raw("POST", "/api/settings/confirm", Some(json!({})))
         .await;
-    assert_eq!(
-        (st, v["error"]["code"].as_str()),
-        (403, Some("session_opened_by_agent")),
-        "{v}"
-    );
-    let mut b = body.clone();
-    b["confirm_code"] = json!("123456");
-    let (st, v, _) = agent.req_raw("PUT", "/api/settings", Some(b)).await;
-    assert_eq!(
-        (st, v["error"]["code"].as_str()),
-        (403, Some("session_opened_by_agent")),
-        "{v}"
-    );
+    assert_eq!(st, 404, "{v}");
+    // the agent's window is refused (a hint), and nothing in the body stands in for the person
+    for extra in [
+        json!({}),
+        json!({"confirm_code": "123456"}),
+        json!({"verify": {"id": "x", "code": "123456"}}),
+    ] {
+        let mut b = body.clone();
+        for (k, v) in extra.as_object().unwrap() {
+            b[k] = v.clone();
+        }
+        let (st, v, _) = agent.req_raw("PUT", "/api/settings", Some(b)).await;
+        assert_eq!(
+            (st, v["error"]["code"].as_str()),
+            (403, Some("session_opened_by_agent")),
+            "{v}"
+        );
+    }
     assert_eq!(off().await, json!("ask"));
-    // a code that was issued to the user's window is no good in the agent's window
-    let (_, v, _) = user
-        .req_raw("POST", "/api/settings/confirm", Some(json!({})))
-        .await;
-    let mut b = body.clone();
-    b["confirm_code"] = v["code"].clone();
-    let (st, v2, _) = agent.req_raw("PUT", "/api/settings", Some(b)).await;
-    assert_eq!(st, 403, "{v2}");
-    assert_eq!(off().await, json!("ask"));
-    // the user's own window: no code, no change; the right code, the change
+    assert!(
+        e.verifier.prompts().is_empty(),
+        "the person was not even asked"
+    );
+    // the user's own window, the system says no: nothing changes
+    e.verifier.set_outcome(Outcome::Denied);
     let (st, v, _) = user
         .req_raw("PUT", "/api/settings", Some(body.clone()))
         .await;
     assert_eq!(
         (st, v["error"]["code"].as_str()),
-        (409, Some("confirmation_required")),
+        (403, Some("verification_denied")),
         "{v}"
     );
     assert_eq!(off().await, json!("ask"));
+    // a window that nobody recognised as an agent's gets nothing from a body that carries a made-up proof either
+    let mut b = body.clone();
+    b["verify"] = json!({"id": "made-up", "code": "000000"});
+    let (st, v, _) = user.req_raw("PUT", "/api/settings", Some(b)).await;
+    assert_eq!(
+        (st, v["error"]["code"].as_str()),
+        (409, Some("verification_expired")),
+        "{v}"
+    );
+    assert_eq!(off().await, json!("ask"));
+    // the system says yes: the change
+    e.verifier.set_outcome(Outcome::Granted);
     let (st, v, _) = user.req("PUT", "/api/settings", Some(body)).await;
     assert_eq!(st, 200, "{v}");
     assert_eq!(off().await, json!("allow_all"));
+    assert!(
+        e.verifier
+            .prompts()
+            .last()
+            .unwrap()
+            .contains("unattended mode")
+    );
     // an agent's window may switch it off, as it may switch on any protection
     let (st, v, _) = agent
         .req_raw(
@@ -577,25 +600,15 @@ async fn a_window_that_an_agent_opened_cannot_switch_it_on() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn an_old_window_session_cannot_switch_it_on_and_a_longer_end_needs_the_code_again() {
+async fn a_longer_end_needs_the_system_to_ask_again_and_a_shorter_one_does_not() {
     let e = Env::new(Opts::default()).await;
     let w = e.web_login().await;
+    // the age of the window does not matter: the person is asked, whatever the session says
     e.clock.advance(Duration::from_secs(11 * 60));
-    let (st, v, _) = w
-        .req_raw(
-            "PUT",
-            "/api/settings",
-            Some(json!({"approval_mode": "allow_all", "allow_all_for": "1h", "confirm_code": "123456"})),
-        )
-        .await;
-    assert_eq!(
-        (st, v["error"]["code"].as_str()),
-        (403, Some("fresh_session_required")),
-        "{v}"
-    );
-    // a fresh window: on for 7 days; shortening it needs no code, lengthening it does
-    let w = e.web_login().await;
     enable(&w, "7d").await;
+    let asked = || e.verifier.prompts().len();
+    assert_eq!(asked(), 1);
+    // shortening needs nothing
     let (st, v, _) = w
         .req_raw(
             "PUT",
@@ -604,27 +617,23 @@ async fn an_old_window_session_cannot_switch_it_on_and_a_longer_end_needs_the_co
         )
         .await;
     assert_eq!(st, 200, "shorter: {v}");
-    let (st, v, _) = w
-        .req_raw(
-            "PUT",
-            "/api/settings",
-            Some(json!({"approval_mode": "allow_all", "allow_all_for": "24h"})),
-        )
-        .await;
-    assert_eq!(
-        (st, v["error"]["code"].as_str()),
-        (409, Some("confirmation_required")),
-        "longer: {v}"
-    );
-    let (st, v, _) = w
-        .req_raw(
-            "PUT",
-            "/api/settings",
-            Some(json!({"approval_mode": "allow_all", "allow_all_for": "forever"})),
-        )
-        .await;
-    assert_eq!(st, 409, "no end at all: {v}");
-    // other settings do not touch the mode or its end
+    assert_eq!(asked(), 1);
+    // lengthening it, or removing the end, is a new question
+    for (how_long, what) in [("24h", "longer"), ("forever", "no end at all")] {
+        e.verifier.set_outcome(Outcome::Denied);
+        let b = json!({"approval_mode": "allow_all", "allow_all_for": how_long});
+        let (st, v, _) = w.req_raw("PUT", "/api/settings", Some(b.clone())).await;
+        assert_eq!(
+            (st, v["error"]["code"].as_str()),
+            (403, Some("verification_denied")),
+            "{what}: {v}"
+        );
+        e.verifier.set_outcome(Outcome::Granted);
+        let (st, v, _) = w.req_raw("PUT", "/api/settings", Some(b)).await;
+        assert_eq!(st, 200, "{what}: {v}");
+    }
+    assert_eq!(asked(), 5);
+    // other settings do not touch the mode or its end, and ask nothing
     let before = w.status().await["approval"].clone();
     let (st, _, _) = w
         .req(
@@ -635,7 +644,8 @@ async fn an_old_window_session_cannot_switch_it_on_and_a_longer_end_needs_the_co
         .await;
     assert_eq!(st, 200);
     assert_eq!(w.status().await["approval"], before);
-    // wrong values
+    assert_eq!(asked(), 5);
+    // wrong values are refused before the person is asked
     for (b, field) in [
         (json!({"approval_mode": "yes"}), "approval_mode"),
         (
@@ -647,6 +657,7 @@ async fn an_old_window_session_cannot_switch_it_on_and_a_longer_end_needs_the_co
         assert_eq!(st, 400, "{v}");
         assert_eq!(v["error"]["field"], field);
     }
+    assert_eq!(asked(), 5);
     // the end cannot be written on its own: a body that only names it changes nothing
     let (st, _, _) = w
         .req_raw(
@@ -663,7 +674,8 @@ async fn an_old_window_session_cannot_switch_it_on_and_a_longer_end_needs_the_co
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn the_terminal_needs_a_person_the_phrase_and_no_agent_among_the_parents() {
+async fn the_terminal_needs_a_person_the_risk_read_the_system_asking_and_no_agent_among_the_parents()
+ {
     let (e, c) = {
         let e = Env::new(Opts {
             skip_agent_check: false,
@@ -677,16 +689,21 @@ async fn the_terminal_needs_a_person_the_phrase_and_no_agent_among_the_parents()
     };
     let on = json!({"key": "approval_mode", "value": "allow_all", "for": "1h"});
     let is_ask = || e.app().settings.get().approval_mode.as_str() == "ask";
-    // an agent among the parents: refused and journalled, nothing changes
+    let mut confirmed = on.clone();
+    confirmed["confirm_risk"] = json!(true);
+    // an agent among the parents: refused and journalled, nothing changes, the system is not asked
     e.app()
         .set_chain_override(Some(vec![proc("node.exe"), proc("claude.exe")]));
     let r = cli(&c, "cli_settings_set", on.clone()).await;
     assert_eq!(code_of(&r), "human_required", "{r:?}");
-    let mut with_phrase = on.clone();
-    with_phrase["confirm_phrase"] = json!("turn on unattended mode");
-    let r = cli(&c, "cli_settings_set", with_phrase.clone()).await;
-    assert_eq!(code_of(&r), "human_required", "even with the phrase: {r:?}");
+    let r = cli(&c, "cli_settings_set", confirmed.clone()).await;
+    assert_eq!(
+        code_of(&r),
+        "human_required",
+        "even with the risk confirmed: {r:?}"
+    );
     assert!(is_ask());
+    assert!(e.verifier.prompts().is_empty());
     assert!(
         journal(&e).iter().any(|v| v["tool"] == "cli"
             && v["status"] == "denied"
@@ -695,34 +712,25 @@ async fn the_terminal_needs_a_person_the_phrase_and_no_agent_among_the_parents()
     );
     // no terminal (an agent's pipes): refused
     e.app().set_chain_override(Some(vec![proc("bash.exe")]));
-    let r = c
-        .call::<Value>("cli_settings_set", with_phrase.clone())
-        .await;
+    let r = c.call::<Value>("cli_settings_set", confirmed.clone()).await;
     assert_eq!(code_of(&r), "human_required", "{r:?}");
     assert!(is_ask());
 
-    // a person at a terminal: the daemon names the phrase and the risk first
+    // a person at a terminal: the daemon names the risk first, and hands out no phrase
     let r = cli(&c, "cli_settings_set", on.clone()).await;
     assert_eq!(code_of(&r), "confirmation_required", "{r:?}");
     let d = data_of(&r);
-    assert_eq!(d["kind"], "phrase");
-    assert_eq!(d["field"], "approval_mode");
-    assert_eq!(d["phrase"], "turn on unattended mode");
+    assert_eq!(d["kind"], "risk");
+    assert_eq!(d["field"], "unattended");
     assert!(d["risk"].as_str().unwrap().contains("prompt injection"));
+    assert!(d.get("phrase").is_none());
     assert!(is_ask());
-    // a wrong phrase, the phrase of another protection
-    for wrong in ["yes", "turn off confirmations"] {
-        let mut p = on.clone();
-        p["confirm_phrase"] = json!(wrong);
-        let r = cli(&c, "cli_settings_set", p).await;
-        assert_eq!(code_of(&r), "invalid_confirm_phrase", "{wrong}");
-    }
-    assert!(is_ask());
+    assert!(e.verifier.prompts().is_empty());
     // a wrong duration is refused before anything is asked
     let r = cli(
         &c,
         "cli_settings_set",
-        json!({"key": "approval_mode", "value": "allow_all", "for": "3h"}),
+        json!({"key": "approval_mode", "value": "allow_all", "for": "3h", "confirm_risk": true}),
     )
     .await;
     assert_eq!(code_of(&r), "invalid_field");
@@ -734,10 +742,17 @@ async fn the_terminal_needs_a_person_the_phrase_and_no_agent_among_the_parents()
     )
     .await;
     assert_eq!(code_of(&r), "invalid_field");
-    // the right phrase, in any case and spacing
-    let mut p = on.clone();
-    p["confirm_phrase"] = json!("  Turn ON   unattended MODE ");
-    let r = cli(&c, "cli_settings_set", p).await.unwrap();
+    assert!(e.verifier.prompts().is_empty());
+    // the risk is confirmed, the system asks, and says no
+    e.verifier.set_outcome(Outcome::Denied);
+    let r = cli(&c, "cli_settings_set", confirmed.clone()).await;
+    assert_eq!(code_of(&r), "verification_denied", "{r:?}");
+    assert!(is_ask());
+    // and yes
+    e.verifier.set_outcome(Outcome::Granted);
+    let r = cli(&c, "cli_settings_set", confirmed.clone())
+        .await
+        .unwrap();
     assert_eq!(r["settings"]["approval_mode"], "allow_all");
     assert!(r["settings"]["allow_all_until"].is_string());
     assert_eq!(r["approval"]["mode"], "allow_all");
@@ -752,7 +767,7 @@ async fn the_terminal_needs_a_person_the_phrase_and_no_agent_among_the_parents()
     // the status shows it
     let s = c.call::<Value>("cli_status", json!({})).await.unwrap();
     assert_eq!(s["approval"]["mode"], "allow_all");
-    // turning it off needs no phrase; an agent among the parents is still refused for the change
+    // turning it off needs nothing; an agent among the parents is still refused for the change
     e.app()
         .set_chain_override(Some(vec![proc("node.exe"), proc("claude.exe")]));
     let r = cli(
@@ -763,6 +778,7 @@ async fn the_terminal_needs_a_person_the_phrase_and_no_agent_among_the_parents()
     .await;
     assert_eq!(code_of(&r), "human_required");
     e.app().set_chain_override(Some(vec![proc("bash.exe")]));
+    let asked = e.verifier.prompts().len();
     let r = cli(
         &c,
         "cli_settings_set",
@@ -773,10 +789,13 @@ async fn the_terminal_needs_a_person_the_phrase_and_no_agent_among_the_parents()
     assert_eq!(r["settings"]["approval_mode"], "ask");
     assert_eq!(r["settings"]["allow_all_until"], Value::Null);
     assert!(is_ask());
-    // lengthening a running mode asks for the phrase again
-    let mut p = on.clone();
-    p["confirm_phrase"] = json!("turn on unattended mode");
-    cli(&c, "cli_settings_set", p).await.unwrap();
+    assert_eq!(
+        e.verifier.prompts().len(),
+        asked,
+        "turning it off asks nothing"
+    );
+    // lengthening a running mode asks for the confirmation again
+    cli(&c, "cli_settings_set", confirmed).await.unwrap();
     let r = cli(
         &c,
         "cli_settings_set",
@@ -784,6 +803,7 @@ async fn the_terminal_needs_a_person_the_phrase_and_no_agent_among_the_parents()
     )
     .await;
     assert_eq!(code_of(&r), "confirmation_required");
+    assert_eq!(data_of(&r)["kind"], "risk");
 }
 
 // ---------------------------------------------------------------- the files

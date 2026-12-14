@@ -134,12 +134,11 @@
   "cli.settings.desc.idle_lock_minutes": "lock after N minutes without use (0: off)",
   "cli.settings.desc.approval_mode": "ask (a person answers requests) or allow_all (unattended: no questions); for a limited time add --for 1h, 24h or 7d",
   "cli.settings.desc.headless": "machine without a screen: auto, true or false",
-  "cli.settings.desc.update_policy": "updates: auto (install by itself), notify (only tell), off (do not check)",
+  "cli.settings.desc.update_policy": "updates: notify (only tell, the default), auto (install by itself), off (do not check)",
   "cli.settings.desc.language": "language of the texts: auto (follow the system) or one of {languages}",
   "cli.settings.headlessNow": "This machine is currently running without a screen.",
   "cli.settings.changed": "Setting {key} changed.",
   "cli.settings.protectionWeakened": "Protection will be weakened.",
-  "cli.settings.confirmPhrase": "To confirm, type the phrase: {phrase}",
   "cli.settings.allowAllUntil": "Unattended mode ends {time}.",
   "cli.setup.approvalAsk": "Approval mode: ask (you answer every request).",
   "cli.setup.daemonRunning": "The broker is already running here: change the mode with `vaultwarden-mcp-broker settings set approval_mode …` instead.",
@@ -255,5 +254,14 @@
   "cli.transfer.lockedHere": "The vault is locked on this computer: nothing to send. Run `vaultwarden-mcp-broker unlock` first.",
   "cli.transfer.sshStart": "Could not start {program}: {reason}. Install an OpenSSH client.",
   "cli.transfer.ioNotFound": "program not found",
-  "cli.transfer.ioFailed": "start failed"
+  "cli.transfer.ioFailed": "start failed",
+
+  "cli.verify.system": "Confirm on the screen of this computer: the system will ask for your PIN, fingerprint or password…",
+  "cli.verify.typeCode": "A dialog with a code is open on the screen of this computer. Type the code from it:",
+  "cli.settings.weakenQuestion": "Make this change anyway?",
+  "cli.setup.updatePolicySet": "Updates: {policy}.",
+  "cli.status.verifySystem": "Confirmations: the system asks you on the screen (PIN, fingerprint or password).",
+  "cli.status.verifyChallenge": "Confirmations: a dialog with a code on the screen, the code is typed here.",
+  "cli.status.verifyUnavailable": "Confirmations: not available here (no screen, or another session). Sending the sign-in, weakening the protection and answering requests are refused.",
+  "cli.status.verifyOff": "Confirmations: turned off by the administrator (policy.json)."
 }

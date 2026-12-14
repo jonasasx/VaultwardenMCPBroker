@@ -115,4 +115,6 @@ export default {
   'format.vault.retentionShortened': 'ลดระยะเวลาจำรหัสผ่านแล้ว',
   'format.vault.saveFailed': 'จำรหัสผ่านลงดิสก์ไม่ได้',
   'format.vault.other': 'คลังรหัสผ่าน',
+  'format.action.verify': 'การยืนยันบนหน้าจอคอมพิวเตอร์',
+  'format.action.policy': 'นโยบายของผู้ดูแลระบบ',
 } satisfies Dict;

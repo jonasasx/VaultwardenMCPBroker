@@ -36,4 +36,12 @@ export default {
   'wizard.requests.neverHint':
     'Modo sem supervisão: os agentes recebem segredos sem perguntar a você. Para um computador em que os agentes trabalham sem ninguém diante da tela. Você pode reativar as perguntas a qualquer momento.',
   'wizard.done': 'Ir para a página inicial',
+  'wizard.step.updates': 'Atualizações',
+  'wizard.updates.title': 'Como as atualizações devem ser tratadas?',
+  'wizard.updates.text':
+    'As versões novas do broker são assinadas pelo desenvolvedor. O broker pode apenas avisar que há uma versão nova ou instalá-la sozinho.',
+  'wizard.updates.group': 'Tratamento das atualizações',
+  'wizard.updates.notifyHint': 'A versão nova aparece na página inicial e você a instala com um clique, quando quiser. Recomendado.',
+  'wizard.updates.autoHint':
+    'As versões novas são instaladas sem perguntar a você, então código que você não viu roda ao lado do cofre. Ative apenas se você confiar no canal de lançamento.',
 } satisfies Dict;

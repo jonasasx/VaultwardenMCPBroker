@@ -4,6 +4,7 @@
 |---|---|
 | [user-guide.md](user-guide.md) | Getting started for end users: install, connect the vault, connect agents, answer requests, troubleshooting, headless servers. |
 | [install.md](install.md) | Per-user installation, agent connection, updates and uninstall in detail. |
+| [user-verification.md](user-verification.md) | The verification of the person: why the terminal flag and the process chain are hints, what the operating system asks on the screen (Windows Hello, the password prompt, polkit, a dialog with a code), what is asked, the limits, a machine without a screen. |
 | [unattended-mode.md](unattended-mode.md) | The unattended mode (`approval_mode = allow_all`): what it removes and keeps, who may switch it, the end of a timed mode, the audit marker. |
 | [cli.md](cli.md) | Terminal commands for machines without a screen: `unlock`, `watch`, `approve`, `send`, `receive` and others. |
 | [ui.md](ui.md) | Design and behaviour of the management window (React app embedded in the daemon). |

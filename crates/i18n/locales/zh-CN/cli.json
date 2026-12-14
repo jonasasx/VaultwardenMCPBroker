@@ -134,12 +134,11 @@
   "cli.settings.desc.idle_lock_minutes": "闲置 N 分钟后锁定（0：关闭）",
   "cli.settings.desc.approval_mode": "ask（由人处理请求）或 allow_all（无人值守：不再询问）；限时请加 --for 1h、24h 或 7d",
   "cli.settings.desc.headless": "无屏幕的机器：auto、true 或 false",
-  "cli.settings.desc.update_policy": "更新：auto（自动安装）、notify（仅通知）、off（不检查）",
+  "cli.settings.desc.update_policy": "更新：notify（仅提示，默认）、auto（自动安装）、off（不检查）",
   "cli.settings.desc.language": "文本语言：auto（跟随系统）或 {languages} 之一",
   "cli.settings.headlessNow": "这台机器当前以无屏幕方式运行。",
   "cli.settings.changed": "设置 {key} 已更改。",
   "cli.settings.protectionWeakened": "保护将被减弱。",
-  "cli.settings.confirmPhrase": "要确认，请输入这句话：{phrase}",
   "cli.settings.allowAllUntil": "无人值守模式将于 {time} 结束。",
   "cli.setup.approvalAsk": "审批模式：ask（每个请求都由你回答）。",
   "cli.setup.daemonRunning": "Broker 正在运行：请改用 `vaultwarden-mcp-broker settings set approval_mode …` 更改模式。",
@@ -255,5 +254,14 @@
   "cli.transfer.lockedHere": "这台电脑上的密码库已锁定：没有可发送的内容。请先运行 `vaultwarden-mcp-broker unlock`。",
   "cli.transfer.sshStart": "无法启动 {program}：{reason}。请安装 OpenSSH 客户端。",
   "cli.transfer.ioNotFound": "未找到程序",
-  "cli.transfer.ioFailed": "启动失败"
+  "cli.transfer.ioFailed": "启动失败",
+
+  "cli.verify.system": "请在这台电脑的屏幕上确认：系统会要求您输入 PIN、指纹或密码……",
+  "cli.verify.typeCode": "这台电脑的屏幕上已弹出带有验证码的对话框。请输入其中的验证码：",
+  "cli.settings.weakenQuestion": "仍要进行此更改吗？",
+  "cli.setup.updatePolicySet": "更新：{policy}。",
+  "cli.status.verifySystem": "确认方式：系统会在屏幕上询问您（PIN、指纹或密码）。",
+  "cli.status.verifyChallenge": "确认方式：屏幕上弹出带验证码的对话框，在此处输入验证码。",
+  "cli.status.verifyUnavailable": "确认方式：此处不可用（没有屏幕，或处于另一个会话）。发送登录、降低保护级别和答复请求的操作将被拒绝。",
+  "cli.status.verifyOff": "确认方式：已被管理员关闭（policy.json）。"
 }

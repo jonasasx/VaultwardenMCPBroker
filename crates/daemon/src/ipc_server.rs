@@ -317,7 +317,7 @@ fn open_window(
         });
     }
     let url = if with_url {
-        Some(app.window.login_url_for(&view, None, "dev"))
+        app.window.login_url_for(&view, None, "dev")
     } else {
         app.window.url_for_user(&view, None)
     };
@@ -491,7 +491,7 @@ fn audit(app: &Arc<App>, st: &ConnState, params: &Value) -> Result<Zeroizing<Vec
     if let Some(o) = ev.as_object_mut() {
         // the journal entries of the daemon itself cannot be written by a client: a client event that bears one
         // of their names is filed under a `client:` name
-        const OWN: [&str; 9] = [
+        const OWN: [&str; 12] = [
             "cli",
             "approval",
             "vault",
@@ -501,6 +501,10 @@ fn audit(app: &Arc<App>, st: &ConnState, params: &Value) -> Result<Zeroizing<Vec
             "window",
             "integrity",
             "audit",
+            // the verification of the person, the policy file and the updates are journalled by the daemon alone
+            "verify",
+            "policy",
+            "update",
         ];
         if let Some(t) = o.get("tool").and_then(Value::as_str)
             && OWN.contains(&t)

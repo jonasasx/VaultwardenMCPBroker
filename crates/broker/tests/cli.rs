@@ -47,6 +47,10 @@ impl Site {
         c.allowed_image = Some(broker());
         c.skip_agent_check = true;
         c.screen = Some(screen);
+        c.verifier = Arc::new(daemon::verify::Scripted::new(
+            Some(daemon::verify::Mode::System),
+            daemon::verify::Outcome::Granted,
+        ));
         c.opener = opener.clone();
         c.http_port = 0;
         c.tick_every = None;
@@ -74,6 +78,8 @@ impl Site {
             ("VW_MCP_BROKER_NO_BROWSER".into(), "1".into()),
             ("VW_MCP_BROKER_LANG".into(), "en".into()),
             ("VW_MCP_BROKER_SKIP_AGENT_CHECK".into(), "1".into()),
+            // the person at the screen says yes to every question of the system (the real dialogs never run in tests)
+            ("VW_MCP_BROKER_VERIFIER".into(), "approve".into()),
             (
                 "VW_MCP_BROKER_SESSION".into(),
                 if self.screen { "screen" } else { "headless" }.into(),

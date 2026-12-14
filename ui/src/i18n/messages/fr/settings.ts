@@ -69,7 +69,8 @@ export default {
   'settings.wrap.description':
     'Si un agent pilote un navigateur, le broker peut saisir lui-même les mots de passe dans les pages sans les montrer à l’agent. L’agent prend en compte la modification après un redémarrage.',
   'settings.updates.title': 'Mises à jour',
-  'settings.updates.description': 'Les nouvelles versions du broker sont fournies avec la signature du développeur. Le broker n’installe pas de fichier non signé.',
+  'settings.updates.description':
+    'Les nouvelles versions du broker sont signées par le développeur, et le broker n’installe pas un fichier non signé. Par défaut, il se contente de signaler qu’une version est sortie ; vous l’installez vous-même.',
   'settings.updates.policySaved': 'Méthode de mise à jour enregistrée.',
 
   'settings.about.title': 'À propos',
@@ -95,4 +96,6 @@ export default {
   'settings.language.group': 'Langue de l’interface',
   'settings.language.system': 'Langue du système',
   'settings.language.systemNow': 'actuellement {language}',
+  'settings.verifyUnavailable':
+    'Cet ordinateur ne peut pas vous interroger sur son écran : les changements qui affaiblissent la protection et les réponses qui laissent entrer un agent sont donc refusés ici.',
 } satisfies Dict;
