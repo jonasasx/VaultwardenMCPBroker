@@ -90,7 +90,7 @@ const SCREENS: Screen[] = [
     },
     after: async (p) => {
       await p.getByRole('switch', { name: 'Bind to the address of the item' }).click();
-      await expect(p.getByTestId('risk-code')).toHaveText('482 917');
+      await expect(p.getByTestId('risk-verify-note')).toBeVisible();
     },
   },
   { name: 'window out of date', path: '/', setup: (r) => scenario(r, { expired: true }), ready: heading('The window is out of date') },

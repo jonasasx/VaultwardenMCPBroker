@@ -24,9 +24,24 @@ export default {
     'Los agentes obtendrán cualquier contraseña, token o clave de la caja fuerte sin preguntarte, y las solicitudes dejarán de aparecer. Un agente, o cualquiera que logre poner un texto delante de un agente (una página web, un archivo, un mensaje: inyección de prompts), puede extraer todos los secretos de la caja fuerte. Lo verás solo después, en el registro de actividad. La comprobación de la dirección de los elementos que tienen dirección sigue activa. Actívalo solo en un equipo donde nadie esté delante de la pantalla para responder.',
   'common.risk.unattended.confirm': 'Activar el modo desatendido',
   'common.risk.unattended.keep': 'Seguir preguntando',
-  'common.risk.explain': 'Para confirmar que eres tú, introduce el código que se muestra abajo. El código es válido durante 2 minutos.',
-  'common.risk.stale': 'El código anterior caducó o se introdujo mal. Se muestra uno nuevo.',
-  'common.risk.codeLabel': 'Código de confirmación',
-  'common.risk.enterCode': 'Introduce el código',
   'common.risk.keep': 'Mantener activado',
+  'common.risk.updateAuto.title': '¿Instalar las actualizaciones automáticamente?',
+  'common.risk.updateAuto.text':
+    'Las versiones nuevas se instalarán sin preguntarte. Entonces quien firma las versiones decide qué se ejecuta junto a tu caja fuerte. Sin esto, el broker solo te avisa de que hay una versión nueva.',
+  'common.risk.verifySystem':
+    'Después de que confirmes aquí, el sistema te preguntará una vez más en la pantalla de este equipo (PIN, huella o contraseña).',
+  'common.risk.verifyChallenge':
+    'Después de que confirmes aquí, se abrirá en la pantalla de este equipo un cuadro de diálogo con un código. Lo escribirás aquí.',
+  'common.risk.verifyUnavailable': 'Este equipo no puede preguntarte en su pantalla, así que el broker rechazará este cambio.',
+  'common.verify.waitingTitle': 'Confirma en este equipo',
+  'common.verify.waitingText': 'El sistema te pide que confirmes. Mira la pantalla de este equipo: puede pedirte el PIN, la huella o la contraseña.',
+  'common.verify.codeTitle': 'Escribe el código del cuadro de diálogo',
+  'common.verify.codeText':
+    'Hay un cuadro de diálogo con un código abierto en la pantalla de este equipo. Escribe el código aquí para confirmar. Si no lo iniciaste tú, cierra el cuadro y no hagas nada.',
+  'common.verify.codeLabel': 'Código del cuadro de diálogo',
+  'common.verify.triesLeft': 'Intentos restantes: {count}.',
+  'common.verify.submit': 'Confirmar',
+  'common.verify.cancelled': 'No confirmado. No se cambió nada.',
+  'common.risk.updateAuto.confirm': 'Instalar automáticamente',
+  'common.risk.updateAuto.keep': 'Solo avisar',
 } satisfies Dict;

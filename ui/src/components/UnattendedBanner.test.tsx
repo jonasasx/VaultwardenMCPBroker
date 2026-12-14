@@ -93,7 +93,6 @@ describe('the risk dialog of the unattended mode', () => {
   afterEach(() => vi.restoreAllMocks());
 
   it('has its own texts for the title, the risk, the confirmation and the cancel button', async () => {
-    vi.spyOn(api, 'settingsConfirm').mockResolvedValue({ code: '482917', expires_in: 120 });
     const apply = vi.fn().mockResolvedValue(null);
     const user = userEvent.setup();
     render(<RiskDialog kind="approval_mode" onCancel={() => {}} apply={apply} />);
@@ -101,11 +100,11 @@ describe('the risk dialog of the unattended mode', () => {
     expect(screen.getByText(/prompt injection/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Keep asking me' })).toBeInTheDocument();
     const confirm = screen.getByRole('button', { name: 'Turn on unattended mode' });
-    expect(confirm).toBeDisabled();
-    await user.type(await screen.findByLabelText('Enter the code'), '482917');
+    // no code field: the confirmation is the question of the operating system
+    expect(screen.queryByLabelText('Enter the code')).toBeNull();
     expect(confirm).toBeEnabled();
     await user.click(confirm);
-    expect(apply).toHaveBeenCalledWith('482917');
+    expect(apply).toHaveBeenCalledTimes(1);
     expect(Object.keys(RISK_KEYS)).toContain('approval_mode');
   });
 });

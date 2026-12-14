@@ -8,6 +8,7 @@ import { scopeLabel } from '@/lib/texts';
 import type { Approval, DecisionChoice } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { ErrorNotice } from './ErrorNotice';
+import { useVerify } from './VerifyDialog';
 import { Notice } from './StateViews';
 import { Button } from './ui/button';
 import { Card, CardContent } from './ui/card';
@@ -32,6 +33,8 @@ export function ApprovalCard({
 }) {
   const t = useT();
   const { run, busy } = useAction();
+  // an answer that lets an agent in is confirmed by the operating system on the screen of the computer
+  const verify = useVerify();
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const s = approvalSentence(approval);
@@ -48,7 +51,7 @@ export function ApprovalCard({
 
   async function decide(d: DecisionChoice) {
     setError(null);
-    const res = await run(() => api.decide(approval.id, d));
+    const res = await run(() => (d === 'deny' ? api.decide(approval.id, d) : verify.run((proof) => api.decide(approval.id, d, proof))));
     if (!res) return;
     if (res.ok) {
       setNote(d === 'deny' ? t('approvals.card.answeredDeny') : d === 'allow_always' ? t('approvals.card.answeredAlways') : t('approvals.card.answeredOnce'));
@@ -153,6 +156,7 @@ export function ApprovalCard({
           </div>
         )}
         {error && <ErrorNotice error={error} compact />}
+        {verify.dialog}
       </CardContent>
     </Card>
   );

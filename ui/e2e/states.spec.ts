@@ -145,9 +145,9 @@ test('keyboard: space on a switch opens a dialog, the safe answer is focused, Es
   await sw.focus();
   await page.keyboard.press('Space');
   await expect(page.getByRole('dialog')).toBeVisible();
-  // focus is inside the dialog, the safe answer is focused, the dangerous button is unavailable until the code is entered
+  // focus is inside the dialog, the safe answer is focused, the dangerous button is there, but the person is asked on the screen of the computer afterwards
   await expect(page.getByRole('button', { name: 'Keep it on' })).toBeFocused();
-  await expect(page.getByRole('button', { name: 'Turn off anyway' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Turn off anyway' })).toBeEnabled();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(sw).toBeChecked();

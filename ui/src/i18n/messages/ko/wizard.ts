@@ -32,4 +32,10 @@ export default {
   'wizard.requests.never': '묻지 않기',
   'wizard.requests.neverHint': '무인 모드: 에이전트가 묻지 않고 비밀을 가져갑니다. 화면 앞에 아무도 없이 에이전트가 실행되는 컴퓨터용입니다. 질문은 언제든 다시 켤 수 있습니다.',
   'wizard.done': '홈으로 이동',
+  'wizard.step.updates': '업데이트',
+  'wizard.updates.title': '업데이트를 어떻게 처리할까요?',
+  'wizard.updates.text': '브로커의 새 버전에는 개발자의 서명이 있습니다. 브로커는 새 버전이 나왔다고 알려 주기만 하거나 스스로 설치할 수 있습니다.',
+  'wizard.updates.group': '업데이트 처리 방식',
+  'wizard.updates.notifyHint': '새 버전이 홈 페이지에 표시되며, 원할 때 한 번의 클릭으로 설치할 수 있습니다. 권장.',
+  'wizard.updates.autoHint': '새 버전이 묻지 않고 설치되므로, 직접 확인하지 않은 코드가 보관함 옆에서 실행됩니다. 릴리스 채널을 신뢰할 때만 켜세요.',
 } satisfies Dict;

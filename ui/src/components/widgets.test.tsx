@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { chooseLocale, tText } from '@/i18n/runtime';
-import { ApiError, api } from '@/lib/api';
+import { ApiError } from '@/lib/api';
 import { filterRows, presetRange, toCsv, type Row } from '@/pages/JournalPage';
 import { describeEvent } from '@/lib/format';
 import { lockedRefusals } from '@/lib/locked';
@@ -11,7 +11,8 @@ import { loadPrefs, savePrefs } from '@/lib/notify';
 import { needsSupport, supportDetails } from '@/lib/support';
 import { RadioGroup } from './RadioGroup';
 import { requestsWord } from './GlobalBanners';
-import { RiskDialog, spacedCode } from './RiskDialog';
+import { RiskDialog } from './RiskDialog';
+import { useVerify } from './VerifyDialog';
 
 function Radios() {
   const [v, setV] = useState<'authenticator' | 'email'>('authenticator');
@@ -52,46 +53,97 @@ describe('RadioGroup', () => {
 describe('RiskDialog', () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it('shows the code from the daemon, the button is disabled until the code is typed correctly, then sends the code', async () => {
-    vi.spyOn(api, 'settingsConfirm').mockResolvedValue({ code: '482917', expires_in: 120 });
+  it('says what it costs, asks no code of its own, and confirming sends the change', async () => {
     const apply = vi.fn().mockResolvedValue(null);
     const user = userEvent.setup();
     render(<RiskDialog kind="bind_host" onCancel={() => {}} apply={apply} />);
-    expect(await screen.findByTestId('risk-code')).toHaveTextContent('482 917');
-    const confirm = screen.getByRole('button', { name: 'Turn off anyway' });
-    expect(confirm).toBeDisabled();
-    await user.type(screen.getByLabelText('Enter the code'), '482 916');
-    expect(confirm).toBeDisabled();
-    await user.clear(screen.getByLabelText('Enter the code'));
-    await user.type(screen.getByLabelText('Enter the code'), '482 917');
-    expect(confirm).toBeEnabled();
-    await user.click(confirm);
-    await waitFor(() => expect(apply).toHaveBeenCalledWith('482917'));
-  });
-
-  it('the daemon refused the code (an agent opened the window): the daemon text, confirming is impossible', async () => {
-    vi.spyOn(api, 'settingsConfirm').mockRejectedValue(new ApiError(403, 'session_opened_by_agent', 'This window was opened by an agent, not by you'));
-    render(<RiskDialog kind="ask_on_first_use" onCancel={() => {}} apply={vi.fn()} />);
-    expect(await screen.findByText('This window was opened by an agent, not by you')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Turn off anyway' })).toBeDisabled();
-  });
-
-  it('a wrong or expired code: a new one is requested and the user is told so', async () => {
-    const spy = vi.spyOn(api, 'settingsConfirm').mockResolvedValueOnce({ code: '111111', expires_in: 120 }).mockResolvedValueOnce({ code: '222222', expires_in: 120 });
-    const apply = vi.fn().mockResolvedValue(new ApiError(403, 'invalid_confirm_code', 'The confirmation code is wrong or has expired. Ask for a new one'));
-    const user = userEvent.setup();
-    render(<RiskDialog kind="bind_host" onCancel={() => {}} apply={apply} />);
-    await screen.findByText('111 111');
-    await user.type(screen.getByLabelText('Enter the code'), '111111');
+    expect(await screen.findByText(/can send the password from the item to any address/)).toBeInTheDocument();
+    // the confirmation is the question of the operating system, not a field of this dialog
+    expect(screen.queryByLabelText('Enter the code')).toBeNull();
+    expect(screen.queryByTestId('risk-code')).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Turn off anyway' }));
-    expect(await screen.findByText('222 222')).toBeInTheDocument();
-    expect(screen.getByText(/The previous code expired or was entered wrongly/)).toBeInTheDocument();
-    expect(spy).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(apply).toHaveBeenCalledTimes(1));
   });
 
-  it('the code is read in blocks', () => {
-    expect(spacedCode('482917')).toBe('482 917');
-    expect(spacedCode('12')).toBe('12');
+  it('a refusal of the daemon is shown in the dialog and the dialog stays', async () => {
+    const apply = vi.fn().mockResolvedValue(new ApiError(403, 'verification_denied', 'The confirmation was declined. Nothing was changed.'));
+    const user = userEvent.setup();
+    render(<RiskDialog kind="ask_on_first_use" onCancel={() => {}} apply={apply} />);
+    await user.click(await screen.findByRole('button', { name: 'Turn off anyway' }));
+    expect(await screen.findByText('The confirmation was declined. Nothing was changed.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Turn off anyway' })).toBeEnabled();
+  });
+
+  it('every risk has a title, a text, a confirm and a keep label', () => {
+    for (const kind of ['ask_on_first_use', 'bind_host', 'approval_mode', 'update_policy'] as const) {
+      const { unmount } = render(<RiskDialog kind={kind} onCancel={() => {}} apply={vi.fn()} />);
+      expect(screen.getAllByRole('button').length).toBeGreaterThanOrEqual(2);
+      unmount();
+    }
+  });
+});
+
+function Probe({ call }: { call: (proof?: { id: string; code: string }) => Promise<string> }) {
+  const verify = useVerify();
+  const [out, setOut] = useState('');
+  return (
+    <>
+      <button onClick={() => void verify.run(call).then(setOut, (e: ApiError) => setOut(`error:${e.code}`))}>go</button>
+      <p data-testid="out">{out}</p>
+      {verify.dialog}
+    </>
+  );
+}
+
+describe('useVerify', () => {
+  it('a request that needs no code passes straight through', async () => {
+    const call = vi.fn().mockResolvedValue('done');
+    const user = userEvent.setup();
+    render(<Probe call={call} />);
+    await user.click(screen.getByText('go'));
+    await waitFor(() => expect(screen.getByTestId('out')).toHaveTextContent('done'));
+    expect(call).toHaveBeenCalledTimes(1);
+    expect(call).toHaveBeenCalledWith(undefined);
+  });
+
+  it('a challenge opens the code dialog; the typed code goes back with the challenge id, a wrong code asks again', async () => {
+    const challenge = (code: string, left?: number) => new ApiError(409, code, code === 'verification_required' ? 'Confirm on this computer' : 'The code is wrong. Tries left: 2.', null, null, null, { id: 'ch1', mode: 'challenge', left });
+    const call = vi
+      .fn()
+      .mockRejectedValueOnce(challenge('verification_required'))
+      .mockRejectedValueOnce(challenge('invalid_verification_code', 2))
+      .mockResolvedValueOnce('done');
+    const user = userEvent.setup();
+    render(<Probe call={call} />);
+    await user.click(screen.getByText('go'));
+    const input = await screen.findByLabelText('Code from the dialog');
+    await user.type(input, '111 111');
+    await user.click(screen.getByRole('button', { name: 'Confirm' }));
+    expect(await screen.findByText('The code is wrong. Tries left: 2.')).toBeInTheDocument();
+    await user.type(await screen.findByLabelText('Code from the dialog'), '482917');
+    await user.click(screen.getByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(screen.getByTestId('out')).toHaveTextContent('done'));
+    expect(call).toHaveBeenNthCalledWith(2, { id: 'ch1', code: '111111' });
+    expect(call).toHaveBeenNthCalledWith(3, { id: 'ch1', code: '482917' });
+  });
+
+  it('cancelling the code dialog ends with an error the caller can show', async () => {
+    const call = vi.fn().mockRejectedValue(new ApiError(409, 'verification_required', 'Confirm on this computer', null, null, null, { id: 'ch1', mode: 'challenge' }));
+    const user = userEvent.setup();
+    render(<Probe call={call} />);
+    await user.click(screen.getByText('go'));
+    await screen.findByLabelText('Code from the dialog');
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.getByTestId('out')).toHaveTextContent('error:verification_cancelled'));
+    expect(call).toHaveBeenCalledTimes(1);
+  });
+
+  it('any other error is passed on unchanged', async () => {
+    const call = vi.fn().mockRejectedValue(new ApiError(403, 'verification_denied', 'The confirmation was declined.'));
+    const user = userEvent.setup();
+    render(<Probe call={call} />);
+    await user.click(screen.getByText('go'));
+    await waitFor(() => expect(screen.getByTestId('out')).toHaveTextContent('error:verification_denied'));
   });
 });
 

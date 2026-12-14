@@ -1,17 +1,17 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { useT } from '@/i18n/runtime';
 import type { MessageKey } from '@/i18n';
-import { api, type ApiError } from '@/lib/api';
+import type { ApiError } from '@/lib/api';
 import { useAction } from '@/lib/hooks';
+import { useMaybeStatus } from '@/lib/StatusContext';
 import { DANGER_BUTTON } from './danger';
 import { ErrorNotice } from './ErrorNotice';
-import { Field, describedBy } from './Field';
+import { Notice } from './StateViews';
 import { Button } from './ui/button';
 import { Dialog, DialogBody, DialogHeader, DialogPopup, DialogTitle } from './ui/dialog';
-import { Input } from './ui/input';
 
-export type RiskKey = 'ask_on_first_use' | 'bind_host' | 'approval_mode';
+export type RiskKey = 'ask_on_first_use' | 'bind_host' | 'approval_mode' | 'update_policy';
 
 /** The dictionary keys of the texts of each risky switch. */
 export const RISK_KEYS = {
@@ -33,17 +33,19 @@ export const RISK_KEYS = {
     confirm: 'common.risk.unattended.confirm',
     keep: 'common.risk.unattended.keep',
   },
+  update_policy: {
+    title: 'common.risk.updateAuto.title',
+    text: 'common.risk.updateAuto.text',
+    confirm: 'common.risk.updateAuto.confirm',
+    keep: 'common.risk.updateAuto.keep',
+  },
 } as const satisfies Record<RiskKey, Record<'title' | 'text' | 'confirm' | 'keep', MessageKey>>;
 
-/** "482917" -> "482 917": the code is easier to read and to type. */
-export function spacedCode(code: string): string {
-  return code.length === 6 ? `${code.slice(0, 3)} ${code.slice(3)}` : code;
-}
-
 /**
- * The dialog that turns a protection off. The broker issues a one-time code (POST /api/settings/confirm), the window shows it and the person
- * types it back: so the protection cannot be turned off by one accidental click. The code lives 2 minutes. If an agent opened the window or
- * the session is older than 10 minutes, the daemon refuses already at the code, and the dialog says how to open the window yourself.
+ * The dialog that turns a protection off: what it costs, then the confirmation of the person. The confirmation is not made here: `apply` sends the
+ * change, and the daemon has the operating system ask the person on the screen of the computer (Windows Hello, the password, or a dialog
+ * with a code that is typed into the window that `apply` opens). A page cannot answer for him, and an agent that holds a window session cannot
+ * either (docs/user-verification.md).
  */
 export function RiskDialog({
   kind,
@@ -52,53 +54,25 @@ export function RiskDialog({
 }: {
   kind: RiskKey | null;
   onCancel: () => void;
-  /** Sends the change with the code; an error is returned as the value. */
-  apply: (code: string) => Promise<ApiError | null>;
+  /** Sends the change; an error is returned as the value, `null` is done. */
+  apply: () => Promise<ApiError | null>;
 }) {
   const t = useT();
-  const [code, setCode] = useState<string | null>(null);
-  const [typed, setTyped] = useState('');
-  const [refused, setRefused] = useState<ApiError | null>(null);
+  const status = useMaybeStatus()?.status;
   const [error, setError] = useState<ApiError | null>(null);
-  const [fresh, setFresh] = useState(false);
   const { run, busy } = useAction();
-
-  const fetchCode = useCallback(async (again: boolean) => {
-    setRefused(null);
-    setCode(null);
-    setTyped('');
-    try {
-      const r = await api.settingsConfirm();
-      setCode(r.code);
-      setFresh(again);
-    } catch (e) {
-      setRefused(e as ApiError);
-    }
-  }, []);
+  const mode = status?.verification?.mode;
 
   useEffect(() => {
-    if (kind) {
-      setError(null);
-      setFresh(false);
-      void fetchCode(false);
-    }
-  }, [kind, fetchCode]);
-
-  const digits = typed.replace(/\s+/g, '');
-  const match = code !== null && digits === code;
+    if (kind) setError(null);
+  }, [kind]);
 
   async function confirm() {
-    if (!match || !code) return;
     setError(null);
-    const res = await run(() => apply(code));
+    const res = await run(() => apply());
     if (!res) return;
     if (res.ok && res.value === null) return;
-    const err = res.ok ? res.value : res.error;
-    if (err && err.code === 'invalid_confirm_code') {
-      await fetchCode(true);
-      return;
-    }
-    setError(err);
+    setError(res.ok ? res.value : res.error);
   }
 
   const info = kind ? RISK_KEYS[kind] : null;
@@ -110,36 +84,15 @@ export function RiskDialog({
         </DialogHeader>
         <DialogBody className="flex flex-col gap-4">
           <p className="text-sm leading-relaxed">{info ? t(info.text) : ''}</p>
-          {refused ? (
-            <ErrorNotice error={refused} />
-          ) : (
-            <div className="flex flex-col gap-3 rounded-lg bg-muted px-3 py-3" data-testid="risk-code-block">
-              <p className="text-sm">{t('common.risk.explain')}</p>
-              {fresh && <p className="text-sm font-medium">{t('common.risk.stale')}</p>}
-              <p className="text-center font-mono text-3xl font-semibold tracking-[0.2em]" aria-label={t('common.risk.codeLabel')} data-testid="risk-code">
-                {code ? spacedCode(code) : '…'}
-              </p>
-              <Field id="risk-typed" label={t('common.risk.enterCode')} error={null}>
-                <Input
-                  id="risk-typed"
-                  inputMode="numeric"
-                  autoComplete="off"
-                  spellCheck={false}
-                  value={typed}
-                  onChange={(e) => setTyped(e.target.value)}
-                  aria-describedby={describedBy('risk-typed', false, false)}
-                  placeholder="000 000"
-                  className="max-w-48 text-lg tracking-widest"
-                />
-              </Field>
-            </div>
-          )}
+          {mode === 'system' && <p className="text-sm text-muted-foreground" data-testid="risk-verify-note">{t('common.risk.verifySystem')}</p>}
+          {mode === 'challenge' && <p className="text-sm text-muted-foreground" data-testid="risk-verify-note">{t('common.risk.verifyChallenge')}</p>}
+          {mode === 'unavailable' && <Notice tone="warning">{t('common.risk.verifyUnavailable')}</Notice>}
           {error && <ErrorNotice error={error} compact />}
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
             <Button variant="outline" onClick={onCancel} disabled={busy} autoFocus>
               {info ? t(info.keep) : ''}
             </Button>
-            <Button variant="outline" className={DANGER_BUTTON} onClick={() => void confirm()} disabled={busy || !match || refused !== null}>
+            <Button variant="outline" className={DANGER_BUTTON} onClick={() => void confirm()} disabled={busy}>
               {busy && <Loader2 className="size-4 animate-spin" aria-hidden />}
               {info ? t(info.confirm) : ''}
             </Button>

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { CODE, CONFIRM_CODE, expectVocabulary, mockState, openWindow, PASSWORD, scenario, watchConsole } from './helpers';
+import { CODE, expectVocabulary, mockState, openWindow, PASSWORD, scenario, watchConsole } from './helpers';
 
 const FIRST_RUN = { locked: true, configured: false, server: '', email: '', lock_reason: 'not_unlocked' };
 
@@ -12,7 +12,7 @@ test('wizard: vault and password in one form, address check before the password,
   await expect(page).toHaveURL(/\/setup$/);
   expect(await page.evaluate(() => location.hash)).toBe('');
   // the vault and the password in one step, then the agents, then how requests are handled
-  await expect(page.getByRole('list', { name: 'Setup steps' }).getByRole('listitem')).toHaveText(['1. Vault and password', '2. Agents', '3. Requests']);
+  await expect(page.getByRole('list', { name: 'Setup steps' }).getByRole('listitem')).toHaveText(['1. Vault and password', '2. Agents', '3. Requests', '4. Updates']);
   await expect(page.getByRole('heading', { name: 'Sign in to the password vault' })).toBeVisible();
 
   // field errors in one form
@@ -70,13 +70,20 @@ test('wizard: vault and password in one form, address check before the password,
   await expect(page.getByRole('radio', { name: 'Ask me for every request' })).toHaveAttribute('aria-checked', 'true');
   await expect(page.getByRole('radio', { name: 'Never ask me' })).toHaveAttribute('aria-checked', 'false');
   await expectVocabulary(page, 'wizard, step 3');
+  await page.getByRole('button', { name: 'Continue' }).click();
+  // step 4: updates; "Only notify" is preselected and is written
+  await expect(page.getByTestId('wizard-step-4')).toContainText('How should updates be handled?');
+  await expect(page.getByRole('radio', { name: 'Only notify' })).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByRole('radio', { name: 'Install automatically' })).toHaveAttribute('aria-checked', 'false');
+  await expect(page.getByTestId('wizard-updates-hint')).toContainText('Recommended');
+  await expectVocabulary(page, 'wizard, step 4');
   await page.getByRole('button', { name: 'Go to the home page' }).click();
   await expect(page.getByRole('heading', { name: /Vault unlocked until/ })).toBeVisible();
-  expect((await mockState(request)).settings).toMatchObject({ approval_mode: 'ask' });
+  expect((await mockState(request)).settings).toMatchObject({ approval_mode: 'ask', update_policy: 'notify' });
   expect(bad).toEqual([]);
 });
 
-test('wizard: "Never ask me" shows the risk, takes a duration and the code, and turns the unattended mode on', async ({ page, request }) => {
+test('wizard: "Never ask me" shows the risk, takes a duration, and turns the unattended mode on after the confirmation of the system', async ({ page, request }) => {
   await scenario(request, { locked: false, configured: true });
   await openWindow(page, '', '/setup');
   await expect(page.getByTestId('wizard-step-2')).toBeVisible();
@@ -85,15 +92,40 @@ test('wizard: "Never ask me" shows the risk, takes a duration and the code, and 
   const never = page.getByTestId('wizard-never');
   await expect(never).toContainText('prompt injection');
   await never.getByRole('radio', { name: '7 days' }).click();
-  await page.getByRole('button', { name: 'Go to the home page' }).click();
+  await page.getByRole('button', { name: 'Continue' }).click();
   const dlg = page.getByRole('dialog');
   await expect(dlg).toContainText('Turn on unattended mode?');
-  await dlg.getByLabel('Enter the code').fill(CONFIRM_CODE);
   await dlg.getByRole('button', { name: 'Turn on unattended mode' }).click();
-  await expect(page.getByTestId('unattended-banner')).toBeVisible();
+  // the next step: updates
+  await expect(page.getByTestId('wizard-step-4')).toBeVisible();
   const st = await mockState(request);
   expect(st.settings).toMatchObject({ approval_mode: 'allow_all' });
-  expect(st.calls.find((c) => c.method === 'PUT' && c.body.approval_mode === 'allow_all')?.body).toMatchObject({ allow_all_for: '7d', confirm_code: CONFIRM_CODE });
+  const put = st.calls.find((c) => c.method === 'PUT' && c.body.approval_mode === 'allow_all')?.body;
+  expect(put).toEqual({ approval_mode: 'allow_all', allow_all_for: '7d' });
+  await page.getByRole('button', { name: 'Go to the home page' }).click();
+  await expect(page.getByTestId('unattended-banner')).toBeVisible();
+});
+
+test('wizard: "Install automatically" is a weakening: the risk dialog, then the confirmation; "Only notify" is the default', async ({ page, request }) => {
+  await scenario(request, { locked: false, configured: true });
+  await openWindow(page, '', '/setup');
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await page.getByRole('radio', { name: 'Install automatically' }).click();
+  await expect(page.getByTestId('wizard-updates-hint')).toContainText('code you have not seen runs next to your vault');
+  await page.getByRole('button', { name: 'Go to the home page' }).click();
+  const dlg = page.getByRole('dialog');
+  await expect(dlg).toContainText('Install updates automatically?');
+  // "Only notify me" changes nothing
+  await dlg.getByRole('button', { name: 'Only notify' }).click();
+  await expect(dlg).toHaveCount(0);
+  expect((await mockState(request)).settings).toMatchObject({ update_policy: 'notify' });
+  await page.getByRole('button', { name: 'Go to the home page' }).click();
+  await dlg.getByRole('button', { name: 'Install automatically' }).click();
+  await expect(page.getByRole('heading', { name: /Vault unlocked until/ })).toBeVisible();
+  const st = await mockState(request);
+  expect(st.settings).toMatchObject({ update_policy: 'auto' });
+  expect(st.calls.find((c) => c.method === 'PUT' && c.body.update_policy === 'auto')?.body).toEqual({ update_policy: 'auto' });
 });
 
 test('wizard: when the product default is unattended, the step preselects it and says so', async ({ page, request }) => {

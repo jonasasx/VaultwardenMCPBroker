@@ -32,4 +32,10 @@ export default {
   'wizard.requests.never': '从不询问我',
   'wizard.requests.neverHint': '无人值守模式：代理无需询问你即可获取机密。适用于代理运行时屏幕前没有人的计算机。你可以随时重新开启询问。',
   'wizard.done': '前往主页',
+  'wizard.step.updates': '更新',
+  'wizard.updates.title': '如何处理更新？',
+  'wizard.updates.text': 'Broker 的新版本由开发者签名。Broker 可以只通知您有新版本，也可以自行安装。',
+  'wizard.updates.group': '更新的处理方式',
+  'wizard.updates.notifyHint': '新版本会显示在主页上，您可以在需要时一键安装。推荐。',
+  'wizard.updates.autoHint': '新版本将不经询问直接安装，您没有看过的代码会在密码库旁边运行。只有在您信任发布渠道时才开启。',
 } satisfies Dict;

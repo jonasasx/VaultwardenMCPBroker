@@ -34,4 +34,12 @@ export default {
   'wizard.requests.neverHint':
     'Unattended mode: agents get secrets without asking you. For a computer that runs agents with nobody at the screen. You can turn the questions back on at any time.',
   'wizard.done': 'Go to the home page',
+  'wizard.step.updates': 'Updates',
+  'wizard.updates.title': 'How should updates be handled?',
+  'wizard.updates.text':
+    'New versions of the broker are signed by the developer. The broker can only tell you that a version is out, or install it by itself.',
+  'wizard.updates.group': 'Handling of updates',
+  'wizard.updates.notifyHint': 'A new version is shown on the home page and you install it with one click, when you want. Recommended.',
+  'wizard.updates.autoHint':
+    'New versions are installed without asking you, so code you have not seen runs next to your vault. Turn this on only if you trust the release channel.',
 };

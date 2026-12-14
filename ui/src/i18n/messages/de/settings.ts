@@ -69,7 +69,8 @@ export default {
   'settings.wrap.description':
     'Wenn ein Agent einen Browser steuert, kann der Broker Passwörter selbst in Seiten eintragen, ohne sie dem Agent zu zeigen. Der Agent übernimmt die Änderung nach einem Neustart.',
   'settings.updates.title': 'Updates',
-  'settings.updates.description': 'Neue Versionen des Brokers tragen die Signatur des Entwicklers. Der Broker installiert keine unsignierte Datei.',
+  'settings.updates.description':
+    'Neue Versionen des Brokers sind vom Entwickler signiert, und der Broker installiert keine unsignierte Datei. Standardmäßig meldet er nur, dass eine Version erschienen ist; Sie installieren sie selbst.',
   'settings.updates.policySaved': 'Update-Methode gespeichert.',
 
   'settings.about.title': 'Info',
@@ -94,4 +95,6 @@ export default {
   'settings.language.group': 'Sprache der Oberfläche',
   'settings.language.system': 'Systemstandard',
   'settings.language.systemNow': 'derzeit {language}',
+  'settings.verifyUnavailable':
+    'Dieser Computer kann Sie nicht an seinem Bildschirm fragen, daher werden Änderungen, die den Schutz abschwächen, und Antworten, die einen Agent durchlassen, hier abgelehnt.',
 } satisfies Dict;

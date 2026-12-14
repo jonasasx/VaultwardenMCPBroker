@@ -115,4 +115,6 @@ export default {
   'format.vault.retentionShortened': 'Plazo de conservación acortado',
   'format.vault.saveFailed': 'No se pudo recordar la contraseña en el disco',
   'format.vault.other': 'Caja fuerte',
+  'format.action.verify': 'Confirmación en la pantalla del equipo',
+  'format.action.policy': 'Política del administrador',
 } satisfies Dict;

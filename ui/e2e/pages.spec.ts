@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { CONFIRM_CODE, expectVocabulary, mockState, noHorizontalScroll, openWindow, scenario } from './helpers';
+import { expectVocabulary, mockState, noHorizontalScroll, openWindow, scenario } from './helpers';
 
 // Activity log, permissions, settings.
 
@@ -170,7 +170,7 @@ test('permissions: "Any commands", last use, revoking one and all, empty state',
   expect((await mockState(request)).decisions).toHaveLength(0);
 });
 
-test('settings: turning protection off needs the code from the window; Esc and "Keep it on" change nothing', async ({ page, request }) => {
+test('settings: turning protection off asks the system for the confirmation, nothing is sent for the person; Esc and "Keep it on" change nothing', async ({ page, request }) => {
   await scenario(request, {});
   await openWindow(page, '', '/settings');
   await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible();
@@ -182,10 +182,10 @@ test('settings: turning protection off needs the code from the window; Esc and "
   await ask.click();
   const dlg = page.getByRole('dialog');
   await expect(dlg).toContainText('any agent on this computer can use any item from the vault');
-  // the code is shown in the window
-  await expect(dlg.getByTestId('risk-code')).toHaveText('482 917');
+  // the window shows no code: the confirmation is the question of the operating system
+  await expect(dlg.getByTestId('risk-code')).toHaveCount(0);
   const confirm = dlg.getByRole('button', { name: 'Turn off anyway' });
-  await expect(confirm).toBeDisabled();
+  await expect(confirm).toBeEnabled();
   // Esc is a refusal, the setting stays on
   await page.keyboard.press('Escape');
   await expect(dlg).toHaveCount(0);
@@ -195,18 +195,15 @@ test('settings: turning protection off needs the code from the window; Esc and "
   await expect(ask).toBeChecked();
   expect((await mockState(request)).settings).toMatchObject({ ask_on_first_use: true });
 
-  // a wrong code does not enable the button, the right one does; confirm_code goes into the request
   await ask.click();
-  await dlg.getByLabel('Enter the code').fill('111 111');
-  await expect(confirm).toBeDisabled();
-  await dlg.getByLabel('Enter the code').fill(CONFIRM_CODE);
-  await expect(confirm).toBeEnabled();
   await confirm.click();
   await expect(ask).not.toBeChecked();
   const st = await mockState(request);
   expect(st.settings).toMatchObject({ ask_on_first_use: false });
-  expect(st.calls.filter((c) => c.path === '/api/settings/confirm' && c.method === 'POST')).toHaveLength(3);
-  expect(st.calls.find((c) => c.method === 'PUT' && c.path === '/api/settings' && c.body.ask_on_first_use === false)?.body).toMatchObject({ confirm_code: CONFIRM_CODE });
+  // there is no call that issues a code, and the change carries neither a code nor a proof
+  expect(st.calls.filter((c) => c.path === '/api/settings/confirm')).toHaveLength(0);
+  const put = st.calls.find((c) => c.method === 'PUT' && c.path === '/api/settings' && c.body.ask_on_first_use === false)?.body;
+  expect(put).toEqual({ ask_on_first_use: false });
   // turning it back on needs no code
   await ask.click();
   await expect(ask).toBeChecked();
@@ -214,7 +211,6 @@ test('settings: turning protection off needs the code from the window; Esc and "
   const bind = page.getByRole('switch', { name: 'Bind to the address of the item' });
   await bind.click();
   await expect(page.getByRole('dialog')).toContainText('can send the password from the item to any address');
-  await page.getByRole('dialog').getByLabel('Enter the code').fill(CONFIRM_CODE);
   await page.getByRole('button', { name: 'Turn off anyway' }).click();
   await expect(bind).not.toBeChecked();
 
@@ -230,18 +226,6 @@ test('settings: turning protection off needs the code from the window; Esc and "
   // and now the protection is weakened: the label on the home page
   await page.getByRole('link', { name: 'Home' }).click();
   await expect(page.getByTestId('weakened')).toContainText('a password can be sent to any address');
-});
-
-test('settings: a session older than 10 minutes: the dialog says how to reopen the window, the button is unavailable', async ({ page, request }) => {
-  await scenario(request, { sessionStale: true });
-  await openWindow(page, '', '/settings');
-  await page.getByRole('switch', { name: 'Bind to the address of the item' }).click();
-  const dlg = page.getByRole('dialog');
-  await expect(dlg).toContainText('needs a fresh window session (not older than 10 minutes)');
-  await expect(dlg).toContainText('Start menu → "Vaultwarden MCP Broker"');
-  await expect(dlg.getByRole('button', { name: 'Turn off anyway' })).toBeDisabled();
-  await page.keyboard.press('Escape');
-  await expect(page.getByRole('switch', { name: 'Bind to the address of the item' })).toBeChecked();
 });
 
 test('settings: a single "Lock now" instead of two, changing the address of a locked vault with a confirmation', async ({ page, request }) => {

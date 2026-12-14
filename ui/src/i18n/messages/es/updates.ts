@@ -6,8 +6,10 @@ export default {
   'updates.policy.auto': 'Instalar automáticamente',
   'updates.policy.notify': 'Solo avisar',
   'updates.policy.off': 'No comprobar',
-  'updates.policy.autoHelp': 'El broker busca actualizaciones, descarga la versión firmada y la instala cuando ninguna solicitud de agente espera respuesta.',
-  'updates.policy.notifyHelp': 'El broker busca actualizaciones y te avisa. Tú instalas una versión con el botón «Actualizar ahora». Las actualizaciones obligatorias se instalan automáticamente.',
+  'updates.policy.autoHelp':
+    'El broker busca actualizaciones, descarga la versión firmada y la instala por sí solo cuando no hay solicitudes de agentes esperando. El código nuevo se ejecuta entonces sin tu confirmación: actívalo solo si confías en el canal de publicación.',
+  'updates.policy.notifyHelp':
+    'Es la opción predeterminada. El broker busca actualizaciones y te avisa, y tú instalas la versión con un clic. Una actualización obligatoria también se muestra, pero nunca se instala sin ti.',
   'updates.policy.offHelp': 'El broker no busca actualizaciones. Puedes comprobarlo a mano con el botón «Comprobar ahora».',
 
   // State line
@@ -38,6 +40,8 @@ export default {
   // Banner on the home page
   'updates.banner.released': 'Ya está disponible la versión {version}.',
   'updates.banner.forced': 'Es obligatoria: tu versión ya no es compatible.',
-  'updates.banner.install': 'Puedes instalarla en los ajustes.',
+  'updates.banner.install': 'El broker no la instala por sí solo.',
   'updates.banner.open': 'Abrir los ajustes',
+  'updates.banner.installNow': 'Instalar actualización',
+  'updates.banner.installing': 'Instalando…',
 } satisfies Dict;

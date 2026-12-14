@@ -67,7 +67,8 @@ export default {
   'settings.wrap.description':
     'If an agent controls a browser, the broker can fill passwords into pages itself without showing them to the agent. The agent picks up the change after a restart.',
   'settings.updates.title': 'Updates',
-  'settings.updates.description': 'New versions of the broker come with the developer signature. The broker does not install an unsigned file.',
+  'settings.updates.description':
+    'New versions of the broker are signed by the developer, and the broker does not install an unsigned file. By default it only tells you that a version is out; you install it yourself.',
   'settings.updates.policySaved': 'Update method saved.',
 
   'settings.about.title': 'About',
@@ -92,4 +93,6 @@ export default {
   'settings.language.group': 'Interface language',
   'settings.language.system': 'System default',
   'settings.language.systemNow': 'now {language}',
+  'settings.verifyUnavailable':
+    'This computer cannot ask you on its screen, so changes that weaken the protection and answers that let an agent in are refused here.',
 };

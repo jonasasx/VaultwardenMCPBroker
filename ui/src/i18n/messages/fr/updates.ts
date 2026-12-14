@@ -6,8 +6,10 @@ export default {
   'updates.policy.auto': 'Installer automatiquement',
   'updates.policy.notify': 'Seulement prévenir',
   'updates.policy.off': 'Ne pas vérifier',
-  'updates.policy.autoHelp': 'Le broker recherche les mises à jour, télécharge la version signée et l’installe lorsqu’aucune demande d’agent n’attend de réponse.',
-  'updates.policy.notifyHelp': 'Le broker recherche les mises à jour et vous les signale. Vous installez vous-même une version avec le bouton « Mettre à jour maintenant ». Les mises à jour obligatoires sont installées automatiquement.',
+  'updates.policy.autoHelp':
+    'Le broker vérifie les mises à jour, télécharge la version signée et l’installe lui-même quand aucune demande d’agent n’attend. Le nouveau code s’exécute alors sans votre confirmation : n’activez cette option que si vous faites confiance au canal de publication.',
+  'updates.policy.notifyHelp':
+    'L’option par défaut. Le broker vérifie les mises à jour et vous les signale, et vous installez la version en un clic. Une mise à jour obligatoire est aussi seulement affichée, jamais installée sans vous.',
   'updates.policy.offHelp': 'Le broker ne recherche pas les mises à jour. Vous pouvez vérifier manuellement avec le bouton « Vérifier maintenant ».',
 
   // State line
@@ -38,6 +40,8 @@ export default {
   // Banner on the home page
   'updates.banner.released': 'La version {version} est disponible.',
   'updates.banner.forced': 'Elle est obligatoire : votre version n’est plus prise en charge.',
-  'updates.banner.install': 'Vous pouvez l’installer dans les paramètres.',
+  'updates.banner.install': 'Le broker ne l’installe pas lui-même.',
   'updates.banner.open': 'Ouvrir les paramètres',
+  'updates.banner.installNow': 'Installer la mise à jour',
+  'updates.banner.installing': 'Installation…',
 } satisfies Dict;

@@ -12,6 +12,7 @@ const PORT = Number(process.env.MOCK_PORT ?? 4780);
 
 export const GOOD_TOKEN = 'good-token';
 export const SESSION = 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90';
+// the code that the dialog on the screen of the computer shows when the system has nothing to ask with (verification 'challenge')
 export const CONFIRM_CODE = '482917';
 export const PASSWORD = 'correct-horse';
 export const CODE = '123456';
@@ -42,15 +43,19 @@ function defaults() {
     ],
     capabilities: undefined,
     policy: { max_retention_days: 30, choices: [0, 1, 3, 7, 14, 30], invalid: false, default_server: '' },
-    settings: { retention_days: 7, ask_on_first_use: true, bind_host: true, idle_lock_minutes: 0, update_policy: 'auto', language: 'auto', approval_mode: 'ask', allow_all_until: null },
+    settings: { retention_days: 7, ask_on_first_use: true, bind_host: true, idle_lock_minutes: 0, update_policy: 'notify', language: 'auto', approval_mode: 'ask', allow_all_until: null },
+    // how the person is asked before the protection is weakened or an agent is let in: 'system' (the operating system asks, the mock answers
+    // at once or after verifyDelayMs), 'challenge' (a dialog shows CONFIRM_CODE), 'unavailable', 'off'; verifyOutcome: granted | denied | timeout
+    verification: 'system',
+    verifyOutcome: 'granted',
+    verifyDelayMs: 0,
+    challenge: null,
+    verifiedUntil: 0,
     // broker updates (capabilities.updates): a scenario sets state/latest/forced/notes/error/last_apply;
     // onCheck: what "Check now" shows (a partial answer), checkFails: the check fails, applyMs: how long "the update is running"
     update: { state: 'up_to_date', latest: null, forced: false, notes: null, checkedAt: null, error: null, lastApply: null, canRollback: false, onCheck: null, checkFails: false, applyMs: 600, applyOutcome: 'applied' },
     windowOpenedByAgent: null, // id of the agent that opened the window of this session
     tamperNotice: null,
-    sessionStale: false, // the session is older than 10 minutes: weakening the protection is forbidden
-    confirmIssued: null,
-    confirmTries: 0,
     approvals: [],
     approvalTimeoutSec: 300,
     decisions: [],
@@ -139,6 +144,7 @@ function status() {
     window_opened_by_agent: S.windowOpenedByAgent,
     tamper_notice: S.tamperNotice,
     protection: { ask_on_first_use: S.settings.ask_on_first_use, bind_host: S.settings.bind_host },
+    verification: { mode: S.verification ?? 'system' },
     approval: approval(),
     approval_default: S.approvalDefault ?? 'ask',
     // the setting `language` and the language the daemon uses (the mock daemon texts are English)
@@ -314,7 +320,7 @@ function updateView() {
   return {
     enabled: true,
     current: S.version,
-    policy: S.settings.update_policy ?? 'auto',
+    policy: S.settings.update_policy ?? 'notify',
     state: u.state,
     latest: u.latest,
     forced: u.forced,
@@ -390,13 +396,6 @@ async function api(req, res, u, body) {
     if (/weird|unknown/.test(url)) return send(res, 200, { result: 'ok', reachable: true, kind: 'unknown', version: null, message: 'The server responds but does not look like a password vault. Check the address' });
     return send(res, 200, { result: 'ok', reachable: true, kind: 'vaultwarden', version: '1.32.0', message: 'Server found: this is a Vaultwarden password vault' });
   }
-  if (route === 'POST /api/settings/confirm') {
-    const refused = weakenRefusal();
-    if (refused) return err(res, 403, refused.code, refused.message);
-    S.confirmIssued = S.confirmCodeValue ?? CONFIRM_CODE;
-    S.confirmTries = 0;
-    return send(res, 200, { code: S.confirmIssued, expires_in: 120 });
-  }
   if (route === 'POST /api/unlock') return unlock(res, body);
   if (route === 'POST /api/unlock/email') {
     if (!S.pending) return err(res, 409, 'no_pending_unlock', 'The sign-in was not started or has expired. Enter the vault password again');
@@ -425,6 +424,10 @@ async function api(req, res, u, body) {
     if (!['allow_once', 'allow_always', 'deny'].includes(body.decision)) return err(res, 400, 'invalid_field', 'The decision is allow_once, allow_always or deny', 'decision');
     const i = liveApprovals().findIndex((a) => a.id === seg[1]);
     if (i < 0) return err(res, 404, 'not_found', 'The request was already handled or has expired');
+    if (body.decision !== 'deny' && (body.decision === 'allow_always' || Date.now() >= S.verifiedUntil)) {
+      if (!(await verifyGate(res, body))) return;
+      S.verifiedUntil = Date.now() + 300_000;
+    }
     const [a] = S.approvals.splice(i, 1);
     S.audit.unshift({ t: iso(Date.now()), tool: 'approval', client: a.client, agent: a.agent ?? a.client, action: a.action ?? 'http_request', host: a.host, placeholders: [`${a.item}:${(a.fields ?? ['password'])[0]}`], decision: body.decision, status: body.decision === 'deny' ? 'denied' : 'ok', note: a.scope ?? `http:${a.host}` });
     if (body.decision === 'allow_always') S.decisions.push({ id: `d${seq++}`, client: a.client, item: a.item, scope: a.scope ?? `http:${a.host}`, decision: 'allow_always', created: iso(Date.now()) });
@@ -443,7 +446,7 @@ async function api(req, res, u, body) {
   }
   if (route === 'GET /api/settings') return send(res, 200, settingsOut());
   if (route === 'PUT /api/settings') {
-    const fields = Object.fromEntries(Object.entries(body).filter(([k]) => !['confirm_code', 'confirm_server_change', 'allow_all_for', 'allow_all_until'].includes(k)));
+    const fields = Object.fromEntries(Object.entries(body).filter(([k]) => !['verify', 'confirm_server_change', 'allow_all_for', 'allow_all_until'].includes(k)));
     approval();
     const next = { server: S.server, email: S.email, ...S.settings, ...fields };
     if (typeof body.server === 'string') { const m = checkServer(body.server.trim()); if (m) return err(res, 400, 'invalid_field', m, 'server'); }
@@ -458,16 +461,17 @@ async function api(req, res, u, body) {
     }
     if ('approval_mode' in body && !['ask', 'allow_all'].includes(body.approval_mode)) return err(res, 400, 'invalid_field', 'Approval mode: ask or allow_all', 'approval_mode');
     if (body.approval_mode === 'allow_all' && body.allow_all_for && !['1h', '24h', '7d', 'forever'].includes(body.allow_all_for)) return err(res, 400, 'invalid_field', 'How long: 1h, 24h, 7d or forever', 'allow_all_for');
-    const weakens = (S.settings.ask_on_first_use && body.ask_on_first_use === false) || (S.settings.bind_host && body.bind_host === false) || (body.approval_mode === 'allow_all' && S.settings.approval_mode !== 'allow_all');
+    const weakens =
+      (S.settings.ask_on_first_use && body.ask_on_first_use === false) ||
+      (S.settings.bind_host && body.bind_host === false) ||
+      (body.approval_mode === 'allow_all' && S.settings.approval_mode !== 'allow_all') ||
+      (body.update_policy === 'auto' && S.settings.update_policy !== 'auto') ||
+      (typeof body.retention_days === 'number' && body.retention_days > S.settings.retention_days && body.retention_days > 7) ||
+      (S.server && typeof body.server === 'string' && body.server.trim() !== S.server);
     if (weakens) {
       const refused = weakenRefusal();
       if (refused) return err(res, 403, refused.code, refused.message);
-      if (!body.confirm_code) return err(res, 409, 'confirmation_required', 'This change weakens the protection. Request a confirmation code, it is shown in the window, and enter it');
-      if (!S.confirmIssued || body.confirm_code !== S.confirmIssued || (S.confirmTries += 1) > 3) {
-        S.confirmIssued = null;
-        return err(res, 403, 'invalid_confirm_code', 'The confirmation code is wrong or has expired. Request a new one');
-      }
-      S.confirmIssued = null;
+      if (!(await verifyGate(res, body))) return;
     }
     if ('language' in body && body.language !== 'auto' && !LANGUAGES.includes(body.language)) return err(res, 400, 'invalid_field', 'The language is auto or one of: ' + LANGUAGES.join(', '), 'language');
     S.server = next.server.trim();
@@ -476,7 +480,7 @@ async function api(req, res, u, body) {
     let allowAllUntil = S.settings.allow_all_until ?? null;
     if (body.approval_mode === 'ask') allowAllUntil = null;
     if (body.approval_mode === 'allow_all') allowAllUntil = ALLOW_ALL_MS[body.allow_all_for] ? iso(Date.now() + ALLOW_ALL_MS[body.allow_all_for]) : null;
-    S.settings = { retention_days: next.retention_days, ask_on_first_use: next.ask_on_first_use, bind_host: next.bind_host, idle_lock_minutes: next.idle_lock_minutes, update_policy: next.update_policy ?? 'auto', language: next.language ?? 'auto', approval_mode: next.approval_mode ?? 'ask', allow_all_until: allowAllUntil };
+    S.settings = { retention_days: next.retention_days, ask_on_first_use: next.ask_on_first_use, bind_host: next.bind_host, idle_lock_minutes: next.idle_lock_minutes, update_policy: next.update_policy ?? 'notify', language: next.language ?? 'auto', approval_mode: next.approval_mode ?? 'ask', allow_all_until: allowAllUntil };
     // an unattended mode that is switched on answers the requests that wait (the daemon's answer to the queue)
     if (body.approval_mode === 'allow_all') S.approvals = [];
     return send(res, 200, settingsOut());
@@ -554,8 +558,44 @@ async function api(req, res, u, body) {
 
 function weakenRefusal() {
   if (S.windowOpenedByAgent) return { code: 'session_opened_by_agent', message: 'This window was opened by an agent, not by you: such changes are turned off here. Close the window and open it yourself: Start menu → "Vaultwarden MCP Broker"' };
-  if (S.sessionStale) return { code: 'fresh_session_required', message: 'This change weakens the protection and needs a fresh window session (not older than 10 minutes). Close the window and open it again: Start menu → "Vaultwarden MCP Broker"' };
   return null;
+}
+
+// The verification of the person (docs/user-verification.md). Returns true when the request may go on; otherwise the answer is sent.
+async function verifyGate(res, body) {
+  const mode = S.verification ?? 'system';
+  if (mode === 'off') return true;
+  if (mode === 'unavailable') {
+    err(res, 503, 'verification_unavailable', 'This needs your confirmation on the screen of this computer, and the broker cannot show one here: the computer has no screen, or the broker does not run in your session.');
+    return false;
+  }
+  if (mode === 'system') {
+    if (S.verifyDelayMs) await sleep(S.verifyDelayMs);
+    if (S.verifyOutcome === 'denied') return err(res, 403, 'verification_denied', 'The confirmation was declined. Nothing was changed.'), false;
+    if (S.verifyOutcome === 'timeout') return err(res, 504, 'verification_timeout', 'Nobody confirmed in time. Nothing was changed.'), false;
+    return true;
+  }
+  const proof = body?.verify;
+  const refuse = (status, code, message, extra = {}) => {
+    send(res, status, { error: { code, message, verify: extra } });
+    return false;
+  };
+  if (!proof) {
+    S.challenge = { id: `ch${seq++}`, code: CONFIRM_CODE, tries: 0 };
+    return refuse(409, 'verification_required', 'Confirm on this computer: a dialog with a code is open on its screen. Type the code here.', { id: S.challenge.id, mode: 'challenge' });
+  }
+  const c = S.challenge;
+  if (!c || proof.id !== c.id) return refuse(409, 'verification_expired', 'The confirmation has expired or was used. Start the action again.');
+  if (String(proof.code).replace(/\s+/g, '') !== c.code) {
+    c.tries += 1;
+    if (c.tries >= 3) {
+      S.challenge = null;
+      return refuse(409, 'verification_expired', 'The confirmation has expired or was used. Start the action again.');
+    }
+    return refuse(409, 'invalid_verification_code', `The code is wrong. Tries left: ${3 - c.tries}.`, { id: c.id, mode: 'challenge', left: 3 - c.tries });
+  }
+  S.challenge = null;
+  return true;
 }
 
 function unlock(res, b) {
@@ -611,7 +651,7 @@ async function control(req, res, u, body) {
     S.expired = true;
     return send(res, 200, { result: 'ok' });
   }
-  if (u.pathname === '/__mock/state') return send(res, 200, { calls: S.calls, emailSent: S.emailSent, approvals: S.approvals.length, locked: S.locked, settings: S.settings, decisions: S.decisions });
+  if (u.pathname === '/__mock/state') return send(res, 200, { calls: S.calls, emailSent: S.emailSent, approvals: S.approvals.length, locked: S.locked, settings: S.settings, decisions: S.decisions, challenge: S.challenge });
   if (u.pathname === '/__mock/set') {
     Object.assign(S, body);
     return send(res, 200, { result: 'ok' });

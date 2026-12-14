@@ -6,8 +6,8 @@ export default {
   'updates.policy.auto': '자동으로 설치',
   'updates.policy.notify': '알림만 받기',
   'updates.policy.off': '확인하지 않음',
-  'updates.policy.autoHelp': '브로커가 업데이트를 확인하고 서명된 버전을 내려받아, 에이전트 요청이 답변을 기다리고 있지 않을 때 설치합니다.',
-  'updates.policy.notifyHelp': '브로커가 업데이트를 확인하고 알려 드립니다. 버전은 "지금 업데이트" 버튼으로 직접 설치합니다. 필수 업데이트는 자동으로 설치됩니다.',
+  'updates.policy.autoHelp': '브로커가 업데이트를 확인하고 서명된 버전을 내려받아, 대기 중인 에이전트 요청이 없을 때 스스로 설치합니다. 그러면 새 코드가 사용자의 확인 없이 실행됩니다. 릴리스 채널을 신뢰할 때만 켜세요.',
+  'updates.policy.notifyHelp': '기본값입니다. 브로커가 업데이트를 확인해 알려 주고, 한 번의 클릭으로 설치합니다. 필수 업데이트도 표시만 하며 사용자 없이는 설치하지 않습니다.',
   'updates.policy.offHelp': '브로커가 업데이트를 찾지 않습니다. "지금 확인" 버튼으로 직접 확인할 수 있습니다.',
 
   // State line
@@ -38,6 +38,8 @@ export default {
   // Banner on the home page
   'updates.banner.released': '버전 {version}이(가) 출시되었습니다.',
   'updates.banner.forced': '필수 업데이트입니다. 현재 버전은 더 이상 지원되지 않습니다.',
-  'updates.banner.install': '설정에서 설치할 수 있습니다.',
+  'updates.banner.install': '브로커가 스스로 설치하지는 않습니다.',
   'updates.banner.open': '설정 열기',
+  'updates.banner.installNow': '업데이트 설치',
+  'updates.banner.installing': '설치 중…',
 } satisfies Dict;

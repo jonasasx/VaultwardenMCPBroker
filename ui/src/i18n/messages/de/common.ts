@@ -24,9 +24,25 @@ export default {
     'Agenten erhalten jedes Passwort, jeden Token und jeden Schlüssel aus dem Tresor, ohne Sie zu fragen, und Anfragen erscheinen nicht mehr. Ein Agent oder jeder, der einem Agenten Text unterschieben kann (Webseite, Datei, Nachricht: Prompt Injection), kann alle Geheimnisse im Tresor abrufen. Sie sehen das erst danach im Aktivitätsprotokoll. Die Adressprüfung bei Einträgen mit Adresse bleibt aktiv. Schalten Sie den Modus nur an einem Rechner ein, an dem niemand am Bildschirm sitzt, um Anfragen zu beantworten.',
   'common.risk.unattended.confirm': 'Unbeaufsichtigten Modus einschalten',
   'common.risk.unattended.keep': 'Weiter fragen',
-  'common.risk.explain': 'Geben Sie zur Bestätigung, dass Sie es sind, den unten angezeigten Code ein. Der Code ist 2 Minuten gültig.',
-  'common.risk.stale': 'Der vorherige Code ist abgelaufen oder wurde falsch eingegeben. Es wird ein neuer angezeigt.',
-  'common.risk.codeLabel': 'Bestätigungscode',
-  'common.risk.enterCode': 'Code eingeben',
   'common.risk.keep': 'Eingeschaltet lassen',
+  'common.risk.updateAuto.title': 'Updates automatisch installieren?',
+  'common.risk.updateAuto.text':
+    'Neue Versionen werden ohne Rückfrage installiert. Wer die Versionen signiert, entscheidet dann, was neben Ihrem Tresor läuft. Ohne dies meldet der Broker nur, dass eine Version erschienen ist.',
+  'common.risk.verifySystem':
+    'Nach Ihrer Bestätigung hier fragt das System noch einmal am Bildschirm dieses Computers (PIN, Fingerabdruck oder Passwort).',
+  'common.risk.verifyChallenge':
+    'Nach Ihrer Bestätigung hier öffnet sich auf dem Bildschirm dieses Computers ein Dialog mit einem Code. Den Code geben Sie hier ein.',
+  'common.risk.verifyUnavailable': 'Dieser Computer kann Sie nicht an seinem Bildschirm fragen, daher lehnt der Broker diese Änderung ab.',
+  'common.verify.waitingTitle': 'An diesem Computer bestätigen',
+  'common.verify.waitingText':
+    'Das System bittet Sie um Bestätigung. Sehen Sie auf den Bildschirm dieses Computers: Es fragt womöglich nach Ihrer PIN, Ihrem Fingerabdruck oder Ihrem Passwort.',
+  'common.verify.codeTitle': 'Code aus dem Dialog eingeben',
+  'common.verify.codeText':
+    'Auf dem Bildschirm dieses Computers ist ein Dialog mit einem Code geöffnet. Geben Sie den Code hier zur Bestätigung ein. Wenn Sie das nicht ausgelöst haben, schließen Sie den Dialog und tun Sie nichts.',
+  'common.verify.codeLabel': 'Code aus dem Dialog',
+  'common.verify.triesLeft': 'Verbleibende Versuche: {count}.',
+  'common.verify.submit': 'Bestätigen',
+  'common.verify.cancelled': 'Nicht bestätigt. Es wurde nichts geändert.',
+  'common.risk.updateAuto.confirm': 'Automatisch installieren',
+  'common.risk.updateAuto.keep': 'Nur benachrichtigen',
 } satisfies Dict;

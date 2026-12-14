@@ -115,4 +115,6 @@ export default {
   'format.vault.retentionShortened': 'Prazo de retenção reduzido',
   'format.vault.saveFailed': 'Não foi possível lembrar a senha no disco',
   'format.vault.other': 'Cofre',
+  'format.action.verify': 'Confirmação na tela do computador',
+  'format.action.policy': 'Política do administrador',
 } satisfies Dict;

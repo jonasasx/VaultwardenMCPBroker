@@ -9,6 +9,7 @@ import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { DANGER_BUTTON } from '@/components/danger';
 import { ErrorNotice } from '@/components/ErrorNotice';
 import { Cmd, ExpertBlock } from '@/components/ExpertBlock';
+import { useVerify } from '@/components/VerifyDialog';
 import { describedBy, Field } from '@/components/Field';
 import { Hint } from '@/components/Hint';
 import PageContainer from '@/components/PageContainer';
@@ -77,6 +78,8 @@ function SettingsForm({ initial }: { initial: SettingsResponse }) {
   const save = useAction();
   const toggle = useAction();
   const lock = useAction();
+  // changes that weaken the protection are confirmed by the operating system on the screen of the computer
+  const verify = useVerify();
 
   useEffect(() => {
     setServer(resp.settings.server);
@@ -99,7 +102,7 @@ function SettingsForm({ initial }: { initial: SettingsResponse }) {
   async function patch(p: Partial<Settings> & SettingsConfirm, okText?: string): Promise<ApiError | null> {
     setNote(null);
     setFailure(null);
-    const res = await toggle.run(() => api.saveSettings(p));
+    const res = await toggle.run(() => verify.run((proof) => api.saveSettings(proof ? { ...p, verify: proof } : p)));
     if (!res) return null;
     if (res.ok) {
       setResp(res.value);
@@ -122,7 +125,9 @@ function SettingsForm({ initial }: { initial: SettingsResponse }) {
     setServerError(se);
     setEmailError(ee);
     if (se || ee) return;
-    const res = await save.run(() => api.saveSettings({ server: srv, email: email.trim(), ...(confirmChange ? { confirm_server_change: true } : {}) }));
+    const res = await save.run(() =>
+      verify.run((proof) => api.saveSettings({ server: srv, email: email.trim(), ...(confirmChange ? { confirm_server_change: true } : {}), ...(proof ? { verify: proof } : {}) })),
+    );
     if (!res) return;
     if (res.ok) {
       setResp(res.value);
@@ -150,7 +155,7 @@ function SettingsForm({ initial }: { initial: SettingsResponse }) {
 
   /** Closes the risk dialog and returns focus to the switch it was opened from. */
   function closeRisk() {
-    const id = risk === 'bind_host' ? 'set-bind' : risk === 'approval_mode' ? 'set-unattended-on' : 'set-ask';
+    const id = risk === 'bind_host' ? 'set-bind' : risk === 'approval_mode' ? 'set-unattended-on' : risk === 'update_policy' ? 'set-update-auto' : 'set-ask';
     setRisk(null);
     setTimeout(() => document.getElementById(id)?.focus(), 0);
   }
@@ -181,6 +186,7 @@ function SettingsForm({ initial }: { initial: SettingsResponse }) {
         {note && <Notice tone={note.tone}>{note.text}</Notice>}
         {failure && <ErrorNotice error={failure} />}
         {byAgent && <Notice tone="error">{t('settings.byAgentNotice')}</Notice>}
+        {status?.verification?.mode === 'unavailable' && <Notice tone="warning">{t('settings.verifyUnavailable')}</Notice>}
 
         <Card>
           <CardHeader>
@@ -381,7 +387,11 @@ function SettingsForm({ initial }: { initial: SettingsResponse }) {
               <CardDescription>{t('settings.updates.description')}</CardDescription>
             </CardHeader>
             <CardContent>
-              <UpdatesPanel policy={s.update_policy ?? 'auto'} policyBusy={toggle.busy} onPolicy={(p) => void patch({ update_policy: p }, t('settings.updates.policySaved'))} />
+              <UpdatesPanel
+                policy={s.update_policy ?? 'notify'}
+                policyBusy={toggle.busy}
+                onPolicy={(p) => (p === 'auto' ? setRisk('update_policy') : void patch({ update_policy: p }, t('settings.updates.policySaved')))}
+              />
             </CardContent>
           </Card>
         )}
@@ -426,16 +436,19 @@ function SettingsForm({ initial }: { initial: SettingsResponse }) {
       <RiskDialog
         kind={risk}
         onCancel={() => closeRisk()}
-        apply={async (code) => {
+        apply={async () => {
           if (!risk) return null;
           const err =
             risk === 'approval_mode'
-              ? await patch({ approval_mode: 'allow_all', allow_all_for: unattendedFor, confirm_code: code }, t('settings.unattended.turnedOn'))
-              : await patch({ [risk]: false, confirm_code: code } as Partial<Settings>);
+              ? await patch({ approval_mode: 'allow_all', allow_all_for: unattendedFor }, t('settings.unattended.turnedOn'))
+              : risk === 'update_policy'
+                ? await patch({ update_policy: 'auto' }, t('settings.updates.policySaved'))
+                : await patch({ [risk]: false } as Partial<Settings>);
           if (!err) closeRisk();
           return err;
         }}
       />
+      {verify.dialog}
 
       <ConfirmDialog
         open={serverConfirm !== null}

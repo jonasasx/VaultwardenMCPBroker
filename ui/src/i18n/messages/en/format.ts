@@ -113,4 +113,6 @@ export default {
   'format.vault.retentionShortened': 'Retention period shortened',
   'format.vault.saveFailed': 'The password could not be remembered on disk',
   'format.vault.other': 'Vault',
+  'format.action.verify': 'Confirmation on the screen of the computer',
+  'format.action.policy': 'Policy of the administrator',
 };

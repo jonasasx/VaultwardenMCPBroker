@@ -17,6 +17,8 @@ import type {
   TwoFactorProvider,
   UnlockResponse,
   UpdateInfo,
+  VerifyChallenge,
+  VerifyProof,
 } from './types';
 
 /** A request error. `message` is the text for the user: from the daemon (already in its language) or ours for a lost connection. */
@@ -29,6 +31,8 @@ export class ApiError extends Error {
     readonly retryAfter: number | null = null,
     /** "POST /unlock": for the details given to support (no request bodies and no values). */
     readonly request: string | null = null,
+    /** A refused verification that a code answers: what the page sends back with the repeated request. */
+    readonly verify: VerifyChallenge | null = null,
   ) {
     super(message);
   }
@@ -41,7 +45,10 @@ export const msgUnauthorized = (): string => t('errors.unauthorized');
 export const msgBadToken = (): string => t('errors.badToken');
 export const msgGeneric = (): string => t('errors.generic');
 
-type ErrorBody = { error?: { code?: string; message?: string; field?: string | null } };
+type ErrorBody = { error?: { code?: string; message?: string; field?: string | null; verify?: Partial<VerifyChallenge> } };
+
+/** A request that waits for the person to answer the question of the operating system (up to 75 s in the daemon). */
+const VERIFY_TIMEOUT = 90_000;
 
 export const http = axios.create({ baseURL: '/api', timeout: 20_000 });
 
@@ -92,6 +99,7 @@ http.interceptors.response.use(
         e?.field ?? null,
         Number.isFinite(retryHeader) && retryHeader > 0 ? retryHeader : null,
         request,
+        e?.verify?.id ? { id: e.verify.id, mode: 'challenge', left: e.verify.left } : null,
       ),
     );
   },
@@ -119,14 +127,13 @@ export const api = {
   checkServer: (server: string) => http.post<ServerCheck>('/server/check', { server }).then((r) => r.data),
   status: () => http.get<Status>('/status').then((r) => r.data),
   unlock: (body: UnlockRequest) => http.post<UnlockResponse>('/unlock', body).then((r) => r.data),
-  /** A one-time code for weakening the protection (shown in the confirmation dialog). */
-  settingsConfirm: () => http.post<{ code: string; expires_in: number }>('/settings/confirm', {}).then((r) => r.data),
   sendEmailCode: () => http.post<{ result: string }>('/unlock/email', {}).then((r) => r.data),
   lock: () => http.post<{ result: string; status: Status }>('/lock', {}).then((r) => r.data),
   setRetention: (days: number) => http.put<{ result: string; status: Status }>('/retention', { days }).then((r) => r.data),
   approvals: () => http.get<{ approvals: Approval[] }>('/approvals').then((r) => r.data.approvals),
-  decide: (id: string, decision: DecisionChoice) =>
-    http.post<{ result: string }>(`/approvals/${encodeURIComponent(id)}`, { decision }).then((r) => r.data),
+  /** An answer that lets an agent in waits for the person's verification when the machine can ask for one. */
+  decide: (id: string, decision: DecisionChoice, verify?: VerifyProof) =>
+    http.post<{ result: string }>(`/approvals/${encodeURIComponent(id)}`, verify ? { decision, verify } : { decision }, { timeout: VERIFY_TIMEOUT }).then((r) => r.data),
   audit: (opts: { since?: string; limit?: number } = {}) => {
     const q = new URLSearchParams();
     if (opts.since) q.set('since', opts.since);
@@ -135,7 +142,7 @@ export const api = {
     return http.get<{ events: AuditEvent[] }>(`/audit${qs ? `?${qs}` : ''}`).then((r) => r.data.events);
   },
   settings: () => http.get<SettingsResponse>('/settings').then((r) => r.data),
-  saveSettings: (patch: Partial<Settings> & SettingsConfirm) => http.put<SettingsResponse>('/settings', patch).then((r) => r.data),
+  saveSettings: (patch: Partial<Settings> & SettingsConfirm) => http.put<SettingsResponse>('/settings', patch, { timeout: VERIFY_TIMEOUT }).then((r) => r.data),
   update: () => http.get<UpdateInfo>('/update').then((r) => r.data),
   checkUpdate: () => http.post<UpdateInfo>('/update/check', {}).then((r) => r.data),
   applyUpdate: (allowLock: boolean) => http.post<{ result: string; update: UpdateInfo }>('/update/apply', { allow_lock: allowLock }).then((r) => r.data),
