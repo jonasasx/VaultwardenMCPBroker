@@ -33,6 +33,23 @@ export default {
   'settings.protection.idleLabel': 'ล็อกเมื่อไม่มีการใช้งาน',
   'settings.protection.idleHint': 'คลังรหัสผ่านจะล็อกหากเอเจนต์ไม่ได้ใช้รายการใดเลยตลอดเวลาที่เลือก',
   'settings.protection.policyInvalid': 'ไฟล์ข้อจำกัดของผู้ดูแลระบบเสียหาย ตอนนี้ใช้ได้เฉพาะ “จนกว่าฉันจะรีสตาร์ตคอมพิวเตอร์”',
+  'settings.unattended.title': 'โหมดไม่มีผู้ดูแล',
+  'settings.unattended.description': 'สำหรับคอมพิวเตอร์ที่เอเจนต์ทำงานโดยไม่มีใครอยู่หน้าจอ: เอเจนต์ได้รับรหัสผ่านและโทเค็นโดยไม่ถามคุณ',
+  'settings.unattended.stateOff': 'การถามเปิดอยู่: คุณตอบทุกคำขอ',
+  'settings.unattended.stateOn': 'โหมดไม่มีผู้ดูแลเปิดอยู่: เอเจนต์ได้รับข้อมูลลับโดยไม่ถามคุณ',
+  'settings.unattended.endsAt': 'จะสิ้นสุด {time} แล้วการถามจะกลับมาเอง',
+  'settings.unattended.endsNever': 'เปิดอยู่จนกว่าคุณจะปิด',
+  'settings.unattended.risk':
+    'เอเจนต์ทุกตัว และทุกสิ่งที่เอเจนต์อ่าน (หน้าเว็บ ไฟล์ ข้อความ: prompt injection) สามารถดึงข้อมูลลับทั้งหมดในคลังได้ คุณจะเห็นได้ภายหลังจากบันทึกกิจกรรมเท่านั้น สิ่งที่ยังคงอยู่: คลังต้องปลดล็อกอยู่ รายการต้องมีอยู่จริง รายการที่มีที่อยู่จะถูกส่งไปยังที่อยู่เหล่านั้นเท่านั้น และรหัสผ่านยังถูกซ่อนในผลลัพธ์ที่เอเจนต์เห็น',
+  'settings.unattended.durationLabel': 'นานเท่าไร',
+  'settings.unattended.duration.1h': '1 ชั่วโมง',
+  'settings.unattended.duration.24h': '24 ชั่วโมง',
+  'settings.unattended.duration.7d': '7 วัน',
+  'settings.unattended.duration.forever': 'จนกว่าฉันจะปิด',
+  'settings.unattended.turnOn': 'เปิดโหมดไม่มีผู้ดูแล…',
+  'settings.unattended.turnOff': 'เปิดการถามอีกครั้ง',
+  'settings.unattended.turnedOff': 'เปิดการถามอีกครั้งแล้ว',
+  'settings.unattended.turnedOn': 'เปิดโหมดไม่มีผู้ดูแลแล้ว',
 
   'settings.signal.title': 'สัญญาณแจ้งคำขอใหม่',
   'settings.signal.description':

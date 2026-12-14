@@ -57,6 +57,7 @@ export default {
   'format.decision.allow_always_stored': 'allowed earlier ("always")',
   'format.decision.uri_match': 'address matched the item',
   'format.decision.ask_off': 'the question is turned off in settings',
+  'format.decision.allowed_auto': 'allowed without asking (unattended mode)',
   'format.decision.deny': 'denied',
   'format.decision.timeout': 'the user did not respond',
   'format.decision.revoked': 'permission revoked',

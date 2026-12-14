@@ -33,6 +33,24 @@ export default {
   'settings.protection.idleLabel': 'Bloquear por inactividad',
   'settings.protection.idleHint': 'La caja fuerte se bloquea si los agentes no han usado ningún elemento durante el tiempo elegido.',
   'settings.protection.policyInvalid': 'El archivo de restricciones del administrador está dañado. Por ahora solo está disponible «Hasta que reinicie el equipo».',
+  'settings.unattended.title': 'Modo desatendido',
+  'settings.unattended.description':
+    'Para un equipo en el que los agentes trabajan sin nadie delante de la pantalla: los agentes obtienen contraseñas y tokens sin preguntarte.',
+  'settings.unattended.stateOff': 'Las preguntas están activadas: respondes a cada solicitud.',
+  'settings.unattended.stateOn': 'El modo desatendido está activado: los agentes obtienen secretos sin preguntarte.',
+  'settings.unattended.endsAt': 'Termina {time}; después las preguntas vuelven solas.',
+  'settings.unattended.endsNever': 'Sigue activado hasta que lo desactives.',
+  'settings.unattended.risk':
+    'Cualquier agente, y cualquier cosa que un agente lea (una página web, un archivo, un mensaje: inyección de prompts), puede extraer todos los secretos de la caja fuerte. Lo verás solo después, en el registro de actividad. Lo que se mantiene: la caja fuerte debe estar desbloqueada, el elemento debe existir, un elemento con direcciones solo se envía a esas direcciones, y las contraseñas siguen ocultas en la salida que ve el agente.',
+  'settings.unattended.durationLabel': 'Durante cuánto tiempo',
+  'settings.unattended.duration.1h': '1 hora',
+  'settings.unattended.duration.24h': '24 horas',
+  'settings.unattended.duration.7d': '7 días',
+  'settings.unattended.duration.forever': 'Hasta que lo desactive',
+  'settings.unattended.turnOn': 'Activar el modo desatendido…',
+  'settings.unattended.turnOff': 'Volver a activar las preguntas',
+  'settings.unattended.turnedOff': 'Las preguntas vuelven a estar activadas.',
+  'settings.unattended.turnedOn': 'El modo desatendido está activado.',
 
   'settings.signal.title': 'Aviso de nuevas solicitudes',
   'settings.signal.description':

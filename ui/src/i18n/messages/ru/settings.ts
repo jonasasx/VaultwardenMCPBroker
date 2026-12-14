@@ -33,6 +33,24 @@ export default {
   'settings.protection.idleLabel': 'Автоблокировка при бездействии',
   'settings.protection.idleHint': 'Хранилище заблокируется, если агенты не пользовались записями указанное время.',
   'settings.protection.policyInvalid': 'Файл ограничений администратора повреждён, пока доступен только срок «Пока не перезагружу компьютер».',
+  'settings.unattended.title': 'Режим без присмотра',
+  'settings.unattended.description':
+    'Для компьютера, на котором агенты работают без человека у экрана: агенты получают пароли и токены, не спрашивая вас.',
+  'settings.unattended.stateOff': 'Вопросы включены: вы отвечаете на каждый запрос.',
+  'settings.unattended.stateOn': 'Режим без присмотра включён: агенты получают секреты, не спрашивая вас.',
+  'settings.unattended.endsAt': 'Он закончится {time}, после этого вопросы вернутся сами.',
+  'settings.unattended.endsNever': 'Он будет включён, пока вы его не выключите.',
+  'settings.unattended.risk':
+    'Любой агент и всё, что агент читает (веб-страница, файл, сообщение: prompt injection), может забрать все секреты, которые есть в хранилище. Вы узнаете об этом только из журнала. Остаётся в силе: хранилище должно быть разблокировано, запись должна существовать, запись с адресами уходит только на эти адреса, а пароли по-прежнему скрыты из вывода, который видит агент.',
+  'settings.unattended.durationLabel': 'На какой срок',
+  'settings.unattended.duration.1h': '1 час',
+  'settings.unattended.duration.24h': '24 часа',
+  'settings.unattended.duration.7d': '7 дней',
+  'settings.unattended.duration.forever': 'Пока я не выключу',
+  'settings.unattended.turnOn': 'Включить режим без присмотра…',
+  'settings.unattended.turnOff': 'Вернуть вопросы',
+  'settings.unattended.turnedOff': 'Вопросы снова включены.',
+  'settings.unattended.turnedOn': 'Режим без присмотра включён.',
 
   'settings.signal.title': 'Сигнал о новых запросах',
   'settings.signal.description':

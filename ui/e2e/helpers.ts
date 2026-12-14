@@ -82,9 +82,12 @@ export const PRODUCT_NAME = 'Vaultwarden MCP Broker';
 export const KEY_SENTENCE =
   'The broker does not store the password. It remembers an encrypted access key in the protected storage of Windows. While the key is valid, your agents can use passwords without entering them again. The shorter the period, the safer.';
 
+const UNATTENDED_PHRASES = ['agents get secrets without asking you', 'every secret the vault holds', 'any password, token or key from the vault'];
+
 export async function expectVocabulary(page: Page, where: string) {
   // the product name contains "MCP": it is allowed as a name, not as a term
-  const text = (await visibleText(page)).split(KEY_SENTENCE).join('').split(PRODUCT_NAME).join('');
+  // the texts of the unattended mode name "secrets" and a "token or key": the person who turns it on has to read what is at stake
+  const text = UNATTENDED_PHRASES.reduce((t, p) => t.split(p).join(''), (await visibleText(page)).split(KEY_SENTENCE).join('').split(PRODUCT_NAME).join(''));
   const bad = text.match(FORBIDDEN) ?? text.match(/(^|[^a-z])key\b/i);
   expect(bad?.[0] ?? null, `forbidden word on "${where}"`).toBeNull();
 }

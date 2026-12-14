@@ -11,7 +11,7 @@ import { Button } from './ui/button';
 import { Dialog, DialogBody, DialogHeader, DialogPopup, DialogTitle } from './ui/dialog';
 import { Input } from './ui/input';
 
-export type RiskKey = 'ask_on_first_use' | 'bind_host';
+export type RiskKey = 'ask_on_first_use' | 'bind_host' | 'approval_mode';
 
 /** The dictionary keys of the texts of each risky switch. */
 export const RISK_KEYS = {
@@ -19,13 +19,21 @@ export const RISK_KEYS = {
     title: 'common.risk.askOnFirstUse.title',
     text: 'common.risk.askOnFirstUse.text',
     confirm: 'common.risk.askOnFirstUse.confirm',
+    keep: 'common.risk.keep',
   },
   bind_host: {
     title: 'common.risk.bindHost.title',
     text: 'common.risk.bindHost.text',
     confirm: 'common.risk.bindHost.confirm',
+    keep: 'common.risk.keep',
   },
-} as const satisfies Record<RiskKey, Record<'title' | 'text' | 'confirm', MessageKey>>;
+  approval_mode: {
+    title: 'common.risk.unattended.title',
+    text: 'common.risk.unattended.text',
+    confirm: 'common.risk.unattended.confirm',
+    keep: 'common.risk.unattended.keep',
+  },
+} as const satisfies Record<RiskKey, Record<'title' | 'text' | 'confirm' | 'keep', MessageKey>>;
 
 /** "482917" -> "482 917": the code is easier to read and to type. */
 export function spacedCode(code: string): string {
@@ -129,7 +137,7 @@ export function RiskDialog({
           {error && <ErrorNotice error={error} compact />}
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
             <Button variant="outline" onClick={onCancel} disabled={busy} autoFocus>
-              {t('common.risk.keep')}
+              {info ? t(info.keep) : ''}
             </Button>
             <Button variant="outline" className={DANGER_BUTTON} onClick={() => void confirm()} disabled={busy || !match || refused !== null}>
               {busy && <Loader2 className="size-4 animate-spin" aria-hidden />}

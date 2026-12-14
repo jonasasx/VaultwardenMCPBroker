@@ -59,6 +59,7 @@ export default {
   'format.decision.allow_always_stored': 'früher erlaubt („immer“)',
   'format.decision.uri_match': 'Adresse stimmte mit dem Eintrag überein',
   'format.decision.ask_off': 'die Nachfrage ist in den Einstellungen ausgeschaltet',
+  'format.decision.allowed_auto': 'ohne Nachfrage erlaubt (unbeaufsichtigter Modus)',
   'format.decision.deny': 'abgelehnt',
   'format.decision.timeout': 'der Benutzer hat nicht geantwortet',
   'format.decision.revoked': 'Berechtigung widerrufen',

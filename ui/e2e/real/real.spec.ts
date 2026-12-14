@@ -115,6 +115,8 @@ test('first-run wizard: one form, address check, password with 2FA and a 14-day 
   await expect(page.getByTestId('agents-found')).toBeVisible();
   await expect(page.getByText('Soon')).toHaveCount(0);
   await expect(page.getByTestId('wizard-check')).toContainText('Check that everything works');
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await expect(page.getByRole('radio', { name: 'Ask me for every request' })).toHaveAttribute('aria-checked', 'true');
   await page.getByRole('button', { name: 'Go to the home page' }).click();
   await expect(page.getByRole('heading', { name: /Vault unlocked until/ })).toBeVisible();
   await expect(page.getByText(/Done: the vault is unlocked until/)).toBeVisible();

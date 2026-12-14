@@ -31,6 +31,24 @@ export default {
   'settings.protection.idleLabel': 'Lock when idle',
   'settings.protection.idleHint': 'The vault locks if agents have not used any items for the chosen time.',
   'settings.protection.policyInvalid': 'The administrator restrictions file is damaged. For now only "Until I restart the computer" is available.',
+  'settings.unattended.title': 'Unattended mode',
+  'settings.unattended.description':
+    'For a computer that runs agents with nobody at the screen: agents get passwords and tokens without asking you.',
+  'settings.unattended.stateOff': 'Questions are on: you answer every request.',
+  'settings.unattended.stateOn': 'Unattended mode is on: agents get secrets without asking you.',
+  'settings.unattended.endsAt': 'It ends {time}; then questions come back by themselves.',
+  'settings.unattended.endsNever': 'It stays on until you turn it off.',
+  'settings.unattended.risk':
+    'Any agent, and anything an agent reads (a web page, a file, a message: prompt injection), can pull every secret the vault holds. You will see it only in the activity log afterwards. What stays: the vault must be unlocked, an item must exist, an item that has addresses goes only to those addresses, and passwords are still hidden from the output the agent sees.',
+  'settings.unattended.durationLabel': 'For how long',
+  'settings.unattended.duration.1h': '1 hour',
+  'settings.unattended.duration.24h': '24 hours',
+  'settings.unattended.duration.7d': '7 days',
+  'settings.unattended.duration.forever': 'Until I turn it off',
+  'settings.unattended.turnOn': 'Turn on unattended mode…',
+  'settings.unattended.turnOff': 'Turn questions back on',
+  'settings.unattended.turnedOff': 'Questions are back on.',
+  'settings.unattended.turnedOn': 'Unattended mode is on.',
 
   'settings.signal.title': 'Signal for new requests',
   'settings.signal.description':

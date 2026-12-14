@@ -6,6 +6,7 @@ export default {
   'wizard.stepsLabel': 'Étapes de la configuration',
   'wizard.step.vault': 'Coffre et mot de passe',
   'wizard.step.agents': 'Agents',
+  'wizard.step.requests': 'Demandes',
   'wizard.stepAnnounce': 'Étape {step} sur {total} : {name}',
 
   'wizard.vault.title': 'Se connecter au coffre de mots de passe',
@@ -16,10 +17,23 @@ export default {
   'wizard.agents.text': 'Les agents que le broker a trouvés sur cet ordinateur. Un agent connecté peut utiliser les éléments du coffre par l’intermédiaire du broker.',
   'wizard.agents.unlockedDefault': 'Le coffre est déverrouillé.',
   'wizard.agents.noValues': 'Les mots de passe ne sont jamais montrés aux agents : le broker les saisit lui-même.',
+  'wizard.next': 'Continuer',
 
   'wizard.check.title': 'Vérifier que tout fonctionne',
   'wizard.check.restart': 'Redémarrez l’agent : fermez-le puis rouvrez-le. Tant qu’il n’est pas redémarré, il ne connaît pas le broker.',
   'wizard.check.ask': 'Demandez à l’agent de faire quelque chose avec un mot de passe du coffre, par exemple : « Ouvre le site et connecte-toi avec mon élément du coffre. »',
   'wizard.check.approve': 'Une demande apparaîtra ici, sur la page d’accueil. Vérifiez ce que l’agent veut faire exactement et cliquez sur « Autoriser une fois ».',
+  'wizard.requests.title': 'Comment traiter les demandes ?',
+  'wizard.requests.text':
+    'Quand un agent veut utiliser un mot de passe du coffre, le broker peut vous demander à chaque fois ou tout laisser passer sans demander.',
+  'wizard.requests.defaultNotice':
+    'Le mode sans surveillance est présélectionné. Choisissez « Me demander pour chaque demande » si vous voulez répondre vous-même aux demandes.',
+  'wizard.requests.group': 'Traitement des demandes',
+  'wizard.requests.ask': 'Me demander pour chaque demande',
+  'wizard.requests.askHint':
+    'Vous voyez ce que l’agent veut faire exactement et vous répondez : autoriser une fois, toujours (pour un site) ou refuser. Vous pourrez le modifier plus tard dans les paramètres.',
+  'wizard.requests.never': 'Ne jamais me demander',
+  'wizard.requests.neverHint':
+    'Mode sans surveillance : les agents obtiennent les secrets sans vous demander. Pour un ordinateur où des agents travaillent sans personne devant l’écran. Vous pouvez réactiver les questions à tout moment.',
   'wizard.done': 'Aller à l’accueil',
 } satisfies Dict;

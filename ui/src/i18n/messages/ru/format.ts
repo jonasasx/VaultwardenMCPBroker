@@ -59,6 +59,7 @@ export default {
   'format.decision.allow_always_stored': 'разрешено ранее («всегда»)',
   'format.decision.uri_match': 'адрес совпал с записью',
   'format.decision.ask_off': 'вопрос отключён в настройках',
+  'format.decision.allowed_auto': 'разрешено без вопроса (режим без присмотра)',
   'format.decision.deny': 'запрещено',
   'format.decision.timeout': 'пользователь не ответил',
   'format.decision.revoked': 'разрешение отозвано',

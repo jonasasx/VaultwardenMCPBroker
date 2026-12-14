@@ -1,4 +1,8 @@
 import { useState } from 'react';
+import { RadioGroup } from '@/components/RadioGroup';
+import { RiskDialog } from '@/components/RiskDialog';
+import { api, type ApiError } from '@/lib/api';
+import type { AllowAllFor } from '@/lib/types';
 import { useNavigate } from 'react-router-dom';
 import { Check } from 'lucide-react';
 import { AgentsPanel } from '@/components/AgentsPanel';
@@ -12,7 +16,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { useStatus } from '@/lib/StatusContext';
 import { cn } from '@/lib/utils';
 
-const STEPS: MessageKey[] = ['wizard.step.vault', 'wizard.step.agents'];
+const STEPS: MessageKey[] = ['wizard.step.vault', 'wizard.step.agents', 'wizard.step.requests'];
 
 /** The first-run wizard: the vault and the password in one form, then connecting the agents and a check. */
 export default function WizardPage() {
@@ -74,7 +78,8 @@ export default function WizardPage() {
               />
             </div>
           )}
-          {step === 2 && <AgentsStep onDone={() => nav('/', { replace: true })} />}
+          {step === 2 && <AgentsStep onDone={() => setStep(3)} />}
+          {step === 3 && <RequestsStep onDone={() => nav('/', { replace: true })} />}
         </CardContent>
       </Card>
     </main>
@@ -107,10 +112,70 @@ function AgentsStep({ onDone }: { onDone: () => void }) {
         </ol>
       </section>
       <div>
-        <Button onClick={onDone} className="sm:min-w-44">
+        <Button onClick={onDone} className="sm:min-w-44" data-testid="wizard-next">
+          {t('wizard.next')}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * How requests are handled: ask for every one (the default of the product) or never ask (the unattended mode). "Never ask" is a
+ * weakening of the protection, so it goes through the same risk dialog and code as in the settings.
+ */
+function RequestsStep({ onDone }: { onDone: () => void }) {
+  const t = useT();
+  const { status, refresh } = useStatus();
+  const [choice, setChoice] = useState<'ask' | 'never'>(status?.approval_default === 'allow_all' ? 'never' : 'ask');
+  const [howLong, setHowLong] = useState<AllowAllFor>('1h');
+  const [risk, setRisk] = useState(false);
+  const options = [
+    { value: 'ask' as const, label: t('wizard.requests.ask') },
+    { value: 'never' as const, label: t('wizard.requests.never') },
+  ];
+  const durations = (['1h', '24h', '7d', 'forever'] as const).map((v) => ({ value: v, label: t(`settings.unattended.duration.${v}` as const) }));
+
+  async function apply(code: string): Promise<ApiError | null> {
+    try {
+      await api.saveSettings({ approval_mode: 'allow_all', allow_all_for: howLong, confirm_code: code });
+    } catch (e) {
+      return e as ApiError;
+    }
+    await refresh();
+    setRisk(false);
+    onDone();
+    return null;
+  }
+
+  return (
+    <div className="flex flex-col gap-4" data-testid="wizard-step-3">
+      <div>
+        <h2 className="text-lg font-semibold">{t('wizard.requests.title')}</h2>
+        <p className="mt-1 text-sm text-muted-foreground">{t('wizard.requests.text')}</p>
+      </div>
+      {status?.approval_default === 'allow_all' && <Notice tone="warning">{t('wizard.requests.defaultNotice')}</Notice>}
+      <RadioGroup options={options} value={choice} onChange={setChoice} ariaLabel={t('wizard.requests.group')} />
+      {choice === 'ask' ? (
+        <p className="text-sm text-muted-foreground" data-testid="wizard-ask-hint">
+          {t('wizard.requests.askHint')}
+        </p>
+      ) : (
+        <div className="flex flex-col gap-3" data-testid="wizard-never">
+          <p className="text-sm text-muted-foreground">{t('wizard.requests.neverHint')}</p>
+          <Notice tone="warning">{t('settings.unattended.risk')}</Notice>
+          <div className="flex flex-col gap-2">
+            <span className="text-sm font-medium">{t('settings.unattended.durationLabel')}</span>
+            <RadioGroup options={durations} value={howLong} onChange={setHowLong} ariaLabel={t('settings.unattended.durationLabel')} />
+          </div>
+        </div>
+      )}
+      <div>
+        <Button onClick={() => (choice === 'ask' ? onDone() : setRisk(true))} className="sm:min-w-44">
           {t('wizard.done')}
         </Button>
       </div>
+      <RiskDialog kind={risk ? 'approval_mode' : null} onCancel={() => setRisk(false)} apply={apply} />
     </div>
   );
 }

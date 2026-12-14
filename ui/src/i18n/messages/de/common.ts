@@ -19,6 +19,11 @@ export default {
   'common.risk.bindHost.text':
     'Derzeit gibt der Broker das Passwort nur an eine Netzwerkanfrage für die im Eintrag angegebene Website weiter. Wenn Sie die Bindung ausschalten, kann ein Agent das Passwort aus dem Eintrag an jede beliebige Adresse senden, auch an eine fremde. Schalten Sie sie nur aus, wenn Sie wissen, wofür Sie das brauchen.',
   'common.risk.bindHost.confirm': 'Trotzdem ausschalten',
+  'common.risk.unattended.title': 'Unbeaufsichtigten Modus einschalten?',
+  'common.risk.unattended.text':
+    'Agenten erhalten jedes Passwort, jeden Token und jeden Schlüssel aus dem Tresor, ohne Sie zu fragen, und Anfragen erscheinen nicht mehr. Ein Agent oder jeder, der einem Agenten Text unterschieben kann (Webseite, Datei, Nachricht: Prompt Injection), kann alle Geheimnisse im Tresor abrufen. Sie sehen das erst danach im Aktivitätsprotokoll. Die Adressprüfung bei Einträgen mit Adresse bleibt aktiv. Schalten Sie den Modus nur an einem Rechner ein, an dem niemand am Bildschirm sitzt, um Anfragen zu beantworten.',
+  'common.risk.unattended.confirm': 'Unbeaufsichtigten Modus einschalten',
+  'common.risk.unattended.keep': 'Weiter fragen',
   'common.risk.explain': 'Geben Sie zur Bestätigung, dass Sie es sind, den unten angezeigten Code ein. Der Code ist 2 Minuten gültig.',
   'common.risk.stale': 'Der vorherige Code ist abgelaufen oder wurde falsch eingegeben. Es wird ein neuer angezeigt.',
   'common.risk.codeLabel': 'Bestätigungscode',

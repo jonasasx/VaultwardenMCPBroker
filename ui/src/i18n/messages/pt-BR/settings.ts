@@ -33,6 +33,24 @@ export default {
   'settings.protection.idleLabel': 'Bloquear por inatividade',
   'settings.protection.idleHint': 'O cofre é bloqueado se os agentes não usarem nenhum item durante o tempo escolhido.',
   'settings.protection.policyInvalid': 'O arquivo de restrições do administrador está danificado. Por enquanto, só está disponível “Até eu reiniciar o computador”.',
+  'settings.unattended.title': 'Modo sem supervisão',
+  'settings.unattended.description':
+    'Para um computador em que os agentes trabalham sem ninguém diante da tela: os agentes recebem senhas e tokens sem perguntar a você.',
+  'settings.unattended.stateOff': 'As perguntas estão ativadas: você responde a cada solicitação.',
+  'settings.unattended.stateOn': 'O modo sem supervisão está ativado: os agentes recebem segredos sem perguntar a você.',
+  'settings.unattended.endsAt': 'Termina {time}; depois as perguntas voltam sozinhas.',
+  'settings.unattended.endsNever': 'Continua ativado até você desativá-lo.',
+  'settings.unattended.risk':
+    'Qualquer agente, e qualquer coisa que um agente leia (uma página da web, um arquivo, uma mensagem: injeção de prompt), pode extrair todos os segredos do cofre. Você só verá isso depois, no registro de atividades. O que continua valendo: o cofre precisa estar desbloqueado, o item precisa existir, um item que tem endereços só é enviado a esses endereços, e as senhas continuam ocultas na saída que o agente vê.',
+  'settings.unattended.durationLabel': 'Por quanto tempo',
+  'settings.unattended.duration.1h': '1 hora',
+  'settings.unattended.duration.24h': '24 horas',
+  'settings.unattended.duration.7d': '7 dias',
+  'settings.unattended.duration.forever': 'Até eu desativar',
+  'settings.unattended.turnOn': 'Ativar o modo sem supervisão…',
+  'settings.unattended.turnOff': 'Reativar as perguntas',
+  'settings.unattended.turnedOff': 'As perguntas estão ativadas de novo.',
+  'settings.unattended.turnedOn': 'O modo sem supervisão está ativado.',
 
   'settings.signal.title': 'Sinal para novas solicitações',
   'settings.signal.description':

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { CODE, expectVocabulary, mockState, openWindow, PASSWORD, scenario, watchConsole } from './helpers';
+import { CODE, CONFIRM_CODE, expectVocabulary, mockState, openWindow, PASSWORD, scenario, watchConsole } from './helpers';
 
 const FIRST_RUN = { locked: true, configured: false, server: '', email: '', lock_reason: 'not_unlocked' };
 
@@ -11,8 +11,8 @@ test('wizard: vault and password in one form, address check before the password,
   await expect(page.getByRole('heading', { name: 'Connect the broker', level: 1 })).toBeVisible();
   await expect(page).toHaveURL(/\/setup$/);
   expect(await page.evaluate(() => location.hash)).toBe('');
-  // two steps, not three
-  await expect(page.getByRole('list', { name: 'Setup steps' }).getByRole('listitem')).toHaveText(['1. Vault and password', '2. Agents']);
+  // the vault and the password in one step, then the agents, then how requests are handled
+  await expect(page.getByRole('list', { name: 'Setup steps' }).getByRole('listitem')).toHaveText(['1. Vault and password', '2. Agents', '3. Requests']);
   await expect(page.getByRole('heading', { name: 'Sign in to the password vault' })).toBeVisible();
 
   // field errors in one form
@@ -64,9 +64,44 @@ test('wizard: vault and password in one form, address check before the password,
   expect(st.calls.find((c) => c.path === '/api/unlock')?.body).toMatchObject({ server: 'https://vault.example.com', email: 'user@example.com', retention_days: 14 });
   await expectVocabulary(page, 'wizard, step 2');
 
+  // step 3: how requests are handled; "Ask me" is preselected and nothing is sent for it
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await expect(page.getByTestId('wizard-step-3')).toContainText('How should requests be handled?');
+  await expect(page.getByRole('radio', { name: 'Ask me for every request' })).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByRole('radio', { name: 'Never ask me' })).toHaveAttribute('aria-checked', 'false');
+  await expectVocabulary(page, 'wizard, step 3');
   await page.getByRole('button', { name: 'Go to the home page' }).click();
   await expect(page.getByRole('heading', { name: /Vault unlocked until/ })).toBeVisible();
+  expect((await mockState(request)).settings).toMatchObject({ approval_mode: 'ask' });
   expect(bad).toEqual([]);
+});
+
+test('wizard: "Never ask me" shows the risk, takes a duration and the code, and turns the unattended mode on', async ({ page, request }) => {
+  await scenario(request, { locked: false, configured: true });
+  await openWindow(page, '', '/setup');
+  await expect(page.getByTestId('wizard-step-2')).toBeVisible();
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await page.getByRole('radio', { name: 'Never ask me' }).click();
+  const never = page.getByTestId('wizard-never');
+  await expect(never).toContainText('prompt injection');
+  await never.getByRole('radio', { name: '7 days' }).click();
+  await page.getByRole('button', { name: 'Go to the home page' }).click();
+  const dlg = page.getByRole('dialog');
+  await expect(dlg).toContainText('Turn on unattended mode?');
+  await dlg.getByLabel('Enter the code').fill(CONFIRM_CODE);
+  await dlg.getByRole('button', { name: 'Turn on unattended mode' }).click();
+  await expect(page.getByTestId('unattended-banner')).toBeVisible();
+  const st = await mockState(request);
+  expect(st.settings).toMatchObject({ approval_mode: 'allow_all' });
+  expect(st.calls.find((c) => c.method === 'PUT' && c.body.approval_mode === 'allow_all')?.body).toMatchObject({ allow_all_for: '7d', confirm_code: CONFIRM_CODE });
+});
+
+test('wizard: when the product default is unattended, the step preselects it and says so', async ({ page, request }) => {
+  await scenario(request, { locked: false, configured: true, approvalDefault: 'allow_all' });
+  await openWindow(page, '', '/setup');
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await expect(page.getByRole('radio', { name: 'Never ask me' })).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByTestId('wizard-step-3')).toContainText('Unattended mode is preselected');
 });
 
 test('wizard: the address is prefilled from the administrator policy, the "Where do I find it?" hint', async ({ page, request }) => {

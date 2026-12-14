@@ -59,6 +59,7 @@ export default {
   'format.decision.allow_always_stored': 'permitido antes (“sempre”)',
   'format.decision.uri_match': 'o endereço coincidiu com o do item',
   'format.decision.ask_off': 'a pergunta está desativada nas configurações',
+  'format.decision.allowed_auto': 'permitido sem perguntar (modo sem supervisão)',
   'format.decision.deny': 'negado',
   'format.decision.timeout': 'o usuário não respondeu',
   'format.decision.revoked': 'permissão revogada',

@@ -33,6 +33,24 @@ export default {
   'settings.protection.idleLabel': 'Verrouiller en cas d’inactivité',
   'settings.protection.idleHint': 'Le coffre se verrouille si aucun agent n’a utilisé d’élément pendant la durée choisie.',
   'settings.protection.policyInvalid': 'Le fichier des restrictions de l’administrateur est endommagé. Pour l’instant, seule l’option « Jusqu’au redémarrage de l’ordinateur » est disponible.',
+  'settings.unattended.title': 'Mode sans surveillance',
+  'settings.unattended.description':
+    'Pour un ordinateur où des agents travaillent sans personne devant l’écran : les agents obtiennent mots de passe et jetons sans vous demander.',
+  'settings.unattended.stateOff': 'Les questions sont activées : vous répondez à chaque demande.',
+  'settings.unattended.stateOn': 'Le mode sans surveillance est activé : les agents obtiennent les secrets sans vous demander.',
+  'settings.unattended.endsAt': 'Il prend fin {time} ; les questions reviennent ensuite d’elles-mêmes.',
+  'settings.unattended.endsNever': 'Il reste activé jusqu’à ce que vous le désactiviez.',
+  'settings.unattended.risk':
+    'Tout agent, et tout ce qu’un agent lit (page web, fichier, message : injection de prompt), peut récupérer tous les secrets du coffre. Vous ne le verrez qu’ensuite dans le journal d’activité. Ce qui reste en place : le coffre doit être déverrouillé, l’élément doit exister, un élément qui a des adresses n’est envoyé qu’à ces adresses, et les mots de passe restent masqués dans la sortie que voit l’agent.',
+  'settings.unattended.durationLabel': 'Pendant combien de temps',
+  'settings.unattended.duration.1h': '1 heure',
+  'settings.unattended.duration.24h': '24 heures',
+  'settings.unattended.duration.7d': '7 jours',
+  'settings.unattended.duration.forever': 'Jusqu’à ce que je le désactive',
+  'settings.unattended.turnOn': 'Activer le mode sans surveillance…',
+  'settings.unattended.turnOff': 'Réactiver les questions',
+  'settings.unattended.turnedOff': 'Les questions sont réactivées.',
+  'settings.unattended.turnedOn': 'Le mode sans surveillance est activé.',
 
   'settings.signal.title': 'Signal pour les nouvelles demandes',
   'settings.signal.description':

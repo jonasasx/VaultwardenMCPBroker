@@ -33,6 +33,23 @@ export default {
   'settings.protection.idleLabel': '사용하지 않으면 잠금',
   'settings.protection.idleHint': '선택한 시간 동안 에이전트가 항목을 사용하지 않으면 보관함이 잠깁니다.',
   'settings.protection.policyInvalid': '관리자 제한 파일이 손상되었습니다. 당분간 "컴퓨터를 다시 시작할 때까지"만 선택할 수 있습니다.',
+  'settings.unattended.title': '무인 모드',
+  'settings.unattended.description': '화면 앞에 아무도 없이 에이전트가 실행되는 컴퓨터용입니다. 에이전트가 묻지 않고 비밀번호와 토큰을 가져갑니다.',
+  'settings.unattended.stateOff': '질문이 켜져 있습니다. 모든 요청에 직접 답합니다.',
+  'settings.unattended.stateOn': '무인 모드가 켜져 있습니다. 에이전트가 묻지 않고 비밀을 가져갑니다.',
+  'settings.unattended.endsAt': '{time}에 끝나며, 그 후에는 질문이 저절로 돌아옵니다.',
+  'settings.unattended.endsNever': '끌 때까지 계속 켜져 있습니다.',
+  'settings.unattended.risk':
+    '모든 에이전트와 에이전트가 읽는 모든 것(웹 페이지, 파일, 메시지를 통한 프롬프트 인젝션)이 보관함에 있는 모든 비밀을 꺼낼 수 있습니다. 나중에 활동 기록에서만 확인할 수 있습니다. 그대로 유지되는 것: 보관함이 잠금 해제되어 있어야 하고, 항목이 존재해야 하며, 주소가 있는 항목은 그 주소로만 전달되고, 비밀번호는 에이전트가 보는 출력에서 계속 가려집니다.',
+  'settings.unattended.durationLabel': '기간',
+  'settings.unattended.duration.1h': '1시간',
+  'settings.unattended.duration.24h': '24시간',
+  'settings.unattended.duration.7d': '7일',
+  'settings.unattended.duration.forever': '내가 끌 때까지',
+  'settings.unattended.turnOn': '무인 모드 켜기…',
+  'settings.unattended.turnOff': '질문 다시 켜기',
+  'settings.unattended.turnedOff': '질문이 다시 켜졌습니다.',
+  'settings.unattended.turnedOn': '무인 모드가 켜졌습니다.',
 
   'settings.signal.title': '새 요청 알림',
   'settings.signal.description':

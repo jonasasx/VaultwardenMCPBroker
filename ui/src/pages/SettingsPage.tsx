@@ -6,12 +6,14 @@ import { WrapPanel } from '@/components/WrapPanel';
 import { UpdatesPanel } from '@/components/UpdatesPanel';
 import { ChoiceSelect } from '@/components/ChoiceSelect';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { DANGER_BUTTON } from '@/components/danger';
 import { ErrorNotice } from '@/components/ErrorNotice';
 import { Cmd, ExpertBlock } from '@/components/ExpertBlock';
 import { describedBy, Field } from '@/components/Field';
 import { Hint } from '@/components/Hint';
 import PageContainer from '@/components/PageContainer';
 import { RiskDialog, type RiskKey } from '@/components/RiskDialog';
+import { RadioGroup } from '@/components/RadioGroup';
 import { PageSkeleton } from '@/components/Skeleton';
 import { ErrorState, Notice } from '@/components/StateViews';
 import { Button } from '@/components/ui/button';
@@ -25,7 +27,8 @@ import { askNotificationPermission, loadPrefs, notificationState, savePrefs, typ
 import { normalizeServer, validateEmail, validateServer } from '@/lib/settingsForm';
 import { useStatus } from '@/lib/StatusContext';
 import { agentName, IDLE_CHOICES, idleLabel, retentionHelp, retentionLabel, retentionRisk } from '@/lib/texts';
-import type { Settings, SettingsResponse } from '@/lib/types';
+import { formatDateTime } from '@/lib/format';
+import type { AllowAllFor, Settings, SettingsConfirm, SettingsResponse } from '@/lib/types';
 
 export default function SettingsPage() {
   const t = useT();
@@ -67,6 +70,7 @@ function SettingsForm({ initial }: { initial: SettingsResponse }) {
   const [note, setNote] = useState<{ tone: 'info' | 'error'; text: string } | null>(null);
   const [failure, setFailure] = useState<ApiError | null>(null);
   const [risk, setRisk] = useState<RiskKey | null>(null);
+  const [unattendedFor, setUnattendedFor] = useState<AllowAllFor>('1h');
   const [serverConfirm, setServerConfirm] = useState<string | null>(null);
   const [prefs, setPrefs] = useState<SignalPrefs>(loadPrefs);
   const [permNote, setPermNote] = useState<string | null>(null);
@@ -79,13 +83,20 @@ function SettingsForm({ initial }: { initial: SettingsResponse }) {
     setEmail(resp.settings.email);
   }, [resp.settings.server, resp.settings.email]);
 
+  const approval = status?.approval ?? resp.approval;
+  const unattended = approval?.mode === 'allow_all';
+  const unattendedOptions = useMemo(
+    () =>
+      (['1h', '24h', '7d', 'forever'] as const).map((v) => ({ value: v, label: t(`settings.unattended.duration.${v}` as const) })),
+    [t],
+  );
   const retentionOptions = useMemo(() => resp.policy.choices.map((d) => ({ value: String(d), label: retentionLabel(d, true) })), [resp.policy.choices]);
   const idleOptions = useMemo(() => {
     const list = IDLE_CHOICES.includes(s.idle_lock_minutes) ? IDLE_CHOICES : [...IDLE_CHOICES, s.idle_lock_minutes].sort((a, b) => a - b);
     return list.map((m) => ({ value: String(m), label: idleLabel(m) }));
   }, [s.idle_lock_minutes]);
 
-  async function patch(p: Partial<Settings>, okText?: string): Promise<ApiError | null> {
+  async function patch(p: Partial<Settings> & SettingsConfirm, okText?: string): Promise<ApiError | null> {
     setNote(null);
     setFailure(null);
     const res = await toggle.run(() => api.saveSettings(p));
@@ -139,7 +150,7 @@ function SettingsForm({ initial }: { initial: SettingsResponse }) {
 
   /** Closes the risk dialog and returns focus to the switch it was opened from. */
   function closeRisk() {
-    const id = risk === 'bind_host' ? 'set-bind' : 'set-ask';
+    const id = risk === 'bind_host' ? 'set-bind' : risk === 'approval_mode' ? 'set-unattended-on' : 'set-ask';
     setRisk(null);
     setTimeout(() => document.getElementById(id)?.focus(), 0);
   }
@@ -263,6 +274,49 @@ function SettingsForm({ initial }: { initial: SettingsResponse }) {
           </CardContent>
         </Card>
 
+        <Card data-testid="unattended-card">
+          <CardHeader>
+            <CardTitle>{t('settings.unattended.title')}</CardTitle>
+            <CardDescription>{t('settings.unattended.description')}</CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-4">
+            <p className="text-sm font-medium" data-testid="unattended-state" data-mode={unattended ? 'allow_all' : 'ask'}>
+              {unattended ? t('settings.unattended.stateOn') : t('settings.unattended.stateOff')}
+            </p>
+            {unattended && (
+              <p className="text-sm text-muted-foreground" data-testid="unattended-ends">
+                {approval?.until ? t('settings.unattended.endsAt', { time: formatDateTime(approval.until) }) : t('settings.unattended.endsNever')}
+              </p>
+            )}
+            <Notice tone="warning">{t('settings.unattended.risk')}</Notice>
+            {unattended ? (
+              <div>
+                <Button
+                  id="set-unattended-off"
+                  variant="outline"
+                  disabled={toggle.busy}
+                  onClick={() => void patch({ approval_mode: 'ask' }, t('settings.unattended.turnedOff'))}
+                >
+                  {toggle.busy && <Loader2 className="size-4 animate-spin" aria-hidden />}
+                  {t('settings.unattended.turnOff')}
+                </Button>
+              </div>
+            ) : (
+              <>
+                <div className="flex flex-col gap-2">
+                  <span className="text-sm font-medium">{t('settings.unattended.durationLabel')}</span>
+                  <RadioGroup options={unattendedOptions} value={unattendedFor} onChange={setUnattendedFor} ariaLabel={t('settings.unattended.durationLabel')} disabled={toggle.busy || byAgent} />
+                </div>
+                <div>
+                  <Button id="set-unattended-on" variant="outline" className={DANGER_BUTTON} disabled={toggle.busy || byAgent} onClick={() => setRisk('approval_mode')}>
+                    {t('settings.unattended.turnOn')}
+                  </Button>
+                </div>
+              </>
+            )}
+          </CardContent>
+        </Card>
+
         <Card>
           <CardHeader>
             <CardTitle>{t('settings.signal.title')}</CardTitle>
@@ -374,7 +428,10 @@ function SettingsForm({ initial }: { initial: SettingsResponse }) {
         onCancel={() => closeRisk()}
         apply={async (code) => {
           if (!risk) return null;
-          const err = await patch({ [risk]: false, confirm_code: code } as Partial<Settings>);
+          const err =
+            risk === 'approval_mode'
+              ? await patch({ approval_mode: 'allow_all', allow_all_for: unattendedFor, confirm_code: code }, t('settings.unattended.turnedOn'))
+              : await patch({ [risk]: false, confirm_code: code } as Partial<Settings>);
           if (!err) closeRisk();
           return err;
         }}

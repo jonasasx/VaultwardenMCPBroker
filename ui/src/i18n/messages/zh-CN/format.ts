@@ -59,6 +59,7 @@ export default {
   'format.decision.allow_always_stored': '此前已允许（“始终”）',
   'format.decision.uri_match': '地址与条目一致',
   'format.decision.ask_off': '已在设置中关闭询问',
+  'format.decision.allowed_auto': '未经询问而允许（无人值守模式）',
   'format.decision.deny': '已拒绝',
   'format.decision.timeout': '用户未回复',
   'format.decision.revoked': '权限已撤销',

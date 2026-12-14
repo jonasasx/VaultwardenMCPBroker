@@ -42,7 +42,7 @@ function defaults() {
     ],
     capabilities: undefined,
     policy: { max_retention_days: 30, choices: [0, 1, 3, 7, 14, 30], invalid: false, default_server: '' },
-    settings: { retention_days: 7, ask_on_first_use: true, bind_host: true, idle_lock_minutes: 0, update_policy: 'auto', language: 'auto' },
+    settings: { retention_days: 7, ask_on_first_use: true, bind_host: true, idle_lock_minutes: 0, update_policy: 'auto', language: 'auto', approval_mode: 'ask', allow_all_until: null },
     // broker updates (capabilities.updates): a scenario sets state/latest/forced/notes/error/last_apply;
     // onCheck: what "Check now" shows (a partial answer), checkFails: the check fails, applyMs: how long "the update is running"
     update: { state: 'up_to_date', latest: null, forced: false, notes: null, checkedAt: null, error: null, lastApply: null, canRollback: false, onCheck: null, checkFails: false, applyMs: 600, applyOutcome: 'applied' },
@@ -108,6 +108,16 @@ function reset(scn) {
   seq = 1;
 }
 
+/** The unattended mode as the daemon reports it; a timed mode that has run out is closed here, as the daemon does at use. */
+function approval() {
+  if (S.settings.approval_mode === 'allow_all' && S.settings.allow_all_until && Date.parse(S.settings.allow_all_until) <= Date.now()) {
+    S.settings = { ...S.settings, approval_mode: 'ask', allow_all_until: null };
+  }
+  return { mode: S.settings.approval_mode ?? 'ask', until: S.settings.approval_mode === 'allow_all' ? (S.settings.allow_all_until ?? null) : null };
+}
+
+const ALLOW_ALL_MS = { '1h': 3_600_000, '24h': 86_400_000, '7d': 604_800_000 };
+
 function status() {
   const unlocked = !S.locked;
   const st = {
@@ -129,6 +139,8 @@ function status() {
     window_opened_by_agent: S.windowOpenedByAgent,
     tamper_notice: S.tamperNotice,
     protection: { ask_on_first_use: S.settings.ask_on_first_use, bind_host: S.settings.bind_host },
+    approval: approval(),
+    approval_default: S.approvalDefault ?? 'ask',
     // the setting `language` and the language the daemon uses (the mock daemon texts are English)
     language: S.settings.language,
     language_effective: S.settings.language === 'auto' ? 'en' : S.settings.language,
@@ -317,8 +329,10 @@ function updateView() {
 }
 
 function settingsOut() {
+  const ap = approval();
   return {
     settings: { server: S.server, email: S.email, ...S.settings },
+    approval: ap,
     policy: S.policy,
     retention_choices: [0, 1, 3, 7, 14, 30],
   };
@@ -429,7 +443,8 @@ async function api(req, res, u, body) {
   }
   if (route === 'GET /api/settings') return send(res, 200, settingsOut());
   if (route === 'PUT /api/settings') {
-    const fields = Object.fromEntries(Object.entries(body).filter(([k]) => k !== 'confirm_code' && k !== 'confirm_server_change'));
+    const fields = Object.fromEntries(Object.entries(body).filter(([k]) => !['confirm_code', 'confirm_server_change', 'allow_all_for', 'allow_all_until'].includes(k)));
+    approval();
     const next = { server: S.server, email: S.email, ...S.settings, ...fields };
     if (typeof body.server === 'string') { const m = checkServer(body.server.trim()); if (m) return err(res, 400, 'invalid_field', m, 'server'); }
     if (typeof body.email === 'string' && !EMAIL.test(body.email.trim())) return err(res, 400, 'invalid_field', 'The email address is not valid', 'email');
@@ -441,7 +456,9 @@ async function api(req, res, u, body) {
       if (refused) return err(res, 403, refused.code, refused.message);
       if (!body.confirm_server_change) return err(res, 409, 'confirmation_required', `You are changing the server address: the vault password will be sent to "${body.server.trim()}" instead of "${S.server}". Confirm the change of address`, 'server');
     }
-    const weakens = (S.settings.ask_on_first_use && body.ask_on_first_use === false) || (S.settings.bind_host && body.bind_host === false);
+    if ('approval_mode' in body && !['ask', 'allow_all'].includes(body.approval_mode)) return err(res, 400, 'invalid_field', 'Approval mode: ask or allow_all', 'approval_mode');
+    if (body.approval_mode === 'allow_all' && body.allow_all_for && !['1h', '24h', '7d', 'forever'].includes(body.allow_all_for)) return err(res, 400, 'invalid_field', 'How long: 1h, 24h, 7d or forever', 'allow_all_for');
+    const weakens = (S.settings.ask_on_first_use && body.ask_on_first_use === false) || (S.settings.bind_host && body.bind_host === false) || (body.approval_mode === 'allow_all' && S.settings.approval_mode !== 'allow_all');
     if (weakens) {
       const refused = weakenRefusal();
       if (refused) return err(res, 403, refused.code, refused.message);
@@ -456,7 +473,12 @@ async function api(req, res, u, body) {
     S.server = next.server.trim();
     S.email = next.email.trim();
     if ('update_policy' in body && !['auto', 'notify', 'off'].includes(body.update_policy)) return err(res, 400, 'invalid_field', 'The update method is auto, notify or off', 'update_policy');
-    S.settings = { retention_days: next.retention_days, ask_on_first_use: next.ask_on_first_use, bind_host: next.bind_host, idle_lock_minutes: next.idle_lock_minutes, update_policy: next.update_policy ?? 'auto', language: next.language ?? 'auto' };
+    let allowAllUntil = S.settings.allow_all_until ?? null;
+    if (body.approval_mode === 'ask') allowAllUntil = null;
+    if (body.approval_mode === 'allow_all') allowAllUntil = ALLOW_ALL_MS[body.allow_all_for] ? iso(Date.now() + ALLOW_ALL_MS[body.allow_all_for]) : null;
+    S.settings = { retention_days: next.retention_days, ask_on_first_use: next.ask_on_first_use, bind_host: next.bind_host, idle_lock_minutes: next.idle_lock_minutes, update_policy: next.update_policy ?? 'auto', language: next.language ?? 'auto', approval_mode: next.approval_mode ?? 'ask', allow_all_until: allowAllUntil };
+    // an unattended mode that is switched on answers the requests that wait (the daemon's answer to the queue)
+    if (body.approval_mode === 'allow_all') S.approvals = [];
     return send(res, 200, settingsOut());
   }
   if (seg[0] === 'update') {

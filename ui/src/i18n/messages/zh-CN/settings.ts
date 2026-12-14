@@ -33,6 +33,23 @@ export default {
   'settings.protection.idleLabel': '空闲时锁定',
   'settings.protection.idleHint': '如果代理在所选时间内没有使用任何条目，密码库会自动锁定。',
   'settings.protection.policyInvalid': '管理员限制文件已损坏。目前只能选择“直到我重启电脑”。',
+  'settings.unattended.title': '无人值守模式',
+  'settings.unattended.description': '适用于代理运行时屏幕前没有人的计算机：代理无需询问你即可获取密码和令牌。',
+  'settings.unattended.stateOff': '询问已开启：每个请求都由你回答。',
+  'settings.unattended.stateOn': '无人值守模式已开启：代理无需询问你即可获取机密。',
+  'settings.unattended.endsAt': '将于 {time} 结束，之后询问会自动恢复。',
+  'settings.unattended.endsNever': '一直开启，直到你关闭。',
+  'settings.unattended.risk':
+    '任何代理，以及代理读取的任何内容（网页、文件、消息：提示词注入），都可以取走密码库中的全部机密。你只能事后在活动日志中看到。仍然有效的是：密码库必须已解锁，条目必须存在，有地址的条目只会发送到这些地址，密码仍会从代理看到的输出中隐藏。',
+  'settings.unattended.durationLabel': '时长',
+  'settings.unattended.duration.1h': '1 小时',
+  'settings.unattended.duration.24h': '24 小时',
+  'settings.unattended.duration.7d': '7 天',
+  'settings.unattended.duration.forever': '直到我关闭',
+  'settings.unattended.turnOn': '开启无人值守模式…',
+  'settings.unattended.turnOff': '重新开启询问',
+  'settings.unattended.turnedOff': '询问已重新开启。',
+  'settings.unattended.turnedOn': '无人值守模式已开启。',
 
   'settings.signal.title': '新请求提醒',
   'settings.signal.description':

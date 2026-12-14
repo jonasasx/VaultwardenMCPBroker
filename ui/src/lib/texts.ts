@@ -126,6 +126,7 @@ const DECISION_KEYS = {
   allow_always_stored: 'format.decision.allow_always_stored',
   uri_match: 'format.decision.uri_match',
   ask_off: 'format.decision.ask_off',
+  allowed_auto: 'format.decision.allowed_auto',
   deny: 'format.decision.deny',
   timeout: 'format.decision.timeout',
   revoked: 'format.decision.revoked',

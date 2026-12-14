@@ -59,6 +59,7 @@ export default {
   'format.decision.allow_always_stored': '以前に許可済み（「常に」）',
   'format.decision.uri_match': 'アドレスがアイテムと一致',
   'format.decision.ask_off': '設定で確認がオフ',
+  'format.decision.allowed_auto': '確認なしで許可 (無人モード)',
   'format.decision.deny': '拒否',
   'format.decision.timeout': 'ユーザーが応答しませんでした',
   'format.decision.revoked': '許可を取り消し',

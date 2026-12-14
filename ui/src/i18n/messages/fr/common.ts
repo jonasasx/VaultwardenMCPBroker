@@ -19,6 +19,11 @@ export default {
   'common.risk.bindHost.text':
     'Pour l’instant, le broker ne transmet le mot de passe à une requête réseau que pour le site indiqué dans l’élément. Si vous désactivez la liaison, un agent pourra envoyer le mot de passe de l’élément à n’importe quelle adresse, y compris une adresse qui n’est pas la vôtre. Ne la désactivez que si vous savez pourquoi vous en avez besoin.',
   'common.risk.bindHost.confirm': 'Désactiver malgré tout',
+  'common.risk.unattended.title': 'Activer le mode sans surveillance ?',
+  'common.risk.unattended.text':
+    'Les agents obtiendront n’importe quel mot de passe, jeton ou clé du coffre sans vous demander, et les demandes n’apparaîtront plus. Un agent, ou toute personne qui parvient à placer un texte devant un agent (page web, fichier, message : injection de prompt), peut récupérer tous les secrets du coffre. Vous ne le verrez qu’ensuite dans le journal d’activité. La vérification de l’adresse des éléments qui en ont une reste active. N’activez ce mode que sur un ordinateur où personne n’est devant l’écran pour répondre.',
+  'common.risk.unattended.confirm': 'Activer le mode sans surveillance',
+  'common.risk.unattended.keep': 'Continuer à demander',
   'common.risk.explain': 'Pour confirmer que c’est bien vous, saisissez le code affiché ci-dessous. Le code est valable 2 minutes.',
   'common.risk.stale': 'Le code précédent a expiré ou a été saisi de façon incorrecte. Un nouveau code est affiché.',
   'common.risk.codeLabel': 'Code de confirmation',

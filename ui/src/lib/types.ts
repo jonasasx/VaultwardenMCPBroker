@@ -63,6 +63,17 @@ export interface Protection {
   bind_host: boolean;
 }
 
+/** The approval mode: `ask` (a person answers) or `allow_all` (unattended: no questions). `until` is the end of a timed mode. */
+export type ApprovalMode = 'ask' | 'allow_all';
+
+export interface ApprovalState {
+  mode: ApprovalMode;
+  until: string | null;
+}
+
+/** How long the unattended mode stays on, as `PUT /api/settings` takes it. */
+export type AllowAllFor = '1h' | '24h' | '7d' | 'forever';
+
 export interface Status {
   state: 'unlocked' | 'locked';
   lock_reason: LockReason | null;
@@ -86,6 +97,10 @@ export interface Status {
   /** The settings or decisions files were changed outside the daemon and were reset; the text for the user (in the daemon language). */
   tamper_notice?: string | null;
   protection?: Protection;
+  /** The unattended mode: on while `mode` is `allow_all`; the end, if it has one. */
+  approval?: ApprovalState;
+  /** What the product starts with and the first-run step preselects. */
+  approval_default?: ApprovalMode;
   /** The setting `language`: `auto` (follow the system) or a locale id. */
   language: string;
   /** The language id the daemon actually uses. */
@@ -167,16 +182,23 @@ export interface Settings {
   language: string;
   /** How the broker updates: `auto` by itself, `notify` only tells, `off` does not check. */
   update_policy?: UpdatePolicy;
+  /** `ask` (default) or `allow_all` (unattended). */
+  approval_mode?: ApprovalMode;
+  /** The end of a timed unattended mode (RFC 3339), `null` for none. Read only: the end is set by `allow_all_for`. */
+  allow_all_until?: string | null;
 }
 
 /** The service fields of `PUT /api/settings` (docs/daemon-api.md): the code that confirms weakening the protection and the confirmation of a server change. */
 export interface SettingsConfirm {
+  /** With `approval_mode: 'allow_all'`: how long it stays on. */
+  allow_all_for?: AllowAllFor;
   confirm_code?: string;
   confirm_server_change?: boolean;
 }
 
 export interface SettingsResponse {
   settings: Settings;
+  approval?: ApprovalState;
   policy: Policy;
   retention_choices: number[];
 }

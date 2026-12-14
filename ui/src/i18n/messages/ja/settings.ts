@@ -33,6 +33,23 @@ export default {
   'settings.protection.idleLabel': '無操作でロック',
   'settings.protection.idleHint': '選択した時間、エージェントがアイテムを使わなかった場合に保管庫をロックします。',
   'settings.protection.policyInvalid': '管理者の制限ファイルが破損しています。現在は「コンピューターを再起動するまで」のみ選択できます。',
+  'settings.unattended.title': '無人モード',
+  'settings.unattended.description': '画面の前に誰もいない状態でエージェントを動かすコンピューター向けです。エージェントは確認なしでパスワードとトークンを取得します。',
+  'settings.unattended.stateOff': '確認はオンです。すべてのリクエストにあなたが答えます。',
+  'settings.unattended.stateOn': '無人モードがオンです。エージェントは確認なしでシークレットを取得します。',
+  'settings.unattended.endsAt': '{time} に終了し、その後は確認が自動的に戻ります。',
+  'settings.unattended.endsNever': 'オフにするまでオンのままです。',
+  'settings.unattended.risk':
+    'どのエージェントも、またエージェントが読むあらゆるもの（Webページ、ファイル、メッセージ経由のプロンプトインジェクション）も、保管庫にあるすべてのシークレットを引き出せます。後からアクティビティログで確認できるだけです。変わらないもの: 保管庫のロックが解除されていること、アイテムが存在すること、アドレスを持つアイテムはそのアドレスにのみ送られること、パスワードがエージェントに見える出力で隠されること。',
+  'settings.unattended.durationLabel': '期間',
+  'settings.unattended.duration.1h': '1 時間',
+  'settings.unattended.duration.24h': '24 時間',
+  'settings.unattended.duration.7d': '7 日間',
+  'settings.unattended.duration.forever': '自分でオフにするまで',
+  'settings.unattended.turnOn': '無人モードをオンにする…',
+  'settings.unattended.turnOff': '確認を再開する',
+  'settings.unattended.turnedOff': '確認が再開されました。',
+  'settings.unattended.turnedOn': '無人モードがオンになりました。',
 
   'settings.signal.title': '新しいリクエストの通知',
   'settings.signal.description':

@@ -33,6 +33,24 @@ export default {
   'settings.protection.idleLabel': 'Bei Inaktivität sperren',
   'settings.protection.idleHint': 'Der Tresor wird gesperrt, wenn Agents die gewählte Zeit lang keine Einträge verwendet haben.',
   'settings.protection.policyInvalid': 'Die Datei mit den Einschränkungen des Administrators ist beschädigt. Vorerst ist nur „Bis zum Neustart des Computers“ verfügbar.',
+  'settings.unattended.title': 'Unbeaufsichtigter Modus',
+  'settings.unattended.description':
+    'Für einen Rechner, auf dem Agenten laufen, ohne dass jemand am Bildschirm sitzt: Agenten erhalten Passwörter und Tokens, ohne Sie zu fragen.',
+  'settings.unattended.stateOff': 'Fragen sind an: Sie beantworten jede Anfrage.',
+  'settings.unattended.stateOn': 'Der unbeaufsichtigte Modus ist an: Agenten erhalten Geheimnisse, ohne Sie zu fragen.',
+  'settings.unattended.endsAt': 'Er endet {time}; danach kommen die Fragen von selbst zurück.',
+  'settings.unattended.endsNever': 'Er bleibt an, bis Sie ihn ausschalten.',
+  'settings.unattended.risk':
+    'Jeder Agent und alles, was ein Agent liest (Webseite, Datei, Nachricht: Prompt Injection), kann alle Geheimnisse im Tresor abrufen. Sie sehen das erst danach im Aktivitätsprotokoll. Es bleibt bestehen: Der Tresor muss entsperrt sein, der Eintrag muss existieren, ein Eintrag mit Adressen geht nur an diese Adressen, und Passwörter bleiben in der Ausgabe, die der Agent sieht, verborgen.',
+  'settings.unattended.durationLabel': 'Wie lange',
+  'settings.unattended.duration.1h': '1 Stunde',
+  'settings.unattended.duration.24h': '24 Stunden',
+  'settings.unattended.duration.7d': '7 Tage',
+  'settings.unattended.duration.forever': 'Bis ich ihn ausschalte',
+  'settings.unattended.turnOn': 'Unbeaufsichtigten Modus einschalten …',
+  'settings.unattended.turnOff': 'Fragen wieder einschalten',
+  'settings.unattended.turnedOff': 'Die Fragen sind wieder an.',
+  'settings.unattended.turnedOn': 'Der unbeaufsichtigte Modus ist an.',
 
   'settings.signal.title': 'Signal bei neuen Anfragen',
   'settings.signal.description':

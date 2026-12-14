@@ -59,6 +59,7 @@ export default {
   'format.decision.allow_always_stored': '이전에 허용함("항상")',
   'format.decision.uri_match': '주소가 항목과 일치함',
   'format.decision.ask_off': '설정에서 확인 절차를 꺼 둠',
+  'format.decision.allowed_auto': '묻지 않고 허용됨 (무인 모드)',
   'format.decision.deny': '거부함',
   'format.decision.timeout': '사용자가 응답하지 않음',
   'format.decision.revoked': '권한 취소됨',

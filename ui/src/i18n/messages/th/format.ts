@@ -59,6 +59,7 @@ export default {
   'format.decision.allow_always_stored': 'อนุญาตไว้ก่อนหน้านี้ (“เสมอ”)',
   'format.decision.uri_match': 'ที่อยู่ตรงกับรายการ',
   'format.decision.ask_off': 'ปิดการถามไว้ในการตั้งค่า',
+  'format.decision.allowed_auto': 'อนุญาตโดยไม่ถาม (โหมดไม่มีผู้ดูแล)',
   'format.decision.deny': 'ปฏิเสธ',
   'format.decision.timeout': 'ผู้ใช้ไม่ตอบ',
   'format.decision.revoked': 'เพิกถอนสิทธิ์แล้ว',
