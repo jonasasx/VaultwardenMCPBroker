@@ -3,6 +3,9 @@ import path from 'node:path';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
+// The unit tests format dates; the time zone of the machine must not change a result (e2e pins it the same way).
+process.env.TZ = 'UTC';
+
 // Dev: `npm run mock` starts the mock daemon on 4780, Vite proxies /api to it.
 // Prod: `npm run build` puts the build in dist; crates/daemon embeds it (docs/ui.md).
 export default defineConfig({
