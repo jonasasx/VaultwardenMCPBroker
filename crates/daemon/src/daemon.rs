@@ -61,8 +61,8 @@ pub struct DaemonConfig {
     pub approval_timeout: Duration,
     /// Whether the session has a screen, when it is not to be looked up (tests); `None`: ask the system.
     pub screen: Option<bool>,
-    /// Whether the session of the daemon is the one of the user at the console, when it is not to be looked up
-    /// (tests); `None`: ask the system. Only then does the daemon open a browser or show a notification itself.
+    /// Whether the session of the daemon is one that a person sees (interactive, connected, not locked), when it
+    /// is not to be looked up (tests); `None`: ask the system. Only then does the daemon open a browser or show a notification itself.
     pub console: Option<bool>,
     /// How long a request on a machine without a screen waits for somebody to watch the queue.
     pub headless_grace: Duration,
@@ -295,11 +295,12 @@ impl Daemon {
             window.set_headless_source(Arc::new(move || st.get().headless.resolve_with(screen)));
         }
         {
-            // the daemon puts things on a screen only in the session of the user at the console
-            // a daemon that is told it has a screen (tests) is told it sits at the console too
+            // the daemon puts things on a screen only in an interactive session that somebody is connected to (the
+            // console, or a remote one) and that is not locked
+            // a daemon that is told it has a screen (tests) is told it sits in such a session too
             let console = cfg.console.or(cfg.screen);
             window.set_console_source(Arc::new(move || {
-                console.unwrap_or_else(sys::on_active_console)
+                console.unwrap_or_else(sys::in_active_session)
             }));
         }
         {
@@ -347,10 +348,15 @@ impl Daemon {
             .with_lock_file(paths.dir.join(crate::verify::LOCK_FILE)),
         );
         {
-            // the prompt appears on the screen of the user: the daemon needs one, and the session of the
-            // user at the console
+            // the prompt appears on the screen of the user: the daemon needs one, and a session that a
+            // person sees (see `session.rs`)
             let w = Arc::clone(&window);
             verifier.set_screen_source(Arc::new(move || w.shows_ui()));
+            // the words of a refusal: what is wrong with the session (a test that fixes the answer has none)
+            let fixed = cfg.console.or(cfg.screen).is_some();
+            verifier.set_problem_source(Arc::new(move || {
+                if fixed { None } else { sys::session_problem() }
+            }));
         }
         let endpoint = cfg.endpoint.unwrap_or_else(|| paths.endpoint());
         let mut app = App::new(

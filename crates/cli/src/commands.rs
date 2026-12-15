@@ -133,7 +133,8 @@ pub async fn status(client: &Arc<DaemonClient>, term: &mut dyn Term) -> i32 {
             &[("setting", s_of(&mode, "setting").to_string())]
         )
     ));
-    // the daemon runs in a session other than the one of the user at the console: it opens nothing by itself
+    // the daemon runs in a session that nobody sees (the service session, a disconnected or a locked one): it opens
+    // nothing by itself
     if !headless && mode.get("shows_ui").and_then(Value::as_bool) == Some(false) {
         let hint = i18n::translate(i18n::language(), SHORTCUT_KEY, &[]);
         o.push_str(&format!(

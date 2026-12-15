@@ -2,9 +2,9 @@
 //! the throttled opening of the browser and which sessions have passed the user verification.
 //!
 //! The window is served over HTTP on 127.0.0.1, which any session of the machine reaches. The daemon itself puts
-//! something on a screen (a browser, a notification) only when its own session is the one of the user at the
-//! console ([`Window::shows_ui`]); a person who asks for the window (`open`) gets the address and starts the
-//! browser in the session where he sits ([`Window::url_for_user`]). In every other case the daemon only tells the
+//! something on a screen (a browser, a notification) only when its own session is one that a person sees (interactive,
+//! connected, not locked: the console or a remote session, [`Window::shows_ui`]); a person who asks for the window
+//! (`open`) gets the address and starts the browser in the session where he sits ([`Window::url_for_user`]). In every other case the daemon only tells the
 //! agent what to ask the user and reports the state.
 //!
 //! Every token and every session is journalled with the agent that asked for it, when there is one. A session
@@ -93,7 +93,7 @@ pub trait Opener: Send + Sync {
 }
 
 /// The system browser in the session of the daemon. Used only for what the daemon does on its own initiative
-/// while its session is the one of the user at the console (a pending approval, a click on a notification); the
+/// while its session is one that a person sees (a pending approval, a click on a notification); the
 /// window that a person asks for is opened by the process that he started.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BrowserOpener;
@@ -236,7 +236,7 @@ impl Window {
         let _ = self.headless.set(f);
     }
 
-    /// Where "the session of the daemon is the one of the user at the console" comes from (set once, by the
+    /// Where "the session of the daemon is one that a person sees" comes from (set once, by the
     /// daemon). Without it the daemon counts as being there.
     pub fn set_console_source(&self, f: Arc<dyn Fn() -> bool + Send + Sync>) {
         let _ = self.console.set(f);
@@ -256,14 +256,15 @@ impl Window {
         self.headless.get().is_some_and(|f| f())
     }
 
-    /// The session of the daemon is the one of the user at the console.
+    /// The session of the daemon is one that a person sees: interactive, connected to somebody, not locked (the
+    /// console or a remote session alike, see `session.rs`).
     #[must_use]
     pub fn on_console(&self) -> bool {
         self.console.get().is_none_or(|f| f())
     }
 
     /// The daemon may put something on the screen by itself (a browser, a notification): it has a screen and
-    /// shares the session of the user at the console. Otherwise a browser or a balloon would appear where nobody
+    /// sits in a session that a person sees. Otherwise a browser or a balloon would appear where nobody
     /// looks, or nowhere.
     #[must_use]
     pub fn shows_ui(&self) -> bool {
@@ -636,7 +637,7 @@ mod tests {
         assert!(w.redeem(&token_of(&url)).is_some());
         assert_eq!(lock(&rec.0).len(), 0);
 
-        // back at the console: everything as before
+        // back in a session that a person sees: everything as before
         here.store(true, Ordering::SeqCst);
         clock.advance(REOPEN_EVERY + Duration::from_secs(1));
         assert!(w.notify_pending("claude-code", "Item"));

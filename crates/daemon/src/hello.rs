@@ -41,6 +41,8 @@ enum HelloState {
     /// A PIN, a fingerprint or a face is set up: the system can authenticate the person.
     Ready,
     /// There is no device, no PIN or Hello is switched off by policy: the weaker dialog with a code is all there is.
+    /// A remote session without a Hello device is this case (measured on Windows 11 over Remote Desktop:
+    /// `DeviceNotPresent`), so there the dialog appears on the remote desktop.
     NotSetUp,
     /// The system did not give a clear answer (busy, an error): not a reason to fall back to a weaker way.
     Unknown,
@@ -64,6 +66,20 @@ fn hello_state() -> HelloState {
     })
     .join()
     .unwrap_or(HelloState::Unknown)
+}
+
+/// The raw answer of the system about Hello, for diagnostics (`examples/session_probe.rs`).
+#[must_use]
+pub fn describe_availability() -> String {
+    std::thread::spawn(|| {
+        init();
+        match UserConsentVerifier::CheckAvailabilityAsync().and_then(|op| op.join()) {
+            Ok(a) => format!("{a:?}"),
+            Err(e) => format!("error {e}"),
+        }
+    })
+    .join()
+    .unwrap_or_else(|_| "panic".to_string())
 }
 
 /// Shows Hello over a window of our own and waits for the answer, at most `timeout`.

@@ -175,13 +175,24 @@ pub fn dev_session_override() -> Option<bool> {
     None
 }
 
-/// Whether a window of this process would appear where the user sits: the session of the process is the active
-/// console session. A daemon in another session (a service session, a remote session while the user works at the
-/// console) must not open a browser or show a notification: nobody would see it. A development build takes the
-/// answer from `VW_MCP_BROKER_SESSION`.
+/// Why a person cannot see a window of this process now (`None`: somebody can). The session of the process must be
+/// an interactive one that somebody is connected to and that is not locked: the console session or a remote one
+/// (Remote Desktop, a virtual desktop), it does not matter which. A daemon in the service session 0, in a
+/// disconnected or a locked session must not open a browser, show a notification or ask for a confirmation:
+/// nobody would see it. A development build takes the answer from `VW_MCP_BROKER_SESSION`.
 #[must_use]
-pub fn on_active_console() -> bool {
-    dev_session_override().unwrap_or_else(console_session_matches)
+pub fn session_problem() -> Option<crate::session::Problem> {
+    match dev_session_override() {
+        Some(true) => None,
+        Some(false) => Some(crate::session::Problem::NoInteractiveSession),
+        None => session_problem_real(),
+    }
+}
+
+/// Whether a window of this process would appear before a person ([`session_problem`] is `None`).
+#[must_use]
+pub fn in_active_session() -> bool {
+    session_problem().is_none()
 }
 
 #[cfg(unix)]
@@ -215,10 +226,12 @@ mod unix {
                 .any(|v| std::env::var_os(v).is_some_and(|x| !x.is_empty()))
     }
 
-    /// Whether this process runs in the session of the user at the console: on Unix there is no other.
+    /// The session problem of this process: on Unix the session of the daemon is the one of the user; whether
+    /// there is a display is a separate question ([`session_has_screen`]: `DISPLAY` and `WAYLAND_DISPLAY` are set
+    /// in a local, an xrdp or a VNC session, and not over plain SSH).
     #[must_use]
-    pub fn console_session_matches() -> bool {
-        true
+    pub fn session_problem_real() -> Option<crate::session::Problem> {
+        None
     }
 
     /// Whether `path` and the folder it is in belong to the administrator (root) and nobody else can write to them:
@@ -487,19 +500,105 @@ mod win {
         ok != 0 && session != 0
     }
 
-    /// The session of this process is the active console session (the one that owns the keyboard and the
-    /// screen). No console session (`0xFFFFFFFF`, during a switch of users) or an unreadable own session: no.
+    /// What the system says about the session of this process: the session id, its connection state, the window
+    /// station and whether the input desktop opens (it does not when the session is locked).
     #[must_use]
-    pub fn console_session_matches() -> bool {
+    pub fn session_info() -> crate::session::SessionInfo {
+        use crate::session::{ConnectState, SessionInfo, Station};
         use windows_sys::Win32::System::RemoteDesktop::{
-            ProcessIdToSessionId, WTSGetActiveConsoleSessionId,
+            ProcessIdToSessionId, WTSConnectState, WTSFreeMemory, WTSQuerySessionInformationW,
         };
-        let mut own = 0u32;
+        use windows_sys::Win32::System::StationsAndDesktops::{
+            CloseDesktop, DESKTOP_SWITCHDESKTOP, GetProcessWindowStation,
+            GetUserObjectInformationW, OpenInputDesktop, UOI_NAME,
+        };
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_REMOTESESSION};
+
+        let mut id = 0u32;
         // SAFETY: the out-pointer is valid for the call.
-        let ok = unsafe { ProcessIdToSessionId(std::process::id(), &raw mut own) };
-        // SAFETY: no arguments, no preconditions.
-        let console = unsafe { WTSGetActiveConsoleSessionId() };
-        ok != 0 && console != u32::MAX && console == own
+        let session_id =
+            (unsafe { ProcessIdToSessionId(std::process::id(), &raw mut id) } != 0).then_some(id);
+
+        let state = session_id.and_then(|id| {
+            let mut buf: *mut u16 = ptr::null_mut();
+            let mut len = 0u32;
+            // SAFETY: the current server (null handle), valid out-pointers; the buffer is freed below.
+            let ok = unsafe {
+                WTSQuerySessionInformationW(
+                    ptr::null_mut(),
+                    id,
+                    WTSConnectState,
+                    &raw mut buf,
+                    &raw mut len,
+                )
+            };
+            if ok == 0 || buf.is_null() {
+                return None;
+            }
+            let v = if len as usize >= std::mem::size_of::<i32>() {
+                // SAFETY: for WTSConnectState the buffer holds one WTS_CONNECTSTATE_CLASS (an i32), and `len`
+                // says it is at least that long; read unaligned to be safe about the allocation.
+                Some(unsafe { ptr::read_unaligned(buf.cast::<i32>()) })
+            } else {
+                None
+            };
+            // SAFETY: allocated by WTSQuerySessionInformationW.
+            unsafe { WTSFreeMemory(buf.cast()) };
+            v.map(ConnectState::from_wts)
+        });
+
+        // SAFETY: no arguments; the handle belongs to the process and is not closed.
+        let station = unsafe { GetProcessWindowStation() };
+        let station = if station.is_null() {
+            Station::Unknown
+        } else {
+            let mut name = [0u16; 128];
+            let mut needed = 0u32;
+            // SAFETY: the buffer holds 128 u16 = 256 bytes, which is the size passed.
+            let ok = unsafe {
+                GetUserObjectInformationW(
+                    station,
+                    UOI_NAME,
+                    name.as_mut_ptr().cast(),
+                    (name.len() * 2) as u32,
+                    &raw mut needed,
+                )
+            };
+            if ok == 0 {
+                Station::Unknown
+            } else {
+                let n = name.iter().position(|&c| c == 0).unwrap_or(name.len());
+                if String::from_utf16_lossy(&name[..n]).eq_ignore_ascii_case("WinSta0") {
+                    Station::Interactive
+                } else {
+                    Station::Other
+                }
+            }
+        };
+
+        // SAFETY: no pointers; the handle, when there is one, is closed right away.
+        let desktop = unsafe { OpenInputDesktop(0, 0, DESKTOP_SWITCHDESKTOP) };
+        let input_desktop_open = !desktop.is_null();
+        if input_desktop_open {
+            // SAFETY: the handle was just returned by OpenInputDesktop.
+            unsafe { CloseDesktop(desktop) };
+        }
+
+        // SAFETY: no pointers.
+        let remote = unsafe { GetSystemMetrics(SM_REMOTESESSION) } != 0;
+        SessionInfo {
+            session_id,
+            state,
+            station,
+            input_desktop_open,
+            remote,
+        }
+    }
+
+    /// The decision of [`crate::session::classify`] for the real session of this process.
+    #[must_use]
+    pub fn session_problem_real() -> Option<crate::session::Problem> {
+        crate::session::classify(&session_info())
     }
 
     /// The SID of the current user as a string (`S-1-5-21-...`).
@@ -1678,6 +1777,28 @@ mod tests {
             let want = root.join("System32").join("csrss.exe");
             let by_table = nt_image_path(pid).expect("class 88 answers for a protected process");
             assert!(same_path(&by_table, &want), "{by_table:?}");
+        }
+    }
+
+    /// The real calls on this machine, whatever session the test runs in (the console, a remote desktop, the
+    /// service session 0 of a CI runner): they answer, and the answer is consistent. No particular session is
+    /// required; `examples/session_probe.rs` prints the values.
+    #[cfg(windows)]
+    #[test]
+    fn the_real_session_reading_is_consistent() {
+        use crate::session::{Problem, Station, classify};
+        let info = session_info();
+        assert!(info.session_id.is_some(), "{info:?}");
+        let got = classify(&info);
+        if info.session_id == Some(0) {
+            assert_eq!(got, Some(Problem::NoInteractiveSession), "{info:?}");
+        }
+        if info.station != Station::Interactive {
+            assert_eq!(got, Some(Problem::NoInteractiveSession), "{info:?}");
+        }
+        if got.is_none() {
+            assert!(info.input_desktop_open && info.session_id != Some(0));
+            assert_eq!(info.state, Some(crate::session::ConnectState::Active));
         }
     }
 }

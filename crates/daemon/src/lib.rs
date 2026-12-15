@@ -37,6 +37,7 @@ pub mod lang;
 pub mod paths;
 pub mod protector;
 pub mod proto;
+pub mod session;
 pub mod session_store;
 pub mod settings;
 pub mod sys;

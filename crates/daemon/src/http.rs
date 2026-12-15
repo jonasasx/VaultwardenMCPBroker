@@ -154,7 +154,10 @@ pub(crate) fn verify_resp(d: &Denied) -> Resp {
         Denied::Refused => StatusCode::FORBIDDEN,
         Denied::Busy => StatusCode::TOO_MANY_REQUESTS,
         Denied::TimedOut => StatusCode::GATEWAY_TIMEOUT,
-        Denied::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
+        Denied::Unavailable
+        | Denied::SessionDisconnected
+        | Denied::SessionLocked
+        | Denied::NoPrompt => StatusCode::SERVICE_UNAVAILABLE,
         Denied::Failed => StatusCode::INTERNAL_SERVER_ERROR,
     };
     json_resp(

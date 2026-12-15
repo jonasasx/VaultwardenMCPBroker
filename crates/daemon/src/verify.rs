@@ -49,6 +49,9 @@ pub const LOCK_FILE: &str = "verify.lock";
 /// How long a lock that somebody holds for a moment is waited for ([`Verifier::take_lock`]).
 const LOCK_WAIT: Duration = Duration::from_millis(500);
 
+/// Where the reason of a missing session comes from (`None`: there is none).
+pub type ProblemSource = Arc<dyn Fn() -> Option<crate::session::Problem> + Send + Sync>;
+
 /// What a verification is for. A grant is tied to it: a code that was shown for one purpose does not do for another.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Purpose {
@@ -137,8 +140,16 @@ pub enum Denied {
     TimedOut,
     /// The prompt could not be shown.
     Failed,
-    /// Nothing can ask the person on this machine now.
+    /// Nothing can ask the person on this machine now: no screen, or the daemon is not in an interactive session
+    /// (the service session 0, a machine over SSH).
     Unavailable,
+    /// The session of the daemon is not connected to anybody (a remote session whose client has gone).
+    SessionDisconnected,
+    /// The session of the daemon is locked.
+    SessionLocked,
+    /// The session is fine, but the system has nothing to ask with (no prompt program, an unclear answer of the
+    /// system).
+    NoPrompt,
     /// Another prompt is open, or too many prompts were started.
     Busy,
     /// The code was wrong; the same challenge accepts `left` more tries.
@@ -190,6 +201,8 @@ pub struct Verifier {
     off: bool,
     /// Whether the daemon may put something on the screen of the user (set by the daemon).
     screen: OnceLock<Arc<dyn Fn() -> bool + Send + Sync>>,
+    /// Why the session cannot show a prompt (for the text of the refusal only; the decision is `screen`).
+    problem: OnceLock<ProblemSource>,
     limiter: RateLimiter,
     /// Which rule ended the last call with [`Denied::Busy`], for the audit trail.
     busy_why: Mutex<&'static str>,
@@ -231,6 +244,7 @@ impl Verifier {
             clock,
             off,
             screen: OnceLock::new(),
+            problem: OnceLock::new(),
             limiter: RateLimiter::new(PROMPTS_PER_WINDOW, PROMPT_WINDOW),
             busy_why: Mutex::new(""),
             pending: Mutex::new(HashMap::new()),
@@ -293,9 +307,28 @@ impl Verifier {
     }
 
     /// Where "the daemon may show something on the screen of the user" comes from (set once by the daemon: it
-    /// has a screen and sits in the session of the user at the console).
+    /// has a screen and sits in a session that a person sees).
     pub fn set_screen_source(&self, f: Arc<dyn Fn() -> bool + Send + Sync>) {
         let _ = self.screen.set(f);
+    }
+
+    /// Where the reason that the session cannot show a prompt comes from (set once by the daemon). It only chooses
+    /// the words of a refusal; whether a prompt is possible is decided by [`Verifier::set_screen_source`].
+    pub fn set_problem_source(&self, f: ProblemSource) {
+        let _ = self.problem.set(f);
+    }
+
+    /// The refusal for "nothing can ask": the session is disconnected or locked, there is no interactive session,
+    /// or the session is fine and the system has nothing to ask with.
+    fn unavailable(&self) -> Denied {
+        if self.screen.get().is_none_or(|f| f()) {
+            return Denied::NoPrompt;
+        }
+        match self.problem.get().and_then(|f| f()) {
+            Some(crate::session::Problem::Disconnected) => Denied::SessionDisconnected,
+            Some(crate::session::Problem::Locked) => Denied::SessionLocked,
+            _ => Denied::Unavailable,
+        }
     }
 
     /// The administrator turned the check off: the hints of the terminal and the window are all that is left.
@@ -348,7 +381,7 @@ impl Verifier {
         if self.off {
             return Ok(());
         }
-        let mode = self.mode().ok_or(Denied::Unavailable)?;
+        let mode = self.mode().ok_or_else(|| self.unavailable())?;
         if let Some(p) = proof {
             return self.answer(purpose, owner, p);
         }
@@ -507,7 +540,10 @@ impl Denied {
             Denied::Refused => code::VERIFICATION_DENIED,
             Denied::TimedOut => code::VERIFICATION_TIMEOUT,
             Denied::Failed => code::VERIFICATION_FAILED,
-            Denied::Unavailable => code::VERIFICATION_UNAVAILABLE,
+            Denied::Unavailable
+            | Denied::SessionDisconnected
+            | Denied::SessionLocked
+            | Denied::NoPrompt => code::VERIFICATION_UNAVAILABLE,
             Denied::Busy => code::VERIFICATION_BUSY,
             Denied::WrongCode { .. } => code::INVALID_VERIFICATION_CODE,
             Denied::Expired => code::VERIFICATION_EXPIRED,
@@ -523,6 +559,9 @@ impl Denied {
             Denied::TimedOut => i18n::t!("daemon.verify.timedOut"),
             Denied::Failed => i18n::t!("daemon.verify.failed"),
             Denied::Unavailable => i18n::t!("daemon.verify.unavailable"),
+            Denied::SessionDisconnected => i18n::t!("daemon.verify.sessionDisconnected"),
+            Denied::SessionLocked => i18n::t!("daemon.verify.sessionLocked"),
+            Denied::NoPrompt => i18n::t!("daemon.verify.noPrompt"),
             Denied::Busy => i18n::t!("daemon.verify.busy"),
             Denied::WrongCode { left, .. } => i18n::t!("daemon.verify.wrongCode", left = *left),
             Denied::Expired => i18n::t!("daemon.verify.expired"),
@@ -691,7 +730,10 @@ pub fn standalone(policy_file: &std::path::Path, data_dir: &std::path::Path) -> 
         policy.user_verification_off,
     )
     .with_lock_file(data_dir.join(LOCK_FILE));
-    v.set_screen_source(Arc::new(crate::sys::graphical_session));
+    v.set_screen_source(Arc::new(|| {
+        crate::sys::graphical_session() && crate::sys::in_active_session()
+    }));
+    v.set_problem_source(Arc::new(crate::sys::session_problem));
     v
 }
 
@@ -1015,9 +1057,10 @@ mod tests {
     async fn no_way_to_ask_fails_closed() {
         let (v, b, _) = verifier(None, Outcome::Granted);
         assert_eq!(v.state(), "unavailable");
+        // the session is fine (nothing says otherwise), the system has nothing to ask with
         assert_eq!(
             v.require(Purpose::Settings, "r", None, "o").await,
-            Err(Denied::Unavailable)
+            Err(Denied::NoPrompt)
         );
         // a proof does not help either
         let p = Proof {
@@ -1026,7 +1069,7 @@ mod tests {
         };
         assert_eq!(
             v.require(Purpose::Settings, "r", Some(&p), "o").await,
-            Err(Denied::Unavailable)
+            Err(Denied::NoPrompt)
         );
         assert!(b.prompts().is_empty() && b.shown().is_empty());
     }
@@ -1039,6 +1082,51 @@ mod tests {
             v.require(Purpose::Export, "r", None, "o").await,
             Err(Denied::Unavailable)
         );
+    }
+
+    /// The refusal names what is wrong, and every wording keeps the one code and the 503 of the window.
+    #[tokio::test]
+    async fn the_refusal_says_why() {
+        use crate::session::Problem;
+        let cases = [
+            (Some(Problem::Locked), Denied::SessionLocked),
+            (Some(Problem::Disconnected), Denied::SessionDisconnected),
+            (Some(Problem::NoInteractiveSession), Denied::Unavailable),
+            (None, Denied::Unavailable),
+        ];
+        for (problem, want) in cases {
+            let (v, b, _) = verifier(Some(Mode::System), Outcome::Granted);
+            v.set_screen_source(Arc::new(|| false));
+            v.set_problem_source(Arc::new(move || problem));
+            let got = v.require(Purpose::Export, "r", None, "o").await;
+            assert_eq!(got, Err(want.clone()), "{problem:?}");
+            assert_eq!(want.code(), code_unavailable(), "{problem:?}");
+            // nothing was asked, nothing was shown
+            assert!(b.prompts().is_empty() && b.shown().is_empty());
+        }
+        // a session that a person sees, and a system that cannot ask: the prompt is what is missing
+        let (v, _, _) = verifier(None, Outcome::Granted);
+        v.set_screen_source(Arc::new(|| true));
+        v.set_problem_source(Arc::new(|| None));
+        assert_eq!(
+            v.require(Purpose::Export, "r", None, "o").await,
+            Err(Denied::NoPrompt)
+        );
+        // four distinct texts
+        let texts: std::collections::HashSet<String> = [
+            Denied::Unavailable,
+            Denied::SessionDisconnected,
+            Denied::SessionLocked,
+            Denied::NoPrompt,
+        ]
+        .iter()
+        .map(Denied::text)
+        .collect();
+        assert_eq!(texts.len(), 4);
+    }
+
+    fn code_unavailable() -> &'static str {
+        crate::proto::code::VERIFICATION_UNAVAILABLE
     }
 
     #[tokio::test]
