@@ -48,10 +48,10 @@ The state is read from the cache each time (a directory check and one file read;
 
 | State in the window | When | What you can do |
 |---|---|---|
-| «Не найден» (not found) | the hub's state directory does not exist | nothing |
-| «Нужен ручной шаг» (manual step required) | the directory exists and the broker is not in the registry: no cache yet, a cache without the broker, a cache that cannot be read, or an entry that does not match (another program path or arguments, not `per-session`, switched off) | copy the entry, add or fix it in the hub |
-| «Подключён» (connected) | the registry lists `vaultwarden-mcp-broker`: enabled, `stdio`, `per-session`, the command is the installed program, the arguments are `mcp` | remove it in the hub if you want it gone |
-| «Нужен ручной шаг», no entry | the name `vaultwarden-mcp-broker` in the registry belongs to another program | the broker leaves it alone; rename or remove it in the hub |
+| "Not found" | the hub's state directory does not exist | nothing |
+| "Manual step needed" | the directory exists and the broker is not in the registry: no cache yet, a cache without the broker, a cache that cannot be read, or an entry that does not match (another program path or arguments, not `per-session`, switched off) | copy the entry, add or fix it in the hub |
+| "Connected" | the registry lists `vaultwarden-mcp-broker`: enabled, `stdio`, `per-session`, the command is the installed program, the arguments are `mcp` | remove it in the hub if you want it gone |
+| "Manual step needed", no entry | the name `vaultwarden-mcp-broker` in the registry belongs to another program | the broker leaves it alone; rename or remove it in the hub |
 
 The window has no "Connect" or "Disconnect" button for Agent Hub. A request to `POST /api/clients/agent-hub/connect` or `/disconnect` answers 409 `manual_required` (or `not_installed`, `name_taken`), or reports that there is nothing to do ([daemon-api.md](daemon-api.md)).
 
@@ -74,7 +74,7 @@ A broker started by the hub's gateway has the hub's agent as its parent process.
 An approval card, the notification and the log show:
 
 - «Agent Hub» when the client says nothing or introduces itself as the hub (`agent-hub`, `agent_hub`, `agent-hub-validator`: the last is the name the hub's agent uses when it validates a draft);
-- «Claude Code (через Agent Hub)», «Codex (через Agent Hub)» or «Qwen Code (через Agent Hub)» when the client introduces itself as one of these agents and the process chain says Agent Hub. The hub runs those agents, so this is not shown as a mismatch. Any other name under the hub is shown with the usual yellow notice.
+- "Claude Code (via Agent Hub)", "Codex (via Agent Hub)" or "Qwen Code (via Agent Hub)" when the client introduces itself as one of these agents and the process chain says Agent Hub. The hub runs those agents, so this is not shown as a mismatch. Any other name under the hub is shown with the usual yellow notice.
 
 The name a client gives is its own claim; the process chain is the broker's own observation. The hub forwards the `initialize` request of the session's client to the broker, so the client name is the one that Claude Code, Codex or Qwen Code send. The names of Codex and Qwen Code are not checked here: a name that the broker does not know is shown as is.
 

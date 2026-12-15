@@ -29,20 +29,16 @@ async fn flow_and_fields() {
         }
     );
     let want = [
-        ("spike-broker-test", "password", "pw-VALUE-1"),
-        ("spike-broker-test", "username", "alice"),
-        ("spike-broker-test", "login", "alice"),
-        ("spike-broker-test", "Password ", "pw-VALUE-1"),
-        ("spike-broker-test", "notes", "note-VALUE"),
-        (
-            "spike-broker-test",
-            "uri",
-            "https://app.example.test:8443/login",
-        ),
-        ("spike-broker-test", "token", "tok-VALUE"),
-        ("spike-broker-test", "field:token", "tok-VALUE"),
-        ("spike-broker-test", "field:password", "custom-pw-VALUE"),
-        ("spike-broker-test", "flag", "true"),
+        ("test-item", "password", "pw-VALUE-1"),
+        ("test-item", "username", "alice"),
+        ("test-item", "login", "alice"),
+        ("test-item", "Password ", "pw-VALUE-1"),
+        ("test-item", "notes", "note-VALUE"),
+        ("test-item", "uri", "https://app.example.test:8443/login"),
+        ("test-item", "token", "tok-VALUE"),
+        ("test-item", "field:token", "tok-VALUE"),
+        ("test-item", "field:password", "custom-pw-VALUE"),
+        ("test-item", "flag", "true"),
         ("with-item-key", "password", "pw-ik"),
         ("with-item-key", "api", "ik-VALUE"),
         ("a-note", "notes", "secure note body"),
@@ -54,7 +50,7 @@ async fn flow_and_fields() {
         assert_eq!(resolve(&c, n, fld), v, "{n}/{fld}");
     }
     // metadata
-    let r = c.find_one("spike-broker-test").expect("find");
+    let r = c.find_one("test-item").expect("find");
     assert_eq!(
         (r.kind, r.org_id.clone(), r.uris.len()),
         (ItemType::Login, None, 2)
@@ -71,7 +67,7 @@ async fn flow_and_fields() {
     assert_eq!(c.find_one("a-note").expect("note").kind, ItemType::Note);
     // exactness, deleted, ambiguity
     assert!(
-        matches!(c.find_exact("spike-broker"), Err(Error::NotFound)),
+        matches!(c.find_exact("test"), Err(Error::NotFound)),
         "substring matched"
     );
     assert!(
@@ -82,10 +78,10 @@ async fn flow_and_fields() {
     assert!(matches!(c.find_one("dup-name"), Err(Error::Ambiguous)));
     // field errors
     for (n, fld, err) in [
-        ("spike-broker-test", "dup", "Ambiguous"),
-        ("spike-broker-test", "linked", "NotFound"),
-        ("spike-broker-test", "nope", "NotFound"),
-        ("spike-broker-test", "field:", "NotFound"),
+        ("test-item", "dup", "Ambiguous"),
+        ("test-item", "linked", "NotFound"),
+        ("test-item", "nope", "NotFound"),
+        ("test-item", "field:", "NotFound"),
         ("a-note", "password", "NotFound"),
         ("a-note", "totp", "NotFound"),
         ("with-item-key", "uri", "NotFound"),
@@ -137,9 +133,7 @@ async fn lock_wipes_everything() {
             t.refresh.clone().expect("refresh"),
         )
     };
-    let (sec, _) = c
-        .resolve_name("spike-broker-test", "password")
-        .expect("resolve");
+    let (sec, _) = c.resolve_name("test-item", "password").expect("resolve");
     c.lock();
     for (name, k) in [
         ("user key", &uk),
@@ -367,7 +361,7 @@ async fn token_refresh_and_retry() {
         "dead session"
     );
     assert_eq!(
-        resolve(&c, "spike-broker-test", "password"),
+        resolve(&c, "test-item", "password"),
         "pw-VALUE-1",
         "cache unreadable after failed refresh"
     );
@@ -406,7 +400,7 @@ async fn api_key_login() {
         .with_api_key("user.00000000-0000-4000-8000-000000000001", "api-secret");
     c.unlock(cr.clone()).await.expect("api key unlock");
     c.sync().await.expect("sync");
-    assert_eq!(resolve(&c, "spike-broker-test", "password"), "pw-VALUE-1");
+    assert_eq!(resolve(&c, "test-item", "password"), "pw-VALUE-1");
     // no refresh token in this mode: re-login with the key when the token expires
     c.session().expect("session").tokens().expires = SystemTime::now() - Duration::from_secs(1);
     c.sync().await.expect("re-login");
@@ -444,11 +438,11 @@ async fn server_errors_leak_nothing() {
     assert_eq!(se.status(), Some(500));
     let text = format!("{err} {err:?}");
     assert!(
-        !text.contains("spike-broker-test") && !text.contains("secret-ish"),
+        !text.contains("test-item") && !text.contains("secret-ish"),
         "body leaked: {text}"
     );
     // old data survives a failed sync
-    assert_eq!(resolve(&c, "spike-broker-test", "password"), "pw-VALUE-1");
+    assert_eq!(resolve(&c, "test-item", "password"), "pw-VALUE-1");
     // transport failure
     f.srv.close().await;
     let err = c.sync().await.expect_err("closed");
@@ -472,7 +466,7 @@ async fn dropped_future_and_timeout() {
     assert!(r.is_err(), "sync finished too early");
     f.st().sync_delay_ms = 0;
     c.sync().await.expect("sync after cancelled one");
-    assert_eq!(resolve(&c, "spike-broker-test", "password"), "pw-VALUE-1");
+    assert_eq!(resolve(&c, "test-item", "password"), "pw-VALUE-1");
     // the configured request timeout is a transport failure
     let mut cfg = Config::new(f.srv.url.clone());
     cfg.allow_weak_kdf = true;
@@ -653,7 +647,7 @@ async fn concurrent_resolve_and_lock() {
         tasks.push(std::thread::spawn(move || {
             let mut ok = 0;
             for _ in 0..30 {
-                match c.resolve_name("spike-broker-test", "password") {
+                match c.resolve_name("test-item", "password") {
                     Ok((s, _)) => {
                         assert_eq!(s.expose(), b"pw-VALUE-1");
                         ok += 1;
@@ -673,7 +667,7 @@ async fn concurrent_resolve_and_lock() {
         t.join().expect("thread");
     }
     assert!(matches!(
-        c.resolve_name("spike-broker-test", "password"),
+        c.resolve_name("test-item", "password"),
         Err(Error::Locked)
     ));
 }
@@ -749,7 +743,7 @@ async fn session_round_trip() {
     ); // only the first unlock
     assert!(matches!(c2.find_exact("x"), Err(Error::NotSynced)));
     c2.sync().await.expect("sync");
-    assert_eq!(resolve(&c2, "spike-broker-test", "password"), "pw-VALUE-1");
+    assert_eq!(resolve(&c2, "test-item", "password"), "pw-VALUE-1");
     assert_eq!(resolve(&c2, "org-item", "password"), "org-pw");
     // the refresh token rotated: the stored copy is stale until exported again
     assert!(c2.session_dirty(), "not dirty after refresh");
@@ -932,12 +926,19 @@ async fn session_lock_during_restore_discards_it() {
     let (f, a) = fake_with_data().await;
     let (c, blob) = export_from(&f, &a).await;
     c.lock();
-    f.st().token_delay_ms = 300;
+    // the restore's token request is held in the fake until the lock has run: no timing involved, and nothing but
+    // the restore's own refresh grant can trigger the hold (the exporting client has locked and is idle)
+    let (hold, held, release) = RefreshHold::new();
+    f.st().refresh_hold = Some(hold);
     let cl = Arc::new(f.client());
     let cl2 = Arc::clone(&cl);
     let h = tokio::spawn(async move { cl2.unlock_from_session(blob.expose()).await });
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    tokio::time::timeout(Duration::from_secs(30), held)
+        .await
+        .expect("the restore never reached the token endpoint")
+        .expect("hold dropped");
     cl.lock(); // the restore is waiting for the token endpoint
+    release.send(()).expect("release");
     let r = h.await.expect("join");
     assert!(matches!(r, Err(Error::Locked)), "{r:?}");
     assert!(!cl.is_unlocked());
@@ -974,7 +975,7 @@ async fn item_without_login_or_fields_does_not_break() {
     assert_eq!(c.find_one("bare").expect("find").uris.len(), 0);
 }
 
-/// SB-14: a server that announces a cheap key derivation is refused unless the configuration allows it.
+/// A server that announces a cheap key derivation is refused unless the configuration allows it.
 #[tokio::test]
 async fn weak_kdf_is_refused_by_default() {
     let (f, a) = fake_with_data().await;

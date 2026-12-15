@@ -9,6 +9,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { useT } from '@/i18n/runtime';
 import { api, type ApiError } from '@/lib/api';
 import { formatDateTime, lastUsed } from '@/lib/format';
 import { useAction, useAsync } from '@/lib/hooks';
@@ -16,8 +17,9 @@ import { agentName, scopeLabel, scopeReach } from '@/lib/texts';
 import type { StoredDecision } from '@/lib/types';
 
 export default function PermissionsPage() {
+  const t = useT();
   const { data, error, loading, reload } = useAsync(() => api.decisions(), []);
-  // журнал нужен только для «последнего использования»; без него страница работает
+  // the log is needed only for "last used"; the page works without it
   const log = useAsync(() => api.audit({ limit: 1000 }), [], 30_000);
   const { run, busy } = useAction();
   const [revoking, setRevoking] = useState<string | null>(null);
@@ -38,7 +40,7 @@ export default function PermissionsPage() {
     const res = await run(() => api.revokeDecision(d.id));
     setRevoking(null);
     if (!res) return;
-    if (res.ok) setMessage({ tone: 'info', text: `Разрешение отозвано: ${agentName(d.client)}, запись «${d.item}». В следующий раз брокер спросит снова.` });
+    if (res.ok) setMessage({ tone: 'info', text: t('permissions.revoked', { agent: agentName(d.client), item: d.item }) });
     else setFailure(res.error);
     reload();
   }
@@ -51,30 +53,30 @@ export default function PermissionsPage() {
     });
     setRevokeAll(false);
     if (!res) return;
-    if (res.ok) setMessage({ tone: 'info', text: 'Все разрешения отозваны. В следующий раз брокер спросит про каждую запись снова.' });
+    if (res.ok) setMessage({ tone: 'info', text: t('permissions.revokedAll') });
     else setFailure(res.error);
     reload();
   }
 
   const lastText = (d: StoredDecision) => {
-    const t = used.get(d.id);
-    return t ? formatDateTime(t) : log.data ? 'Не найдено в журнале' : '…';
+    const at = used.get(d.id);
+    return at ? formatDateTime(at) : log.data ? t('permissions.notInLog') : '…';
   };
 
   return (
     <PageContainer
-      title="Разрешения"
+      title={t('permissions.title')}
       actions={
         data && data.length > 0 ? (
           <Button variant="outline" className={DANGER_BUTTON} onClick={() => setRevokeAll(true)} disabled={busy}>
-            Отозвать все
+            {t('permissions.revokeAll')}
           </Button>
         ) : undefined
       }
     >
       <div className="flex flex-col gap-4">
         <p className="text-sm text-muted-foreground">
-          Здесь то, что вы разрешили кнопкой «Разрешать всегда». Для сайта разрешение действует для одного агента, одной записи и одного адреса. После отзыва брокер спросит снова.
+          {t('permissions.intro')}
         </p>
         {message && <Notice tone={message.tone}>{message.text}</Notice>}
         {failure && <ErrorNotice error={failure} />}
@@ -89,8 +91,8 @@ export default function PermissionsPage() {
         ) : !data || data.length === 0 ? (
           <Card>
             <CardContent>
-              <EmptyState title="Вы пока ничего не разрешали «всегда»">
-                Когда агент попросит доступ к записи и вы выберете «Разрешать всегда», разрешение появится здесь.
+              <EmptyState title={t('permissions.empty.title')}>
+                {t('permissions.empty.hint')}
               </EmptyState>
             </CardContent>
           </Card>
@@ -98,16 +100,16 @@ export default function PermissionsPage() {
           <>
             <Card className="hidden md:block">
               <CardContent>
-                <Table aria-label="Разрешения «всегда»" className="table-fixed">
+                <Table aria-label={t('permissions.table.aria')} className="table-fixed">
                   <TableHeader>
                     <TableRow>
-                      <TableHead className="w-32">Агент</TableHead>
-                      <TableHead>Запись</TableHead>
-                      <TableHead>Адрес или действие</TableHead>
-                      <TableHead className="w-40">Когда выдано</TableHead>
-                      <TableHead className="w-40">Последнее использование</TableHead>
+                      <TableHead className="w-32">{t('permissions.table.agent')}</TableHead>
+                      <TableHead>{t('permissions.table.item')}</TableHead>
+                      <TableHead>{t('permissions.table.scope')}</TableHead>
+                      <TableHead className="w-40">{t('permissions.table.given')}</TableHead>
+                      <TableHead className="w-40">{t('permissions.table.lastUsed')}</TableHead>
                       <TableHead className="w-28 text-right">
-                        <span className="sr-only">Действия</span>
+                        <span className="sr-only">{t('permissions.table.actions')}</span>
                       </TableHead>
                     </TableRow>
                   </TableHeader>
@@ -129,8 +131,8 @@ export default function PermissionsPage() {
                           {lastText(d)}
                         </TableCell>
                         <TableCell className="text-right align-middle">
-                          <Button variant="outline" className={DANGER_BUTTON} size="sm" disabled={busy} onClick={() => void revoke(d)} aria-label={`Отозвать: ${agentName(d.client)}, ${d.item}`}>
-                            {revoking === d.id ? 'Отзываем…' : 'Отозвать'}
+                          <Button variant="outline" className={DANGER_BUTTON} size="sm" disabled={busy} onClick={() => void revoke(d)} aria-label={t('permissions.revokeAria', { agent: agentName(d.client), item: d.item })}>
+                            {revoking === d.id ? t('permissions.revoking') : t('permissions.revoke')}
                           </Button>
                         </TableCell>
                       </TableRow>
@@ -154,10 +156,10 @@ export default function PermissionsPage() {
                           </Badge>
                         )}
                       </p>
-                      <p className="text-sm text-muted-foreground">Выдано: {formatDateTime(d.created)}</p>
-                      <p className="text-sm text-muted-foreground">Последнее использование: {lastText(d)}</p>
-                      <Button variant="outline" className={DANGER_BUTTON} size="sm" disabled={busy} onClick={() => void revoke(d)} aria-label={`Отозвать: ${agentName(d.client)}, ${d.item}`}>
-                        {revoking === d.id ? 'Отзываем…' : 'Отозвать'}
+                      <p className="text-sm text-muted-foreground">{t('permissions.card.given', { date: formatDateTime(d.created) })}</p>
+                      <p className="text-sm text-muted-foreground">{t('permissions.card.lastUsed', { date: lastText(d) })}</p>
+                      <Button variant="outline" className={DANGER_BUTTON} size="sm" disabled={busy} onClick={() => void revoke(d)} aria-label={t('permissions.revokeAria', { agent: agentName(d.client), item: d.item })}>
+                        {revoking === d.id ? t('permissions.revoking') : t('permissions.revoke')}
                       </Button>
                     </CardContent>
                   </Card>
@@ -169,14 +171,14 @@ export default function PermissionsPage() {
       </div>
       <ConfirmDialog
         open={revokeAll}
-        title="Отозвать все разрешения?"
-        confirmLabel="Отозвать все"
+        title={t('permissions.dialog.title')}
+        confirmLabel={t('permissions.revokeAll')}
         danger
         busy={busy}
         onCancel={() => setRevokeAll(false)}
         onConfirm={() => void revokeEverything()}
       >
-        Брокер забудет все ответы «Разрешать всегда» ({data?.length ?? 0}). Агентам придётся снова спрашивать у вас про каждую запись.
+        {t('permissions.dialog.body', { count: data?.length ?? 0 })}
       </ConfirmDialog>
     </PageContainer>
   );

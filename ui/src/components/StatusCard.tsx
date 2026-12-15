@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Loader2, Lock, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { fmt, t, useT } from '@/i18n/runtime';
 import { api, type ApiError } from '@/lib/api';
 import { formatDate } from '@/lib/format';
 import { useAction, useAsync } from '@/lib/hooks';
 import { useLockedRefusals } from '@/lib/locked';
 import { useStatus } from '@/lib/StatusContext';
-import { LOCK_REASON_TEXT, retentionLabel } from '@/lib/texts';
+import { lockReasonText, retentionLabel } from '@/lib/texts';
 import type { Status } from '@/lib/types';
 import { ConfirmDialog } from './ConfirmDialog';
 import { ChoiceSelect } from './ChoiceSelect';
@@ -18,40 +19,41 @@ import { Button } from './ui/button';
 import { Card, CardContent } from './ui/card';
 import { Dialog, DialogBody, DialogHeader, DialogPopup, DialogTitle } from './ui/dialog';
 
-/** Срок хранения: «до 19 декабря 2026» или «до перезапуска брокера». */
+/** The retention period as text: "until 19 December 2026" or "until the broker restarts". */
 export function untilText(s: Pick<Status, 'expires_at' | 'memory_only'>): string {
-  if (s.memory_only || !s.expires_at) return 'до перезапуска брокера';
-  return `до ${formatDate(s.expires_at)}`;
+  if (s.memory_only || !s.expires_at) return t('home.status.until.restart');
+  return t('home.status.until.date', { date: formatDate(s.expires_at) });
 }
 
-/** Сообщение в конце разблокировки: до какого числа пароль запомнен (U-15). */
+/** The message at the end of unlocking: until when the password is remembered (U-15). */
 export function unlockedMessage(s: Pick<Status, 'expires_at' | 'memory_only'>): string {
-  return `Готово: хранилище разблокировано ${untilText(s)}. Потом брокер попросит пароль от хранилища снова.`;
+  return t('home.status.unlockedNote', { until: untilText(s) });
 }
 
-/** Сроки, на которые можно сократить: короче текущего (0 — «до перезапуска»). */
+/** The periods it can be shortened to: shorter than the current one (0 means "until restart"). */
 export function shorterChoices(status: Pick<Status, 'retention_days' | 'policy' | 'memory_only'>): number[] {
   if (status.memory_only || status.retention_days === 0) return [];
   const cur = status.retention_days ?? 0;
   return status.policy.choices.filter((d) => (d === 0 ? true : d < cur));
 }
 
-/** Что именно ослаблено, по-русски (метка «Защита ослаблена»). */
+/** What exactly is weakened (the "Protection weakened" label). */
 export function weakenedParts(p: Status['protection']): string[] {
   if (!p) return [];
   const out: string[] = [];
-  if (!p.ask_on_first_use) out.push('брокер не спрашивает вас, когда агент берёт запись впервые');
-  if (!p.bind_host) out.push('пароль можно отправить на любой адрес, а не только на адрес записи');
+  if (!p.ask_on_first_use) out.push(t('home.status.weakenedNoAsk'));
+  if (!p.bind_host) out.push(t('home.status.weakenedAnyHost'));
   return out;
 }
 
 export function StatusCard({ focusUnlock }: { focusUnlock: boolean }) {
+  const t = useT();
   const { status, applyStatus, setWarning, warning, unlockNote, setUnlockNote } = useStatus();
   const lockAction = useAction();
   const [lockError, setLockError] = useState<ApiError | null>(null);
   const [termOpen, setTermOpen] = useState(false);
   const card = useRef<HTMLDivElement>(null);
-  // срок по умолчанию из настроек: у заблокированного хранилища в статусе его нет
+  // the default period from the settings: the status of a locked vault does not carry it
   const defaults = useAsync(() => (status?.state === 'locked' ? api.settings() : Promise.resolve(null)), [status?.state]);
   const refusals = useLockedRefusals(status?.state === 'locked');
 
@@ -73,9 +75,9 @@ export function StatusCard({ focusUnlock }: { focusUnlock: boolean }) {
                 <ShieldCheck className="size-5" aria-hidden />
               </span>
               <div className="min-w-0">
-                <h2 className="text-base font-semibold leading-tight">Хранилище разблокировано {untilText(status)}</h2>
+                <h2 className="text-base font-semibold leading-tight">{t('home.status.unlockedTitle', { until: untilText(status) })}</h2>
                 <p className="break-words text-sm text-muted-foreground">
-                  {status.server} · {status.email} · {status.clients > 0 ? `агентов на связи: ${status.clients}` : 'агенты сейчас не подключены'}
+                  {status.server} · {status.email} · {status.clients > 0 ? t('home.status.agentsOnline', { count: status.clients }) : t('home.status.noAgents')}
                 </p>
               </div>
             </div>
@@ -96,10 +98,10 @@ export function StatusCard({ focusUnlock }: { focusUnlock: boolean }) {
               >
                 {lockAction.busy && <Loader2 className="size-4 animate-spin" aria-hidden />}
                 <Lock className="size-4" aria-hidden />
-                Заблокировать сейчас
+                {t('home.status.lockNow')}
               </Button>
               <Button variant="outline" onClick={() => setTermOpen(true)}>
-                Сократить срок
+                {t('home.status.shorten')}
               </Button>
             </div>
           </div>
@@ -110,11 +112,11 @@ export function StatusCard({ focusUnlock }: { focusUnlock: boolean }) {
             <div role="status" data-testid="weakened" className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-warning/60 bg-warning/15 px-3 py-2 text-sm">
               <Badge variant="warning">
                 <ShieldAlert aria-hidden />
-                Защита ослаблена
+                {t('home.status.weakened')}
               </Badge>
-              <span>{weak.join('; ')}.</span>
+              <span>{t('home.status.weakenedSentence', { parts: fmt.list(weak) })}</span>
               <Link to="/settings" className="touch-target inline-flex items-center underline underline-offset-4 outline-none hover:no-underline">
-                Включить защиту в настройках
+                {t('home.status.weakenedFix')}
               </Link>
             </div>
           )}
@@ -134,10 +136,10 @@ export function StatusCard({ focusUnlock }: { focusUnlock: boolean }) {
             {restoring ? <Loader2 className="size-6 animate-spin" aria-hidden /> : <Lock className="size-6" aria-hidden />}
           </span>
           <div className="min-w-0">
-            <h2 className="text-xl font-semibold leading-tight">{restoring ? 'Восстанавливаем доступ к хранилищу…' : 'Нужен пароль от хранилища'}</h2>
-            <p className="mt-1 text-sm font-medium">Хранилище заблокировано: агенты не могут пользоваться записями, их запросы отклоняются.</p>
+            <h2 className="text-xl font-semibold leading-tight">{restoring ? t('home.status.restoring') : t('home.status.needPassword')}</h2>
+            <p className="mt-1 text-sm font-medium">{t('home.status.lockedLead')}</p>
             <p className="mt-1 text-sm text-muted-foreground" data-testid="lock-reason">
-              {restoring ? 'Брокер проверяет сохранённый вход на сервере. Это займёт несколько секунд.' : LOCK_REASON_TEXT[reason]}
+              {restoring ? t('home.status.restoringDetail') : lockReasonText(reason)}
             </p>
             {status.server && (
               <p className="mt-1 break-words text-sm text-muted-foreground">
@@ -148,15 +150,15 @@ export function StatusCard({ focusUnlock }: { focusUnlock: boolean }) {
         </div>
         {refusals.length > 0 && (
           <div role="status" data-testid="agent-stopped" className="rounded-lg border border-warning/60 bg-warning/15 px-3 py-2 text-sm">
-            <p className="font-semibold">Агент остановился</p>
+            <p className="font-semibold">{t('home.status.agentStopped')}</p>
             <ul className="mt-1 flex flex-col gap-0.5">
               {refusals.slice(0, 3).map((r) => (
                 <li key={`${r.agent}-${r.item}`}>
-                  {r.agent} не смог получить пароль{r.item ? ` для «${r.item}»` : ''}: хранилище заблокировано.
+                  {r.item ? t('home.status.agentStoppedItem', { agent: r.agent, item: r.item }) : t('home.status.agentStoppedNoItem', { agent: r.agent })}
                 </li>
               ))}
             </ul>
-            <p className="mt-1">Введите пароль от хранилища, затем попросите агента повторить.</p>
+            <p className="mt-1">{t('home.status.agentStoppedHint')}</p>
           </div>
         )}
         {!restoring && (
@@ -179,6 +181,7 @@ export function StatusCard({ focusUnlock }: { focusUnlock: boolean }) {
 }
 
 function TermDialog({ open, onClose, choices, status }: { open: boolean; onClose: () => void; choices: number[]; status: Status }) {
+  const t = useT();
   const { applyStatus } = useStatus();
   const { run, busy } = useAction();
   const [value, setValue] = useState('');
@@ -188,7 +191,7 @@ function TermDialog({ open, onClose, choices, status }: { open: boolean; onClose
 
   useEffect(() => {
     if (open) {
-      // по умолчанию — ближайший к нынешнему срок, а не «до перезапуска» (самый резкий)
+      // by default the period closest to the current one, not "until restart" (the sharpest)
       setValue(options[options.length - 1]?.value ?? '');
       setError(null);
     }
@@ -220,35 +223,35 @@ function TermDialog({ open, onClose, choices, status }: { open: boolean; onClose
       <Dialog open={open} onOpenChange={(o: boolean) => !o && !busy && onClose()}>
         <DialogPopup>
           <DialogHeader>
-            <DialogTitle>Сократить срок хранения пароля</DialogTitle>
+            <DialogTitle>{t('home.term.title')}</DialogTitle>
           </DialogHeader>
           <DialogBody className="flex flex-col gap-4">
             <p className="text-sm">
-              Сейчас пароль запомнен {untilText(status)}. Здесь срок можно только сократить. Чтобы продлить его, заблокируйте хранилище и введите пароль заново: там же выбирается новый срок.
+              {t('home.term.current', { until: untilText(status) })}
             </p>
             {choices.length > 0 ? (
               <div className="flex flex-col gap-1.5">
                 <label htmlFor="shorten" className="text-sm font-medium">
-                  Запомнить пароль не дольше (срок считается от последнего ввода пароля)
+                  {t('home.term.label')}
                 </label>
                 <ChoiceSelect id="shorten" value={value} options={options} onChange={setValue} className="max-w-72" />
               </div>
             ) : (
-              <Notice tone="info">Пароль запомнен только до перезапуска брокера. Короче срока нет.</Notice>
+              <Notice tone="info">{t('home.term.memoryOnly')}</Notice>
             )}
             {error && <ErrorNotice error={error} compact />}
             <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-between">
               <Button variant="ghost" onClick={() => setConfirmLock(true)} disabled={busy}>
-                Заблокировать и ввести пароль заново
+                {t('home.term.lockAndRelogin')}
               </Button>
               <div className="flex flex-col-reverse gap-2 sm:flex-row">
                 <Button variant="outline" onClick={onClose} disabled={busy}>
-                  Отмена
+                  {t('home.term.cancel')}
                 </Button>
                 {choices.length > 0 && (
                   <Button onClick={() => void save()} disabled={busy}>
                     {busy && <Loader2 className="size-4 animate-spin" aria-hidden />}
-                    Сократить срок
+                    {t('home.status.shorten')}
                   </Button>
                 )}
               </div>
@@ -258,13 +261,13 @@ function TermDialog({ open, onClose, choices, status }: { open: boolean; onClose
       </Dialog>
       <ConfirmDialog
         open={confirmLock}
-        title="Заблокировать хранилище?"
-        confirmLabel="Заблокировать"
+        title={t('home.lockConfirm.title')}
+        confirmLabel={t('home.lockConfirm.confirm')}
         busy={busy}
         onConfirm={() => void lockAndRelogin()}
         onCancel={() => setConfirmLock(false)}
       >
-        Агенты не смогут пользоваться записями, пока вы снова не введёте пароль от хранилища. Там же можно выбрать новый срок.
+        {t('home.lockConfirm.text')}
       </ConfirmDialog>
     </>
   );

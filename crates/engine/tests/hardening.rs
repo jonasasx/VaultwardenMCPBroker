@@ -56,16 +56,16 @@ impl Bound {
     }
 }
 
-// ---------------------------------------------------------------- SB-02
+// ---------------------------------------------------------------- audit path redaction
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb02_placeholder_in_the_url_path_never_reaches_the_journal() {
+async fn audit_path_redaction_placeholder_in_the_url_path_never_reaches_the_journal() {
     let x = TEnv::new();
     let a = x.srv.a_url.clone();
     let (text, is_err) = x
         .call(
             "http_request",
-            json!({"method": "GET", "url": format!("{a}/seen/{{{{vw:spike:token}}}}/tail?q=1")}),
+            json!({"method": "GET", "url": format!("{a}/seen/{{{{vw:sample-item:token}}}}/tail?q=1")}),
         )
         .await;
     assert!(!is_err, "{text}");
@@ -81,18 +81,18 @@ async fn sb02_placeholder_in_the_url_path_never_reaches_the_journal() {
         .into_iter()
         .find(|e| e.tool == ACTION_HTTP && e.status == "ok")
         .expect("audit event");
-    assert_eq!(ev.path, "/seen/{{vw:spike:token}}/tail", "{ev:?}");
+    assert_eq!(ev.path, "/seen/{{vw:sample-item:token}}/tail", "{ev:?}");
     require_no_leak("audit", &x.audit_text());
     // and so does the answer
     assert!(
-        text.contains("/seen/{{vw:spike:token}}/tail"),
+        text.contains("/seen/{{vw:sample-item:token}}/tail"),
         "final_url must show the path as typed: {text}"
     );
     require_no_leak("answer", &text);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb02_denied_and_failed_calls_keep_the_path_as_typed_too() {
+async fn audit_path_redaction_denied_and_failed_calls_keep_the_path_as_typed_too() {
     // a record whose URI is not the server: denied, and the denial event has the typed path
     let x = TEnv::new();
     let (_, is_err) = x
@@ -113,12 +113,12 @@ async fn sb02_denied_and_failed_calls_keep_the_path_as_typed_too() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb02_question_mark_inside_a_placeholder_does_not_cut_the_path() {
+async fn audit_path_redaction_question_mark_inside_a_placeholder_does_not_cut_the_path() {
     let x = TEnv::new();
     let (_, _) = x
         .call(
             "http_request",
-            json!({"method": "GET", "url": format!("{}/a/{{{{vw:spike:token}}}}/b?z=1#f", x.srv.a_url)}),
+            json!({"method": "GET", "url": format!("{}/a/{{{{vw:sample-item:token}}}}/b?z=1#f", x.srv.a_url)}),
         )
         .await;
     let ev = x
@@ -127,13 +127,13 @@ async fn sb02_question_mark_inside_a_placeholder_does_not_cut_the_path() {
         .into_iter()
         .find(|e| e.tool == ACTION_HTTP)
         .expect("event");
-    assert_eq!(ev.path, "/a/{{vw:spike:token}}/b");
+    assert_eq!(ev.path, "/a/{{vw:sample-item:token}}/b");
 }
 
-// ---------------------------------------------------------------- SB-04
+// ---------------------------------------------------------------- approval scope
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb04_the_approval_names_the_method_the_path_the_command_and_the_file() {
+async fn approval_scope_the_approval_names_the_method_the_path_the_command_and_the_file() {
     let x = TEnv::with(&TOpt {
         no_uri: true,
         ..TOpt::default()
@@ -192,7 +192,7 @@ async fn sb04_the_approval_names_the_method_the_path_the_command_and_the_file() 
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb04_always_is_not_remembered_for_write_file_and_asks_again() {
+async fn approval_scope_always_is_not_remembered_for_write_file_and_asks_again() {
     let x = TEnv::with(&TOpt {
         no_uri: true,
         ..TOpt::default()
@@ -229,7 +229,7 @@ async fn sb04_always_is_not_remembered_for_write_file_and_asks_again() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb04_always_still_works_for_http_hosts() {
+async fn approval_scope_always_still_works_for_http_hosts() {
     let x = TEnv::with(&TOpt {
         no_uri: true,
         ..TOpt::default()
@@ -242,16 +242,16 @@ async fn sb04_always_still_works_for_http_hosts() {
     assert_eq!(x.approver.count(), 1, "http: remembered");
 }
 
-// ---------------------------------------------------------------- SB-08
+// ---------------------------------------------------------------- file hash
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb08_the_hash_of_a_file_is_given_only_without_placeholders() {
+async fn file_hash_the_hash_of_a_file_is_given_only_without_placeholders() {
     let x = TEnv::new();
     let dir = tmp_dir();
     let (text, _) = x
         .call(
             "write_file",
-            json!({"path": dir.join("secret.env"), "template": "{{vw:spike:token}}"}),
+            json!({"path": dir.join("secret.env"), "template": "{{vw:sample-item:token}}"}),
         )
         .await;
     let r: Value = serde_json::from_str(&text).unwrap();
@@ -273,10 +273,10 @@ async fn sb08_the_hash_of_a_file_is_given_only_without_placeholders() {
     }
 }
 
-// ---------------------------------------------------------------- SB-09
+// ---------------------------------------------------------------- host binding
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb09_the_scheme_must_match_the_record() {
+async fn host_binding_the_scheme_must_match_the_record() {
     // the record names the server over https; the agent asks for it over plain http
     let b = bound(|s| vec![s.a_url.replace("http://", "https://")]);
     let (text, is_err) = b
@@ -290,7 +290,7 @@ async fn sb09_the_scheme_must_match_the_record() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb09_the_port_must_match_the_record() {
+async fn host_binding_the_port_must_match_the_record() {
     let b = bound(|s| vec![s.a_url.clone()]);
     // the same host, the other test server's port
     let (text, is_err) = b
@@ -314,7 +314,7 @@ async fn sb09_the_port_must_match_the_record() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb09_user_information_in_the_request_url_is_refused() {
+async fn host_binding_user_information_in_the_request_url_is_refused() {
     let b = bound(|s| vec![s.a_url.clone()]);
     let host = host_of(&b.srv.a_url);
     for url in [
@@ -344,7 +344,7 @@ async fn sb09_user_information_in_the_request_url_is_refused() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb09_the_host_header_cannot_be_set() {
+async fn host_binding_the_host_header_cannot_be_set() {
     let b = bound(|s| vec![s.a_url.clone()]);
     for name in ["Host", "host", "HOST", " Host "] {
         let (text, is_err) = b
@@ -360,7 +360,7 @@ async fn sb09_the_host_header_cannot_be_set() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb09_a_matching_record_still_works() {
+async fn host_binding_a_matching_record_still_works() {
     let b = bound(|s| vec![s.a_url.clone()]);
     let (text, is_err) = b
         .call(
@@ -379,7 +379,7 @@ async fn sb09_a_matching_record_still_works() {
     assert_eq!(ev.decision, "uri_match");
 }
 
-// ---------------------------------------------------------------- SB-10
+// ---------------------------------------------------------------- network guard
 
 fn strict() -> TEnv {
     TEnv::with(&TOpt {
@@ -397,7 +397,7 @@ fn strict_with_uris() -> TEnv {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb10_loopback_is_refused_when_the_record_does_not_name_it() {
+async fn network_guard_loopback_is_refused_when_the_record_does_not_name_it() {
     let x = strict();
     // `nouri` has no URI: the user would be asked, but the destination is closed before anything is sent
     let (text, is_err) = x
@@ -406,7 +406,10 @@ async fn sb10_loopback_is_refused_when_the_record_does_not_name_it() {
             json!({"method": "GET", "url": format!("{}/bearer", x.srv.a_url), "headers": {"Authorization": "Bearer {{vw:nouri:token}}"}}),
         )
         .await;
-    assert!(is_err && text.contains("адрес назначения закрыт"), "{text}");
+    assert!(
+        is_err && text.contains("the destination address is closed"),
+        "{text}"
+    );
     assert!(x.srv.log().is_empty(), "the server must not be contacted");
     // also without any placeholder: the broker is not a way out of the agent's network sandbox
     let (text, is_err) = x
@@ -415,7 +418,10 @@ async fn sb10_loopback_is_refused_when_the_record_does_not_name_it() {
             json!({"method": "GET", "url": format!("{}/bearer", x.srv.a_url)}),
         )
         .await;
-    assert!(is_err && text.contains("адрес назначения закрыт"), "{text}");
+    assert!(
+        is_err && text.contains("the destination address is closed"),
+        "{text}"
+    );
     assert!(x.srv.log().is_empty());
     let ev = x
         .auditor
@@ -427,7 +433,7 @@ async fn sb10_loopback_is_refused_when_the_record_does_not_name_it() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb10_metadata_private_and_link_local_addresses_are_refused() {
+async fn network_guard_metadata_private_and_link_local_addresses_are_refused() {
     let x = strict();
     for url in [
         "http://169.254.169.254/latest/meta-data/",
@@ -446,7 +452,7 @@ async fn sb10_metadata_private_and_link_local_addresses_are_refused() {
             .call("http_request", json!({"method": "GET", "url": url}))
             .await;
         assert!(
-            is_err && text.contains("адрес назначения закрыт"),
+            is_err && text.contains("the destination address is closed"),
             "{url}: {text}"
         );
         assert!(
@@ -457,13 +463,13 @@ async fn sb10_metadata_private_and_link_local_addresses_are_refused() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb10_the_endpoint_named_by_the_record_is_allowed() {
-    // `spike` names both test servers in its URIs: loopback works for exactly these endpoints
+async fn network_guard_the_endpoint_named_by_the_record_is_allowed() {
+    // `sample-item` names both test servers in its URIs: loopback works for exactly these endpoints
     let x = strict_with_uris();
     let (text, is_err) = x
         .call(
             "http_request",
-            json!({"method": "GET", "url": format!("{}/bearer", x.srv.a_url), "headers": {"Authorization": "Bearer {{vw:spike:token}}"}}),
+            json!({"method": "GET", "url": format!("{}/bearer", x.srv.a_url), "headers": {"Authorization": "Bearer {{vw:sample-item:token}}"}}),
         )
         .await;
     assert!(!is_err, "{text}");
@@ -478,23 +484,26 @@ async fn sb10_the_endpoint_named_by_the_record_is_allowed() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb10_a_redirect_to_a_private_address_is_refused() {
+async fn network_guard_a_redirect_to_a_private_address_is_refused() {
     let x = strict_with_uris();
     let (text, is_err) = x
         .call(
             "http_request",
-            json!({"method": "GET", "url": format!("{}/redirect-meta", x.srv.a_url), "headers": {"Authorization": "Bearer {{vw:spike:token}}"}}),
+            json!({"method": "GET", "url": format!("{}/redirect-meta", x.srv.a_url), "headers": {"Authorization": "Bearer {{vw:sample-item:token}}"}}),
         )
         .await;
-    assert!(is_err && text.contains("адрес назначения закрыт"), "{text}");
+    assert!(
+        is_err && text.contains("the destination address is closed"),
+        "{text}"
+    );
     // the first hop was made (the record names it), the second was not
     assert_eq!(x.srv.log_for("A"), 1);
 }
 
-// ---------------------------------------------------------------- SB-19
+// ---------------------------------------------------------------- host oracle
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb19_a_missing_record_and_a_denied_host_look_the_same() {
+async fn host_oracle_a_missing_record_and_a_denied_host_look_the_same() {
     let x = TEnv::new();
     let (missing, e1) = x
         .call(
@@ -512,17 +521,17 @@ async fn sb19_a_missing_record_and_a_denied_host_look_the_same() {
     assert_eq!(missing, denied, "the agent must not tell them apart");
 }
 
-// ---------------------------------------------------------------- SB-11
+// ---------------------------------------------------------------- file permissions
 
 async fn refused_write(x: &TEnv, path: std::path::PathBuf, why: &str) {
     let (text, is_err) = x
         .call(
             "write_file",
-            json!({"path": path, "template": "K={{vw:spike:token}}"}),
+            json!({"path": path, "template": "K={{vw:sample-item:token}}"}),
         )
         .await;
     assert!(
-        is_err && text.contains("путь отклонён"),
+        is_err && text.contains("path rejected"),
         "{why}: {path:?}: {text}"
     );
     // nothing was created, not even a file with another spelling of the name
@@ -534,7 +543,7 @@ async fn refused_write(x: &TEnv, path: std::path::PathBuf, why: &str) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb11_windows_name_tricks_are_refused() {
+async fn file_permissions_windows_name_tricks_are_refused() {
     if !cfg!(windows) {
         return;
     }
@@ -576,10 +585,10 @@ async fn sb11_windows_name_tricks_are_refused() {
         let (text, is_err) = x
             .call(
                 "write_file",
-                json!({"path": p, "template": "K={{vw:spike:token}}"}),
+                json!({"path": p, "template": "K={{vw:sample-item:token}}"}),
             )
             .await;
-        assert!(is_err && text.contains("путь отклонён"), "{rel}: {text}");
+        assert!(is_err && text.contains("path rejected"), "{rel}: {text}");
         assert!(!p.exists(), "{rel} was created");
     }
     // the broker's own data and program folders
@@ -593,10 +602,10 @@ async fn sb11_windows_name_tricks_are_refused() {
             let (text, is_err) = x
                 .call(
                     "write_file",
-                    json!({"path": p, "template": "K={{vw:spike:token}}", "overwrite": true}),
+                    json!({"path": p, "template": "K={{vw:sample-item:token}}", "overwrite": true}),
                 )
                 .await;
-            assert!(is_err && text.contains("путь отклонён"), "{rel}: {text}");
+            assert!(is_err && text.contains("path rejected"), "{rel}: {text}");
             assert_eq!(p.exists(), existed, "{rel}");
         }
     }
@@ -604,7 +613,7 @@ async fn sb11_windows_name_tricks_are_refused() {
     let (text, is_err) = x
         .call(
             "write_file",
-            json!({"path": dir.join("ok.env"), "template": "K={{vw:spike:token}}"}),
+            json!({"path": dir.join("ok.env"), "template": "K={{vw:sample-item:token}}"}),
         )
         .await;
     assert!(!is_err, "{text}");
@@ -620,7 +629,7 @@ fn icacls(p: &std::path::Path) -> String {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb11_the_file_is_readable_by_its_owner_only_also_after_an_overwrite() {
+async fn file_permissions_the_file_is_readable_by_its_owner_only_also_after_an_overwrite() {
     if !cfg!(windows) {
         return;
     }
@@ -632,7 +641,7 @@ async fn sb11_the_file_is_readable_by_its_owner_only_also_after_an_overwrite() {
         let (text, is_err) = x
             .call(
                 "write_file",
-                json!({"path": p, "template": "K={{vw:spike:token}}"}),
+                json!({"path": p, "template": "K={{vw:sample-item:token}}"}),
             )
             .await;
         assert!(!is_err, "{text}");
@@ -647,7 +656,7 @@ async fn sb11_the_file_is_readable_by_its_owner_only_also_after_an_overwrite() {
         let (text, is_err) = x
             .call(
                 "write_file",
-                json!({"path": p, "template": "K2={{vw:spike:token}}", "overwrite": true}),
+                json!({"path": p, "template": "K2={{vw:sample-item:token}}", "overwrite": true}),
             )
             .await;
         assert!(!is_err, "{text}");

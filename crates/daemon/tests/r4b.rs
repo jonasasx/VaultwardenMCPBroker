@@ -111,7 +111,7 @@ async fn server_check_tells_vaultwarden_unknown_and_unreachable_without_sending_
     assert_eq!(v["reachable"], false);
     assert!(v["kind"].is_null());
     let msg = v["message"].as_str().unwrap();
-    assert!(msg.contains("Сервер не отвечает"), "{msg}");
+    assert!(msg.contains("The server does not answer"), "{msg}");
 
     // http to a name that is not loopback is refused before any request
     for bad in ["http://vault.example.test", "ftp://x", "not a url", ""] {
@@ -218,7 +218,7 @@ async fn the_card_carries_total_time_address_mismatch_hosts_and_the_status_the_p
         json!({"ask_on_first_use": true, "bind_host": false})
     );
 
-    let item = "spike-broker-test";
+    let item = "test-item";
     let t = ask(
         &c,
         p(
@@ -339,7 +339,7 @@ async fn a_notification_is_requested_once_per_approval_when_the_window_is_closed
     let t = ask(
         &c,
         p(
-            "spike-broker-test",
+            "test-item",
             "exec",
             "",
             json!({"command_preview": "echo SECRET-LOOKING-COMMAND"}),
@@ -348,8 +348,11 @@ async fn a_notification_is_requested_once_per_approval_when_the_window_is_closed
     wait_until("the approval is queued", || e.app().approvals.count() == 1).await;
     assert_eq!(e.notifier.count(), 1);
     let text = e.notifier.texts().remove(0);
-    assert!(text.contains("Агент ждёт вашего ответа"), "{text}");
-    assert!(text.contains("«spike-broker-test»"), "{text}");
+    assert!(
+        text.contains("An agent is waiting for your answer"),
+        "{text}"
+    );
+    assert!(text.contains("\"test-item\""), "{text}");
     assert!(
         !text.contains("SECRET-LOOKING-COMMAND") && !text.contains("echo"),
         "no command text: {text}"
@@ -376,7 +379,7 @@ async fn a_notification_is_requested_once_per_approval_when_the_window_is_closed
     )
     .await;
     let _ = t.await;
-    let t = ask(&c, p("spike-broker-test", "exec", "", json!({})));
+    let t = ask(&c, p("test-item", "exec", "", json!({})));
     let _ = pending(&w, 1).await;
     assert_eq!(e.notifier.count(), 1, "the open window shows it itself");
     let a = w.req("GET", "/api/approvals", None).await.1;

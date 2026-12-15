@@ -13,7 +13,7 @@ use engine::testkit::{
 use serde_json::{Value, json};
 
 fn tok() -> Value {
-    json!("{{vw:spike:token}}")
+    json!("{{vw:sample-item:token}}")
 }
 
 #[test]
@@ -29,7 +29,7 @@ fn initialize_instructions() {
         (
             vec![],
             vec![],
-            Box::new(|s| s.starts_with("ORIGINAL INSTRUCTIONS\n\n") && s.contains("{{vw:запись}}")),
+            Box::new(|s| s.starts_with("ORIGINAL INSTRUCTIONS\n\n") && s.contains("{{vw:item}}")),
         ),
         (
             vec!["--instructions", "prepend"],
@@ -143,7 +143,10 @@ fn substitution_and_scrub() {
         !is_err && text == sha_hex(T_TOKEN.as_bytes()),
         "hash: {is_err} {text}"
     );
-    let (text, _) = c.call_tool("len", &json!({"value": "Bearer {{vw:spike:token}} tail"}));
+    let (text, _) = c.call_tool(
+        "len",
+        &json!({"value": "Bearer {{vw:sample-item:token}} tail"}),
+    );
     assert_eq!(
         text,
         format!("Bearer {T_TOKEN} tail").len().to_string(),
@@ -152,13 +155,13 @@ fn substitution_and_scrub() {
     // the answer is scrubbed; the login is not
     let (text, _) = c.call_tool(
         "echo",
-        &json!({"v": tok(), "u": "{{vw:spike:login}}", "arr": [tok(), {"x": "{{vw:spike:special}}"}], "n": 5}),
+        &json!({"v": tok(), "u": "{{vw:sample-item:login}}", "arr": [tok(), {"x": "{{vw:sample-item:special}}"}], "n": 5}),
     );
     require_no_leak("echo", &text);
     assert!(
-        text.contains("[REDACTED:spike:token]")
+        text.contains("[REDACTED:sample-item:token]")
             && text.contains(T_LOGIN)
-            && text.contains("[REDACTED:spike:special]")
+            && text.contains("[REDACTED:sample-item:special]")
             && text.contains(r#""n":5"#),
         "echo: {text}"
     );
@@ -187,7 +190,7 @@ fn substitution_and_scrub() {
     // a placeholder in the tool name is not substituted
     let r = c.request(
         "tools/call",
-        &json!({"name": "{{vw:spike:token}}", "arguments": {}}),
+        &json!({"name": "{{vw:sample-item:token}}", "arguments": {}}),
     );
     let (txt, is_err) = parse_tool_result(&r);
     assert!(is_err && !txt.contains(T_TOKEN), "name: {txt}");
@@ -198,14 +201,14 @@ fn substitution_and_scrub() {
     assert!(
         !se.contains("SPIKE-tok")
             && !se.contains("987xyz")
-            && se.contains("E:[REDACTED:spike:token]:E"),
+            && se.contains("E:[REDACTED:sample-item:token]:E"),
         "stderr: {se:?}"
     );
     // the audit has no values but has names
     let ab = std::fs::read_to_string(&w.audit).unwrap();
     require_no_leak("audit", &ab);
     assert!(
-        ab.contains(r#""spike:token""#),
+        ab.contains(r#""sample-item:token""#),
         "audit without placeholder names: {ab}"
     );
     for ln in c.all_lines() {
@@ -218,7 +221,7 @@ fn string_ids() {
     let srv = TestSrv::new();
     let w = wrap_client(&srv, &[], &[], &[]);
     w.client.initialize();
-    w.client.send_raw(br#"{"jsonrpc":"2.0","id":"abc","method":"tools/call","params":{"name":"hash","arguments":{"value":"{{vw:spike:token}}"}}}"#);
+    w.client.send_raw(br#"{"jsonrpc":"2.0","id":"abc","method":"tools/call","params":{"name":"hash","arguments":{"value":"{{vw:sample-item:token}}"}}}"#);
     w.client.wait_lines(2);
     let ls = w.client.all_lines();
     let last = String::from_utf8_lossy(ls.last().unwrap()).into_owned();
@@ -241,10 +244,10 @@ fn unknown_placeholder_is_not_sent() {
     let before = call_count(c);
     let (text, is_err) = c.call_tool("echo", &json!({"v": "{{vw:нет-такой}}"}));
     assert!(
-        is_err && !text.contains("нет-такой") && text.contains("не найдены"),
+        is_err && !text.contains("нет-такой") && text.contains("not found"),
         "{is_err} {text}"
     );
-    let (text, is_err) = c.call_tool("echo", &json!({"v": "{{vw:spike:нет-поля}}"}));
+    let (text, is_err) = c.call_tool("echo", &json!({"v": "{{vw:sample-item:нет-поля}}"}));
     assert!(is_err && !text.contains("нет-поля"), "{is_err} {text}");
     assert_eq!(call_count(c), before, "the call reached the server");
     let ab = std::fs::read_to_string(&w.audit).unwrap();
@@ -315,7 +318,7 @@ fn images_modes() {
         );
         let (has_img, has_mark) = (
             r.contains(r#""type":"image""#),
-            r.contains("скрыт брокером"),
+            r.contains("hidden by the broker"),
         );
         match mode {
             "mark" => assert!(!has_img && has_mark, "mark: {r}"),
@@ -336,7 +339,7 @@ fn big_messages() {
     let big = "я".repeat(1 << 20);
     let (text, is_err) = c.call_tool(
         "hash",
-        &json!({"value": format!("{big}{{{{vw:spike:token}}}}")}),
+        &json!({"value": format!("{big}{{{{vw:sample-item:token}}}}")}),
     );
     assert!(
         !is_err && text == sha_hex(format!("{big}{T_TOKEN}").as_bytes()),
@@ -349,7 +352,7 @@ fn big_messages() {
         !is_err
             && text.len() >= 3 << 20
             && !text.contains(T_TOKEN)
-            && text.ends_with("[REDACTED:spike:token]"),
+            && text.ends_with("[REDACTED:sample-item:token]"),
         "3 MB answer: {is_err} len={} tail={:?}",
         text.len(),
         &text[text.len().saturating_sub(40)..]
@@ -368,10 +371,10 @@ fn parallel_20() {
         hs.push(std::thread::spawn(move || {
             let (text, is_err) = c.call_tool(
                 "slow",
-                &json!({"i": i, "ms": 20 + (i * 37) % 90, "value": "{{vw:spike:token}}"}),
+                &json!({"i": i, "ms": 20 + (i * 37) % 90, "value": "{{vw:sample-item:token}}"}),
             );
             assert!(
-                !is_err && text == format!("done {i} [REDACTED:spike:token]"),
+                !is_err && text == format!("done {i} [REDACTED:sample-item:token]"),
                 "{i}: {is_err} {text:?}"
             );
         }));
@@ -438,7 +441,18 @@ fn pid_alive(pid: u32) -> bool {
     String::from_utf8_lossy(&out.stdout).contains(&pid.to_string())
 }
 
-#[cfg(windows)]
+/// A process that is gone or only a zombie (waiting for its parent to collect it) is not alive.
+#[cfg(unix)]
+fn pid_alive(pid: u32) -> bool {
+    let out = std::process::Command::new("ps")
+        .args(["-o", "stat=", "-p", &pid.to_string()])
+        .output()
+        .unwrap();
+    let stat = String::from_utf8_lossy(&out.stdout);
+    let stat = stat.trim();
+    !stat.is_empty() && !stat.starts_with('Z')
+}
+
 fn read_pid(f: &std::path::Path) -> u32 {
     for _ in 0..100 {
         if let Ok(b) = std::fs::read_to_string(f)
@@ -451,8 +465,7 @@ fn read_pid(f: &std::path::Path) -> u32 {
     panic!("pid file did not appear");
 }
 
-/// No orphans: EOF, a server that ignores EOF (killed after --grace), and a shell killed hard.
-#[cfg(windows)]
+/// No orphans: EOF, a server that ignores EOF (killed after --grace), and a shell killed hard (Windows: the job).
 #[test]
 fn lifecycle_without_orphans() {
     let srv = TestSrv::new();
@@ -489,25 +502,28 @@ fn lifecycle_without_orphans() {
     );
     assert_ne!(code, 0, "killed after grace: the code must not be 0");
     // 3) the shell is killed hard (no /T): the server goes with the job
-    let pf3 = dir.join("p3");
-    let mut w = wrap_client(
-        &srv,
-        &[("VW_MCP_BROKER_FAKE_PIDFILE", pf3.to_str().unwrap())],
-        &[],
-        &["--ignore-eof"],
-    );
-    w.client.initialize();
-    let pid = read_pid(&pf3);
-    w.client.kill();
-    let dl = Instant::now() + Duration::from_secs(5);
-    while pid_alive(pid) && Instant::now() < dl {
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    if pid_alive(pid) {
-        let _ = std::process::Command::new("taskkill")
-            .args(["/PID", &pid.to_string(), "/F"])
-            .output();
-        panic!("orphan: server {pid} outlived the shell");
+    #[cfg(windows)]
+    {
+        let pf3 = dir.join("p3");
+        let mut w = wrap_client(
+            &srv,
+            &[("VW_MCP_BROKER_FAKE_PIDFILE", pf3.to_str().unwrap())],
+            &[],
+            &["--ignore-eof"],
+        );
+        w.client.initialize();
+        let pid = read_pid(&pf3);
+        w.client.kill();
+        let dl = Instant::now() + Duration::from_secs(5);
+        while pid_alive(pid) && Instant::now() < dl {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        if pid_alive(pid) {
+            let _ = std::process::Command::new("taskkill")
+                .args(["/PID", &pid.to_string(), "/F"])
+                .output();
+            panic!("orphan: server {pid} outlived the shell");
+        }
     }
 }
 
@@ -571,7 +587,7 @@ fn approvals() {
     let before = call_count(c);
     let (text, is_err) = c.call_tool("len", &json!({"value": tok()}));
     assert!(
-        is_err && text.contains("не разрешил") && call_count(c) == before,
+        is_err && text.contains("did not allow the use of the secret") && call_count(c) == before,
         "deny: {is_err} {text}"
     );
     let w2 = wrap_client(&srv, &[], &["--ask=false", "--approve", "deny"], &[]);
@@ -590,9 +606,9 @@ async fn in_process_one_question_per_server() {
     let x = TEnv::new();
     x.approver.set_decision(engine::Decision::AllowAlways);
     let input = concat!(
-        r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"len","arguments":{"value":"{{vw:spike:token}}"}}}"#,
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"len","arguments":{"value":"{{vw:sample-item:token}}"}}}"#,
         "\n",
-        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"len","arguments":{"value":"{{vw:spike:token}}"}}}"#,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"len","arguments":{"value":"{{vw:sample-item:token}}"}}}"#,
         "\n"
     );
     let (out_w, mut out_r) = tokio::io::duplex(1 << 20);
@@ -610,7 +626,7 @@ async fn in_process_one_question_per_server() {
     let code = run_wrap(Arc::clone(&x.engine), cfg).await;
     assert_eq!(code, 0);
     let out = String::from_utf8(reader.await.unwrap()).unwrap();
-    // "always" is not offered for a wrapped MCP tool (SB-16): the answer counts as "once", each call asks
+    // "always" is not offered for a wrapped MCP tool: the answer counts as "once", each call asks
     assert_eq!(
         x.approver.count(),
         2,

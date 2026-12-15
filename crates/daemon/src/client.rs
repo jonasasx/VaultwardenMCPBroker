@@ -192,7 +192,7 @@ pub struct DaemonClient {
 /// The variables a daemon started by a client keeps. The client is the agent's `vaultwarden-mcp-broker mcp`, and its
 /// environment is whatever the agent's configuration says: a daemon that inherited it would take its library
 /// paths, proxy, debug switches and data directory from the agent. Everything else is dropped.
-const DAEMON_ENV: [&str; 28] = [
+const DAEMON_ENV: [&str; 30] = [
     "SystemRoot",
     "SystemDrive",
     "windir",
@@ -219,6 +219,8 @@ const DAEMON_ENV: [&str; 28] = [
     "USER",
     "XDG_DATA_HOME",
     "XDG_RUNTIME_DIR",
+    "DBUS_SESSION_BUS_ADDRESS",
+    "TMPDIR",
     "DISPLAY",
     "WAYLAND_DISPLAY",
 ];
@@ -270,6 +272,7 @@ impl DaemonClient {
             settings: RwLock::new(WireSettings {
                 ask_on_first_use: true,
                 bind_host: true,
+                allow_all: false,
             }),
             grants: LocalGrants::default(),
         })
@@ -515,8 +518,11 @@ impl Resolver for DaemonResolver {
         let res: ResolveResult = c.call("resolve", params).await.map_err(|e| {
             if matches!(e, CallError::NoDaemon) {
                 eprintln!(
-                    "vaultwarden-mcp-broker: брокер не запущен и не запустился за {} с. Запустите «vaultwarden-mcp-broker daemon» или откройте окно брокера",
-                    c.cfg.start_wait.as_secs()
+                    "{}",
+                    i18n::t!(
+                        "daemon.client.noDaemon",
+                        seconds = c.cfg.start_wait.as_secs()
+                    )
                 );
             }
             SecretError(e.kind())
@@ -603,6 +609,7 @@ impl SettingsSource for DaemonSettings {
         Settings {
             ask_on_first_use: s.ask_on_first_use,
             bind_host: s.bind_host,
+            allow_all: s.allow_all,
         }
     }
 }

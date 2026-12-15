@@ -1,5 +1,5 @@
 //! The management window as seen by the daemon: one-time login tokens, window sessions, "is the window open",
-//! the throttled opening of the browser and the confirmation codes of changes that weaken the protection.
+//! the throttled opening of the browser and which sessions have passed the user verification.
 //!
 //! The window is served over HTTP on 127.0.0.1, which any session of the machine reaches. The daemon itself puts
 //! something on a screen (a browser, a notification) only when its own session is the one of the user at the
@@ -8,8 +8,8 @@
 //! agent what to ask the user and reports the state.
 //!
 //! Every token and every session is journalled with the agent that asked for it, when there is one. A session
-//! remembers whether an agent opened it (`opened_by_agent`) and when it was created: changes that weaken the
-//! protection need a session that is fresh and was not opened by an agent.
+//! remembers whether an agent opened it (`opened_by_agent`; a hint, never the authority) and, for the decisions on
+//! requests, whether its person passed the verification of [`crate::verify`] a few minutes ago.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU16, Ordering};
@@ -26,12 +26,6 @@ use crate::fsutil;
 pub const TOKEN_TTL: Duration = Duration::from_secs(30);
 /// Lifetime of a window session.
 pub const SESSION_TTL: Duration = Duration::from_secs(12 * 3600);
-/// A session younger than this may change the settings that weaken the protection.
-pub const FRESH_SESSION: Duration = Duration::from_secs(10 * 60);
-/// Lifetime of a confirmation code.
-pub const CONFIRM_TTL: Duration = Duration::from_secs(120);
-/// Wrong attempts before a confirmation code is void.
-pub const CONFIRM_TRIES: u32 = 3;
 /// The window counts as open while the page polled the API this recently.
 pub const OPEN_WINDOW: Duration = Duration::from_secs(20);
 /// Minimum interval between two automatic openings.
@@ -51,17 +45,17 @@ pub fn launch_browser(url: &str) -> std::io::Result<()> {
     }
     #[cfg(not(windows))]
     {
-        let mut cmd;
-        #[cfg(target_os = "macos")]
-        {
-            cmd = std::process::Command::new("open");
-            cmd.arg(url);
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            cmd = std::process::Command::new("xdg-open");
-            cmd.arg(url);
-        }
+        // the program is named by an absolute path and never looked up through `PATH`: a process of the same user
+        // that puts its own `open` or `xdg-open` first in the `PATH` of the daemon would get the address, and with it
+        // the one-time token
+        let program = browser_program(&|p| std::path::Path::new(p).is_file()).ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "no browser launcher in a fixed directory",
+            )
+        })?;
+        let mut cmd = std::process::Command::new(program);
+        cmd.arg(url);
         cmd.stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());
@@ -71,6 +65,25 @@ pub fn launch_browser(url: &str) -> std::io::Result<()> {
         });
         Ok(())
     }
+}
+
+/// Where the launcher of the default browser is looked for, in this order. Fixed directories only.
+#[cfg(not(windows))]
+const BROWSER_LAUNCHERS: &[&str] = if cfg!(target_os = "macos") {
+    &["/usr/bin/open"]
+} else {
+    &[
+        "/usr/bin/xdg-open",
+        "/bin/xdg-open",
+        "/usr/local/bin/xdg-open",
+    ]
+};
+
+/// The first launcher of [`BROWSER_LAUNCHERS`] that `exists`; `None` when there is none (the browser is then not
+/// started).
+#[cfg(not(windows))]
+fn browser_program(exists: &dyn Fn(&str) -> bool) -> Option<&'static str> {
+    BROWSER_LAUNCHERS.iter().copied().find(|p| exists(p))
 }
 
 /// Opens a URL in the default browser.
@@ -128,7 +141,7 @@ fn agent_label(id: &str) -> String {
         "codex" => "Codex".into(),
         "qwen-code" | "qwen" => "Qwen Code".into(),
         "agent-hub" | "agent_hub" | "agent-hub-validator" => "Agent Hub".into(),
-        "" | "unknown" => "Агент".into(),
+        "" | "unknown" => i18n::t!("daemon.window.agentUnknown"),
         other => other.chars().filter(|c| !c.is_control()).take(40).collect(),
     }
 }
@@ -160,12 +173,6 @@ struct SessionRec {
     info: SessionInfo,
 }
 
-struct ConfirmRec {
-    code: String,
-    exp: SystemTime,
-    tries: u32,
-}
-
 /// State of the window.
 pub struct Window {
     clock: Arc<dyn Clock>,
@@ -179,7 +186,7 @@ pub struct Window {
     port: AtomicU16,
     tokens: Mutex<HashMap<String, TokenRec>>,
     sessions: Mutex<HashMap<String, SessionRec>>,
-    confirms: Mutex<HashMap<String, ConfirmRec>>,
+    verified: Mutex<HashMap<String, SystemTime>>,
     last_seen: Mutex<Option<SystemTime>>,
     last_open: Mutex<Option<SystemTime>>,
 }
@@ -207,7 +214,7 @@ impl Window {
             port: AtomicU16::new(0),
             tokens: Mutex::new(HashMap::new()),
             sessions: Mutex::new(HashMap::new()),
-            confirms: Mutex::new(HashMap::new()),
+            verified: Mutex::new(HashMap::new()),
             last_seen: Mutex::new(None),
             last_open: Mutex::new(None),
         }
@@ -291,7 +298,7 @@ impl Window {
     }
 
     /// An agent waits for an answer. When the window is not open (nobody polls the API), shows a notification
-    /// «Агент ждёт вашего ответа…» whose click opens the window; the login token is issued at the click, not
+    /// "An agent is waiting for your answer…" whose click opens the window; the login token is issued at the click, not
     /// here. The text names the agent and the record, never a value or a command. Returns whether a
     /// notification was requested.
     pub fn notify_pending(self: &Arc<Self>, agent: &str, item: &str) -> bool {
@@ -302,9 +309,10 @@ impl Window {
             return false;
         };
         let item: String = item.chars().filter(|c| !c.is_control()).take(60).collect();
-        let text = format!(
-            "Агент ждёт вашего ответа: {} просит доступ к записи «{item}»",
-            agent_label(agent)
+        let text = i18n::t!(
+            "daemon.window.pending",
+            agent = agent_label(agent),
+            item = item
         );
         let w = Arc::clone(self);
         n.notify(
@@ -342,17 +350,18 @@ impl Window {
         self.port.load(Ordering::SeqCst)
     }
 
-    /// A URL that logs the browser in once: `http://127.0.0.1:<port>/#token=...&view=<view>`.
+    /// A URL that logs the browser in once: `http://127.0.0.1:<port>/#token=...&view=<view>`. `None` when the system
+    /// cannot give a random token (never an empty or a fixed one).
     #[must_use]
-    pub fn login_url(&self, view: &str) -> String {
+    pub fn login_url(&self, view: &str) -> Option<String> {
         self.login_url_for(view, None, "auto")
     }
 
     /// Like [`Window::login_url`], noting which agent asked for the window (`initiator`) and through what
     /// (`via`: `open`, `auto`, `dev`). The issue is journalled.
     #[must_use]
-    pub fn login_url_for(&self, view: &str, initiator: Option<&str>, via: &str) -> String {
-        let token = fsutil::random_hex(32).unwrap_or_default();
+    pub fn login_url_for(&self, view: &str, initiator: Option<&str>, via: &str) -> Option<String> {
+        let token = fsutil::random_hex(32).ok().filter(|t| t.len() == 64)?;
         let now = self.clock.now();
         let initiator = initiator.map(str::to_string);
         {
@@ -367,10 +376,10 @@ impl Window {
             );
         }
         self.journal("login token issued", &initiator, via);
-        format!(
+        Some(format!(
             "http://127.0.0.1:{}/#token={token}&view={view}",
             self.port()
-        )
+        ))
     }
 
     /// Exchanges a one-time token for a session id; the token dies on first use.
@@ -420,59 +429,27 @@ impl Window {
         self.session(id).is_some()
     }
 
-    /// The session is younger than [`FRESH_SESSION`].
-    #[must_use]
-    pub fn is_fresh(&self, info: &SessionInfo) -> bool {
-        self.clock
-            .now()
-            .duration_since(info.created)
-            .is_ok_and(|age| age <= FRESH_SESSION)
-    }
-
     /// Drops a session (sign-out).
     pub fn end_session(&self, id: &str) {
         lock(&self.sessions).remove(id);
-        lock(&self.confirms).remove(id);
+        lock(&self.verified).remove(id);
     }
 
-    /// Issues a one-time confirmation code for the session (six digits, [`CONFIRM_TTL`]); the window shows it
-    /// to the user, who types it back with the change. A new code replaces the old one.
-    #[must_use]
-    pub fn issue_confirm(&self, sid: &str) -> String {
-        let n = fsutil::random_bytes(4).map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
-        let code = format!("{:06}", n % 1_000_000);
-        lock(&self.confirms).insert(
-            sid.to_string(),
-            ConfirmRec {
-                code: code.clone(),
-                exp: self.clock.now() + CONFIRM_TTL,
-                tries: 0,
-            },
-        );
-        code
-    }
-
-    /// Checks and consumes the code of the session. A wrong code counts; after [`CONFIRM_TRIES`] the code is void.
-    #[must_use]
-    pub fn consume_confirm(&self, sid: &str, code: &str) -> bool {
+    /// The person of this session passed the user verification just now: the decisions on requests need no new
+    /// one for [`crate::verify::SESSION_VERIFIED_FOR`].
+    pub fn mark_verified(&self, id: &str) {
         let now = self.clock.now();
-        let mut c = lock(&self.confirms);
-        let Some(rec) = c.get_mut(sid) else {
-            return false;
-        };
-        if rec.exp <= now {
-            c.remove(sid);
-            return false;
-        }
-        if rec.code == code.trim() {
-            c.remove(sid);
-            return true;
-        }
-        rec.tries += 1;
-        if rec.tries >= CONFIRM_TRIES {
-            c.remove(sid);
-        }
-        false
+        let mut v = lock(&self.verified);
+        v.retain(|_, t| *t > now);
+        v.insert(id.to_string(), now + crate::verify::SESSION_VERIFIED_FOR);
+    }
+
+    /// Whether the session passed the user verification within [`crate::verify::SESSION_VERIFIED_FOR`].
+    #[must_use]
+    pub fn is_verified(&self, id: &str) -> bool {
+        lock(&self.verified)
+            .get(id)
+            .is_some_and(|t| *t > self.clock.now())
     }
 
     /// The page polled the API recently.
@@ -499,7 +476,9 @@ impl Window {
             }
             *lo = Some(now);
         }
-        let url = self.login_url_for(view, None, "auto");
+        let Some(url) = self.login_url_for(view, None, "auto") else {
+            return false;
+        };
         self.opener.open(&url);
         true
     }
@@ -511,7 +490,9 @@ impl Window {
             return false;
         }
         *lock(&self.last_open) = Some(self.clock.now());
-        let url = self.login_url_for(view, initiator, "open");
+        let Some(url) = self.login_url_for(view, initiator, "open") else {
+            return false;
+        };
         self.opener.open(&url);
         true
     }
@@ -526,7 +507,7 @@ impl Window {
             return None;
         }
         *lock(&self.last_open) = Some(self.clock.now());
-        Some(self.login_url_for(view, initiator, "open"))
+        self.login_url_for(view, initiator, "open")
     }
 }
 
@@ -557,16 +538,16 @@ mod tests {
         let clock = Arc::new(ManualClock::new());
         let w = Window::new(clock.clone(), Arc::new(NoBrowser));
         w.set_port(1234);
-        let tok = token_of(&w.login_url("approvals"));
+        let tok = token_of(&w.login_url("approvals").unwrap());
         let sid = w.redeem(&tok).unwrap();
         assert!(w.redeem(&tok).is_none());
         assert!(w.check_session(&sid));
         assert!(!w.check_session("nope"));
-        let t2 = token_of(&w.login_url("x"));
+        let t2 = token_of(&w.login_url("x").unwrap());
         clock.advance(Duration::from_secs(31));
         assert!(w.redeem(&t2).is_none(), "a token older than 30 s is void");
         assert_eq!(TOKEN_TTL, Duration::from_secs(30));
-        let t3 = token_of(&w.login_url("x"));
+        let t3 = token_of(&w.login_url("x").unwrap());
         clock.advance(Duration::from_secs(29));
         assert!(w.redeem(&t3).is_some());
     }
@@ -586,7 +567,7 @@ mod tests {
         assert_eq!(lock(&rec.0).len(), 2);
         assert!(lock(&rec.0)[1].ends_with("view=unlock"));
         // an open window suppresses opening
-        let t = token_of(&w.login_url("x"));
+        let t = token_of(&w.login_url("x").unwrap());
         let sid = w.redeem(&t).unwrap();
         assert!(w.check_session(&sid) && w.is_open());
         clock.advance(Duration::from_secs(100));
@@ -603,26 +584,21 @@ mod tests {
         let w = Window::new(clock.clone(), Arc::new(NoBrowser));
         w.set_port(1);
         let by_agent = w
-            .redeem(&token_of(&w.login_url_for(
-                "status",
-                Some("claude-code"),
-                "dev",
-            )))
+            .redeem(&token_of(
+                &w.login_url_for("status", Some("claude-code"), "dev")
+                    .unwrap(),
+            ))
             .unwrap();
-        let by_user = w.redeem(&token_of(&w.login_url("status"))).unwrap();
+        let by_user = w
+            .redeem(&token_of(&w.login_url("status").unwrap()))
+            .unwrap();
         assert_eq!(
             w.session(&by_agent).unwrap().opened_by_agent.as_deref(),
             Some("claude-code")
         );
         assert_eq!(w.session(&by_user).unwrap().opened_by_agent, None);
-        let info = w.session(&by_user).unwrap();
-        assert!(w.is_fresh(&info));
-        clock.advance(FRESH_SESSION + Duration::from_secs(1));
-        assert!(
-            !w.is_fresh(&info),
-            "a session older than 10 minutes is not fresh"
-        );
-        assert!(w.check_session(&by_user), "but it is still a valid session");
+        clock.advance(Duration::from_secs(11 * 60));
+        assert!(w.check_session(&by_user), "still a valid session");
         clock.advance(SESSION_TTL);
         assert!(!w.check_session(&by_user));
     }
@@ -704,24 +680,54 @@ mod tests {
     }
 
     #[test]
-    fn confirmation_code_is_single_use_and_limited() {
+    fn a_verified_session_stays_so_for_a_few_minutes_and_not_after_sign_out() {
         let clock = Arc::new(ManualClock::new());
         let w = Window::new(clock.clone(), Arc::new(NoBrowser));
-        let code = w.issue_confirm("s1");
-        assert_eq!(code.len(), 6);
-        assert!(!w.consume_confirm("s2", &code), "another session's code");
-        assert!(w.consume_confirm("s1", &code));
-        assert!(!w.consume_confirm("s1", &code), "used once");
-        let code = w.issue_confirm("s1");
-        for _ in 0..CONFIRM_TRIES {
-            assert!(!w.consume_confirm("s1", "x"));
+        assert!(!w.is_verified("s1"), "nobody is verified by default");
+        w.mark_verified("s1");
+        assert!(w.is_verified("s1") && !w.is_verified("s2"));
+        clock.advance(crate::verify::SESSION_VERIFIED_FOR - Duration::from_secs(1));
+        assert!(w.is_verified("s1"));
+        clock.advance(Duration::from_secs(2));
+        assert!(!w.is_verified("s1"), "the verification ran out");
+        w.mark_verified("s1");
+        w.end_session("s1");
+        assert!(!w.is_verified("s1"), "sign-out forgets it");
+    }
+
+    #[test]
+    fn a_token_is_sixty_four_random_hex_digits() {
+        let w = Window::new(Arc::new(ManualClock::new()), Arc::new(NoBrowser));
+        w.set_port(1);
+        let a = token_of(&w.login_url("x").unwrap());
+        let b = token_of(&w.login_url("x").unwrap());
+        assert_eq!(a.len(), 64);
+        assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_ne!(a, b, "never a fixed or empty token");
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn the_browser_is_started_from_a_fixed_directory_never_through_the_path() {
+        let found = |set: &'static [&'static str]| move |p: &str| set.contains(&p);
+        if cfg!(target_os = "macos") {
+            assert_eq!(
+                browser_program(&found(&["/usr/bin/open"])),
+                Some("/usr/bin/open")
+            );
+        } else {
+            assert_eq!(
+                browser_program(&found(&["/usr/local/bin/xdg-open", "/bin/xdg-open"])),
+                Some("/bin/xdg-open")
+            );
         }
-        assert!(
-            !w.consume_confirm("s1", &code),
-            "void after three wrong attempts"
+        assert_eq!(
+            browser_program(&found(&["open", "xdg-open"])),
+            None,
+            "a bare name is not a launcher"
         );
-        let code = w.issue_confirm("s1");
-        clock.advance(CONFIRM_TTL + Duration::from_secs(1));
-        assert!(!w.consume_confirm("s1", &code), "expired");
+        assert_eq!(browser_program(&found(&[])), None);
+        // every candidate is absolute
+        assert!(BROWSER_LAUNCHERS.iter().all(|p| p.starts_with('/')));
     }
 }

@@ -37,24 +37,10 @@ use engine::{
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-const USAGE: &str = "usage:
-  vaultwarden-mcp-broker mcp  [flags]
-  vaultwarden-mcp-broker wrap [flags] -- <real MCP server command> [arguments]
-  vaultwarden-mcp-broker daemon [--data-dir <dir>]
-  vaultwarden-mcp-broker status | lock [--data-dir <dir>]
-  vaultwarden-mcp-broker open [--data-dir <dir>]
-  vaultwarden-mcp-broker                       (no arguments) install or repair, open the window
-  vaultwarden-mcp-broker setup [--no-open] [--no-agents] [--dry-run]
-  vaultwarden-mcp-broker update --from <file> (--sha256 <hash> | --manifest <file> [--signature <file>]) [--force] [--dry-run]
-  vaultwarden-mcp-broker uninstall [--purge] [--dry-run] [--quiet]
-  vaultwarden-mcp-broker agents status | connect <id|all> | disconnect <id|all> [--dry-run]
-    (id: claude-code codex qwen-code agent-hub; all = the agents with a CLI; agent-hub changes nothing: it prints the entry to add there)
-  vaultwarden-mcp-broker agents wrap [<id>] | unwrap <id|all> [--dry-run]
-flags: --provider daemon|file:<secrets.json> (default daemon) --audit <file> --client <name>
-       --ask=true|false --bind-host=true|false --approve deny|once|always (file provider)
-       --plain-fields username,login --bash <path> --approval-timeout 2m --data-dir <dir>
-wrap:  --images mark|drop|pass --instructions append|prepend|off --instructions-limit N
-       --deny-args a,b --deny-tools a,b --grace 3s --name <name>";
+/// The usage text, in the language of the process. Command names and flags stay as they are.
+fn usage() -> String {
+    i18n::t!("broker.usage")
+}
 
 /// A flag: its name and whether it is a boolean (`--ask` alone means true; a value needs `=`).
 type Spec = (&'static str, bool);
@@ -112,7 +98,7 @@ fn parse_flags(args: &[String], specs: &[&[Spec]]) -> Result<HashMap<String, Str
         let name = a
             .strip_prefix("--")
             .or_else(|| a.strip_prefix('-'))
-            .ok_or_else(|| format!("unexpected argument {a}"))?;
+            .ok_or_else(|| i18n::t!("broker.err.unexpectedArg", arg = a))?;
         let (name, inline) = match name.split_once('=') {
             Some((n, v)) => (n, Some(v.to_string())),
             None => (name, None),
@@ -121,7 +107,7 @@ fn parse_flags(args: &[String], specs: &[&[Spec]]) -> Result<HashMap<String, Str
             .iter()
             .flat_map(|s| s.iter())
             .find(|(n, _)| *n == name)
-            .ok_or_else(|| format!("unknown flag --{name}"))?;
+            .ok_or_else(|| i18n::t!("broker.err.unknownFlag", name = name))?;
         let value = match (inline, spec.1) {
             (Some(v), _) => v,
             (None, true) => "true".to_string(),
@@ -129,7 +115,7 @@ fn parse_flags(args: &[String], specs: &[&[Spec]]) -> Result<HashMap<String, Str
                 i += 1;
                 args.get(i)
                     .cloned()
-                    .ok_or_else(|| format!("flag --{name} needs a value"))?
+                    .ok_or_else(|| i18n::t!("broker.err.flagNeedsValue", name = name))?
             }
         };
         out.insert(name.to_string(), value);
@@ -148,7 +134,7 @@ fn split_csv(s: &str) -> Vec<String> {
 
 /// Go-style durations: `500ms`, `3s`, `2m`, `1h30m`.
 fn parse_duration(s: &str) -> Result<Duration, String> {
-    let bad = || format!("bad duration {s:?}");
+    let bad = || i18n::t!("broker.err.badDuration", value = s);
     let mut total = 0f64;
     let mut rest = s.trim();
     if rest.is_empty() {
@@ -183,7 +169,7 @@ fn flag_bool(m: &HashMap<String, String>, name: &str, def: bool) -> Result<bool,
         None => Ok(def),
         Some("true" | "1" | "t") => Ok(true),
         Some("false" | "0" | "f") => Ok(false),
-        Some(_) => Err(format!("--{name}: true or false")),
+        Some(_) => Err(i18n::t!("broker.err.boolFlag", name = name)),
     }
 }
 
@@ -236,6 +222,7 @@ fn build_engine(m: &HashMap<String, String>) -> Result<Built, String> {
     let settings = Settings {
         ask_on_first_use: flag_bool(m, "ask", true)?,
         bind_host: flag_bool(m, "bind-host", true)?,
+        allow_all: false,
     };
     let mut cfg = Config {
         client: m.get("client").cloned().unwrap_or_default(),
@@ -274,14 +261,14 @@ fn build_engine(m: &HashMap<String, String>) -> Result<Built, String> {
             "deny" => Arc::new(StaticApprover(Decision::Deny)),
             "once" => Arc::new(StaticApprover(Decision::AllowOnce)),
             "always" => Arc::new(StaticApprover(Decision::AllowAlways)),
-            _ => return Err("--approve: deny, once or always".into()),
+            _ => return Err(i18n::t!("broker.err.approveValues")),
         };
         cfg.approver = Some(approver);
         cfg.settings = Some(Arc::new(StaticSettings(settings)));
     } else {
-        return Err(format!(
-            "source {:?} is not supported (daemon or file:)",
-            provider.split(':').next().unwrap_or("")
+        return Err(i18n::t!(
+            "broker.err.sourceUnsupported",
+            name = provider.split(':').next().unwrap_or("")
         ));
     }
     if let Some(t) = m.get("approval-timeout") {
@@ -299,7 +286,7 @@ async fn run_mcp(args: &[String]) -> i32 {
     let m = match parse_flags(args, &[&COMMON]) {
         Ok(m) => m,
         Err(e) => {
-            eprintln!("vaultwarden-mcp-broker: {e}\n{USAGE}");
+            eprintln!("vaultwarden-mcp-broker: {e}\n{}", usage());
             return 2;
         }
     };
@@ -331,17 +318,17 @@ async fn run_mcp(args: &[String]) -> i32 {
 
 async fn run_wrap_cmd(args: &[String]) -> i32 {
     let Some(dd) = args.iter().position(|a| a == "--") else {
-        eprintln!("{USAGE}");
+        eprintln!("{}", usage());
         return 2;
     };
     if dd == args.len() - 1 {
-        eprintln!("{USAGE}");
+        eprintln!("{}", usage());
         return 2;
     }
     let m = match parse_flags(&args[..dd], &[&COMMON, &WRAP_ONLY]) {
         Ok(m) => m,
         Err(e) => {
-            eprintln!("vaultwarden-mcp-broker: {e}\n{USAGE}");
+            eprintln!("vaultwarden-mcp-broker: {e}\n{}", usage());
             return 2;
         }
     };
@@ -359,18 +346,18 @@ async fn run_wrap_cmd(args: &[String]) -> i32 {
             "mark" => ImagesMode::Mark,
             "drop" => ImagesMode::Drop,
             "pass" => ImagesMode::Pass,
-            _ => return Err("--images: mark, drop or pass".into()),
+            _ => return Err(i18n::t!("broker.err.imagesValues")),
         };
         cfg.instructions = match m.get("instructions").map_or("append", String::as_str) {
             "append" => InstructionsMode::Append,
             "prepend" => InstructionsMode::Prepend,
             "off" => InstructionsMode::Off,
-            _ => return Err("--instructions: append, prepend or off".into()),
+            _ => return Err(i18n::t!("broker.err.instructionsValues")),
         };
         if let Some(l) = m.get("instructions-limit") {
             cfg.instructions_limit = l
                 .parse()
-                .map_err(|_| "--instructions-limit: a number".to_string())?;
+                .map_err(|_| i18n::t!("broker.err.instructionsLimit"))?;
         }
         cfg.deny_args = split_csv(m.get("deny-args").map_or("", String::as_str));
         cfg.deny_tools = split_csv(m.get("deny-tools").map_or("", String::as_str));
@@ -419,63 +406,87 @@ fn init_logging(paths: &Paths) {
 }
 
 async fn run_daemon(args: &[String]) -> i32 {
+    // a development build can be made to refuse to start (the tests of the rollback)
+    if installer::config::dev_tail().daemon_fails {
+        eprintln!(
+            "vaultwarden-mcp-broker: {}",
+            i18n::t!("broker.daemon.devFails")
+        );
+        return 1;
+    }
     let m = match parse_flags(args, &[&DAEMON_FLAGS]) {
         Ok(m) => m,
         Err(e) => {
-            eprintln!("vaultwarden-mcp-broker: {e}\n{USAGE}");
+            eprintln!("vaultwarden-mcp-broker: {e}\n{}", usage());
             return 2;
         }
     };
     let paths = data_paths(&m);
     init_logging(&paths);
     let mut cfg = daemon::DaemonConfig::new(paths);
+    // a development build can look for updates at once and often (the tests of the automatic update)
+    if let Some(ms) = dev_env("VW_MCP_BROKER_UPDATE_TICK_MS").and_then(|v| v.parse::<u64>().ok()) {
+        let d = Duration::from_millis(ms.max(50));
+        cfg.update_timing = daemon::updates::AutoTiming {
+            first_delay: d,
+            poll: d,
+            ..daemon::updates::AutoTiming::default()
+        };
+    }
     if let (Ok(icfg), Some(exe)) = (
         installer::Config::from_env(m.get("data-dir").map(std::path::Path::new)),
         cfg.allowed_image.clone(),
     ) {
+        cfg.updater = installer::update::UpdateService::new(icfg.clone())
+            .map(|u| u as std::sync::Arc<dyn daemon::updates::Updater>);
         cfg.integrations = Some(installer::Manager::new(icfg, exe));
     }
     if cfg.allowed_image.is_none() {
         // without the path of its own image the daemon could not tell its clients from other programs
         eprintln!(
-            "vaultwarden-mcp-broker: не удалось определить путь к исполняемому файлу брокера"
+            "vaultwarden-mcp-broker: {}",
+            i18n::t!("broker.daemon.noImage")
         );
         return 1;
     }
     match daemon::daemon::run(cfg).await {
         Ok(()) => 0,
         Err(daemon::StartError::AlreadyRunning) => {
-            eprintln!("vaultwarden-mcp-broker: брокер уже запущен");
+            eprintln!(
+                "vaultwarden-mcp-broker: {}",
+                i18n::t!("broker.daemon.alreadyRunning")
+            );
             0
         }
         Err(e) => {
-            eprintln!("vaultwarden-mcp-broker: брокер не запустился: {e}");
+            eprintln!(
+                "vaultwarden-mcp-broker: {}",
+                i18n::t!("broker.daemon.startFailed", error = e)
+            );
             1
         }
     }
 }
 
 fn not_running() -> i32 {
-    eprintln!(
-        "Брокер не запущен. Запустите его командой «vaultwarden-mcp-broker open» или «vaultwarden-mcp-broker daemon»."
-    );
+    eprintln!("{}", i18n::t!("broker.notRunning"));
     1
 }
 
 async fn run_lock(args: &[String]) -> i32 {
     let Ok(m) = parse_flags(args, &[&DAEMON_FLAGS]) else {
-        eprintln!("{USAGE}");
+        eprintln!("{}", usage());
         return 2;
     };
     let c = daemon_client(&m, &data_paths(&m), false);
     match c.lock().await {
         Ok(()) => {
-            println!("Хранилище заблокировано, сохранённый ключ удалён");
+            println!("{}", i18n::t!("broker.locked"));
             0
         }
         Err(daemon::CallError::NoDaemon) => not_running(),
         Err(_) => {
-            eprintln!("Брокер не ответил");
+            eprintln!("{}", i18n::t!("broker.noAnswer"));
             1
         }
     }
@@ -504,7 +515,7 @@ fn launch_window_browser(url: &str) -> std::io::Result<()> {
 
 async fn run_open(args: &[String], have_console: bool) -> i32 {
     let Ok(m) = parse_flags(args, &[open_flags()]) else {
-        eprintln!("{USAGE}");
+        eprintln!("{}", usage());
         return 2;
     };
     let c = daemon_client(&m, &data_paths(&m), true);
@@ -518,11 +529,11 @@ async fn run_open(args: &[String], have_console: bool) -> i32 {
             Err(daemon::CallError::Daemon(code))
                 if code == daemon::proto::code::WINDOW_FORBIDDEN =>
             {
-                open_failed(have_console, daemon::proto::WINDOW_FORBIDDEN_TEXT);
+                open_failed(have_console, &daemon::proto::window_forbidden_text());
                 1
             }
             Err(_) => {
-                open_failed(have_console, "Не удалось запустить брокер");
+                open_failed(have_console, &i18n::t!("broker.open.startFailed"));
                 1
             }
         };
@@ -531,40 +542,99 @@ async fn run_open(args: &[String], have_console: bool) -> i32 {
     // another session) hands over the address, this process starts the browser, and the address is printed
     // nowhere.
     if !daemon::sys::graphical_session() {
-        open_failed(have_console, daemon::proto::HEADLESS_TEXT);
+        open_failed(have_console, &daemon::proto::headless_text());
         return 1;
     }
     match c.open_window("status").await {
         Ok(url) => match launch_window_browser(&url) {
             Ok(()) => {
-                println!("Окно брокера открыто в браузере");
+                println!("{}", i18n::t!("broker.open.opened"));
                 0
             }
             Err(_) => {
-                open_failed(have_console, "Не удалось запустить браузер");
+                open_failed(have_console, &i18n::t!("broker.open.browserFailed"));
                 1
             }
         },
         Err(daemon::CallError::Daemon(code)) if code == daemon::proto::code::WINDOW_FORBIDDEN => {
-            open_failed(have_console, daemon::proto::WINDOW_FORBIDDEN_TEXT);
+            open_failed(have_console, &daemon::proto::window_forbidden_text());
             1
         }
         Err(daemon::CallError::Daemon(code)) if code == daemon::proto::code::HEADLESS => {
-            open_failed(have_console, daemon::proto::HEADLESS_TEXT);
+            open_failed(have_console, &daemon::proto::headless_text());
             1
         }
         Err(_) => {
-            open_failed(
-                have_console,
-                "Не удалось запустить брокер. Запустите «vaultwarden-mcp-broker daemon» вручную и повторите",
-            );
+            open_failed(have_console, &i18n::t!("broker.open.startFailedManual"));
             1
         }
     }
 }
 
+/// The value of `--data-dir` (before a `--`), to find the settings file of the right data directory.
+fn data_dir_arg(args: &[String]) -> Option<String> {
+    let end = args.iter().position(|a| a == "--").unwrap_or(args.len());
+    let mut it = args[..end].iter();
+    while let Some(a) = it.next() {
+        let name = a.strip_prefix("--").or_else(|| a.strip_prefix('-'));
+        match name.map(|n| n.split_once('=')) {
+            Some(Some(("data-dir", v))) => return Some(v.to_string()),
+            Some(None) if name == Some("data-dir") => return it.next().cloned(),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Takes `--lang <id>` / `--lang=<id>` out of the arguments (before a `--`, which starts the command of a
+/// wrapped server). Returns the value, or the error text.
+fn take_lang(args: &mut Vec<String>) -> Result<Option<String>, String> {
+    let end = args.iter().position(|a| a == "--").unwrap_or(args.len());
+    let mut found = None;
+    let mut i = 0;
+    let mut limit = end;
+    while i < limit {
+        if args[i] == "--lang" {
+            let Some(v) = args.get(i + 1).filter(|_| i + 1 < limit) else {
+                return Err(i18n::t!("broker.lang.needsValue"));
+            };
+            found = Some(v.clone());
+            args.drain(i..i + 2);
+            limit -= 2;
+        } else if let Some(v) = args[i].strip_prefix("--lang=") {
+            found = Some(v.to_string());
+            args.remove(i);
+            limit -= 1;
+        } else {
+            i += 1;
+        }
+    }
+    Ok(found)
+}
+
+fn lang_error(id: &str) -> String {
+    let ids: Vec<&str> = i18n::Lang::ALL.iter().map(|l| l.id()).collect();
+    i18n::t!("broker.lang.unknown", id = id, list = ids.join(", "))
+}
+
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let lang_flag = match take_lang(&mut args) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("vaultwarden-mcp-broker: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    if let Some(id) = &lang_flag
+        && i18n::match_tag(id).is_none()
+    {
+        eprintln!("vaultwarden-mcp-broker: {}", lang_error(id));
+        return ExitCode::from(2);
+    }
+    let data_dir = data_dir_arg(&args);
+    let paths = data_dir.map_or_else(Paths::default_location, Paths::new);
+    daemon::init_language_in(lang_flag.as_deref(), &paths);
     let first = args.first().map(String::as_str);
     installer::console::protect_std_handles();
     // a terminal user wants the output in the terminal; the service commands keep their own handles
@@ -595,10 +665,12 @@ fn main() -> ExitCode {
         "open" => rt.block_on(run_open(&args[1..], have_console)),
         "setup" => rt.block_on(install_cmd::setup(rest, have_console, wizard)),
         "update" => rt.block_on(install_cmd::update(rest, have_console)),
+        "rollback" => rt.block_on(install_cmd::rollback(rest, have_console)),
         "uninstall" => rt.block_on(install_cmd::uninstall(rest, have_console)),
         "agents" => install_cmd::agents_cmd(rest, have_console),
         "version" | "--version" => {
-            println!("{VERSION}");
+            // a development build can be made to report another version (the tests of the updater)
+            println!("{}", installer::config::program_version_text());
             0
         }
         // which flavour this binary is: a release build must say `release`
@@ -616,7 +688,7 @@ fn main() -> ExitCode {
         other => match rt.block_on(cli_cmd::run(other, rest)) {
             Some(code) => code,
             None => {
-                eprintln!("{USAGE}\n{}", cli_cmd::USAGE);
+                eprintln!("{}\n{}", usage(), cli_cmd::usage_text());
                 2
             }
         },

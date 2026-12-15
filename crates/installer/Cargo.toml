@@ -11,7 +11,7 @@ publish.workspace = true
 [features]
 default = []
 # Debug switches that read the environment (`VW_MCP_BROKER_INSTALL_DIR`, `_HOME`, `_CLI_PATH`, `_REGISTRY_ROOT`,
-# `_DATA_DIR`, `_START_MENU_DIR`, `_NO_BROWSER`, `_RELEASE_PUBKEY`). A release build has none of them.
+# `_DATA_DIR`, `_START_MENU_DIR`, `_NO_BROWSER`, `_RELEASE_PUBKEY`, `_UPDATE_URL`). A release build has none of them.
 dev-env = ["daemon/dev-env"]
 
 [lints.rust]
@@ -21,11 +21,13 @@ missing_docs = "warn"
 
 [dependencies]
 daemon = { path = "../daemon" }
+i18n = { path = "../i18n" }
 async-trait = "0.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.9"
 sha2 = "0.11"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "system-proxy"] }
 aws-lc-rs = "1"
 dunce = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }

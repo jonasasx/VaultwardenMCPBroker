@@ -3,6 +3,8 @@
 //! `<root>/calls.log` (one JSON array per line). Failure switches are files next to it: `FAIL` (every `mcp add`
 //! and `mcp remove` fails), `FAIL_ADD_WRAP` (an `mcp add` of a wrapped server fails).
 //!
+//! Also `run <program> <args…>`: runs the program as its child and returns its exit code.
+//!
 //! Also `hold <program> <args…>`: starts the program with piped standard input, sends it a small MCP session
 //! (initialize, a call that needs a secret) and stays until its own standard input closes. Under the name
 //! `claude.exe` that makes the program a child of a "Claude Code" process.
@@ -79,6 +81,15 @@ fn hold(args: &[String]) -> ExitCode {
     let _ = child.kill();
     let _ = child.wait();
     ExitCode::SUCCESS
+}
+
+/// `run <program> <args…>`: runs the program as its child with the same standard streams and returns its code.
+/// Under the name `claude` that makes the program the child of a "Claude Code" process.
+fn run(args: &[String]) -> ExitCode {
+    match Command::new(&args[0]).args(&args[1..]).status() {
+        Ok(s) => ExitCode::from(u8::try_from(s.code().unwrap_or(1)).unwrap_or(1)),
+        Err(e) => die(&format!("run: {e}")),
+    }
 }
 
 fn read_json(p: &Path) -> Value {
@@ -169,6 +180,9 @@ fn main() -> ExitCode {
         .unwrap_or_default();
     if args.first().map(String::as_str) == Some("hold") {
         return hold(&args[1..]);
+    }
+    if args.first().map(String::as_str) == Some("run") {
+        return run(&args[1..]);
     }
     log(&args);
     if args == ["--version"] {

@@ -1,4 +1,4 @@
-//! A shell shortcut (`.lnk`): created and read through the COM interfaces `IShellLink` and `IPersistFile`, so that
+//! A shortcut to the window of the program: on Windows a shell shortcut (`.lnk`), created and read through the COM interfaces `IShellLink` and `IPersistFile`, so that
 //! no external utility (PowerShell, `wscript`) is started. The installer puts one into the user's "Start" menu.
 //!
 //! All COM work runs on a thread of its own with its own apartment: the caller may be a thread of an async
@@ -94,7 +94,7 @@ mod imp {
     }
 
     fn os_error(e: &windows::core::Error) -> io::Error {
-        io::Error::other(format!("оболочка Windows не создала ярлык ({e})"))
+        io::Error::other(i18n::t!("installer.shortcut.shellFailed", detail = e))
     }
 
     /// COM on the current thread for the lifetime of the guard.
@@ -203,18 +203,83 @@ mod imp {
     }
 }
 
+/// Linux: a launcher of the menu of applications (`.desktop`). The standard keys serve the desktop, the keys
+/// `X-VWMB-*` hold the fields of [`Spec`] as they are, so that reading gives back exactly what was written.
 #[cfg(not(windows))]
 mod imp {
     use std::io;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     use super::Spec;
+    use crate::autostart::desktop_quote;
 
-    pub fn write(_: &Path, _: &Spec) -> io::Result<()> {
-        Err(io::Error::other("ярлыки поддерживаются только в Windows"))
+    /// A value of a desktop entry: the backslash is doubled, a line break cannot be written.
+    fn escape(s: &str) -> io::Result<String> {
+        if s.contains(['\n', '\r']) {
+            return Err(io::Error::other("a line break in a path"));
+        }
+        Ok(s.replace('\\', "\\\\"))
     }
 
-    pub fn read(_: &Path) -> Option<Spec> {
-        None
+    fn unescape(s: &str) -> String {
+        let mut o = String::with_capacity(s.len());
+        let mut it = s.chars();
+        while let Some(c) = it.next() {
+            if c == '\\' {
+                match it.next() {
+                    Some('s') => o.push(' '),
+                    Some('n') => o.push('\n'),
+                    Some('t') => o.push('\t'),
+                    Some('r') => o.push('\r'),
+                    Some(other) => o.push(other),
+                    None => {}
+                }
+            } else {
+                o.push(c);
+            }
+        }
+        o
+    }
+
+    pub fn write(file: &Path, spec: &Spec) -> io::Result<()> {
+        let target = spec.target.display().to_string();
+        let exec = format!("{} {}", desktop_quote(&target)?, spec.arguments);
+        let dir = escape(&spec.working_dir.display().to_string())?;
+        let text = format!(
+            "[Desktop Entry]\n\
+             Type=Application\n\
+             Name=Vaultwarden MCP Broker\n\
+             Comment={}\n\
+             Exec={exec}\n\
+             Path={dir}\n\
+             Icon=dialog-password\n\
+             Terminal=false\n\
+             Categories=Utility;Security;\n\
+             X-VWMB-Target={}\n\
+             X-VWMB-Arguments={}\n\
+             X-VWMB-WorkingDir={dir}\n\
+             X-VWMB-Icon={}\n",
+            escape(&spec.description)?,
+            escape(&target)?,
+            escape(&spec.arguments)?,
+            escape(&spec.icon.display().to_string())?,
+        );
+        std::fs::write(file, text)
+    }
+
+    pub fn read(file: &Path) -> Option<Spec> {
+        let text = std::fs::read_to_string(file).ok()?;
+        let get = |key: &str| -> Option<String> {
+            text.lines()
+                .find_map(|l| l.strip_prefix(key).and_then(|v| v.strip_prefix('=')))
+                .map(unescape)
+        };
+        Some(Spec {
+            target: PathBuf::from(get("X-VWMB-Target")?),
+            arguments: get("X-VWMB-Arguments")?,
+            working_dir: PathBuf::from(get("X-VWMB-WorkingDir")?),
+            icon: PathBuf::from(get("X-VWMB-Icon")?),
+            description: get("Comment")?,
+        })
     }
 }

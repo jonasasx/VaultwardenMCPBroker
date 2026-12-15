@@ -12,9 +12,9 @@ The crates `crates/engine` (library) and `crates/broker` (the `vaultwarden-mcp-b
 
 ## Refusal texts shown to the agent
 
-The agent sees a short Russian text without item names or values; it always says what to do next. A missing item and an address that is not allowed for the item (host binding) produce **the same text**, so that the agent cannot enumerate which items exist and which addresses they have (a security review decision):
+The agent sees a short text without item names or values, in the language of the process (English by default; see [i18n.md](i18n.md)); it always says what to do next. A missing item and an address that is not allowed for the item (host binding) produce **the same text**, so that the agent cannot enumerate which items exist and which addresses they have (a security review decision):
 
-«секрет недоступен: запись или поле не найдены, либо адрес не разрешён для этой записи: ничего не отправлено и не запущено. Проверь написание плейсхолдера и адрес; если всё верно, не повторяй вызов и попроси пользователя проверить запись и её адреса в хранилище»
+"secret unavailable: the item or field was not found, or the address is not allowed for this item: nothing was sent or run. Check the spelling of the placeholder and the address; if both are right, do not repeat the call and ask the user to check the item and its addresses in the vault."
 
 (English: "secret unavailable: the item or field was not found, or the address is not allowed for this item: nothing was sent or run. Check the placeholder spelling and the address; if both are correct, do not repeat the call and ask the user to check the item and its addresses in the vault".)
 

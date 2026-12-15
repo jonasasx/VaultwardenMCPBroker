@@ -1,24 +1,25 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="671" height="412" viewBox="0 0 671 412" role="img" aria-label="terminal: vaultwarden-mcp-broker unlock">
+<svg xmlns="http://www.w3.org/2000/svg" width="697" height="433" viewBox="0 0 697 433" role="img" aria-label="terminal: vaultwarden-mcp-broker unlock">
 <title>terminal: vaultwarden-mcp-broker unlock</title>
-<rect x="0.5" y="0.5" width="670" height="411" rx="12" fill="#0D1117" stroke="#30363D"/>
-<path d="M0.5 12.5a12 12 0 0 1 12-12h646a12 12 0 0 1 12 12V38H0.5z" fill="#161B22"/>
-<line x1="0.5" y1="38" x2="670.5" y2="38" stroke="#30363D"/>
+<rect x="0.5" y="0.5" width="696" height="432" rx="12" fill="#0D1117" stroke="#30363D"/>
+<path d="M0.5 12.5a12 12 0 0 1 12-12h672a12 12 0 0 1 12 12V38H0.5z" fill="#161B22"/>
+<line x1="0.5" y1="38" x2="696.5" y2="38" stroke="#30363D"/>
 <circle cx="24" cy="20" r="6" fill="#FF5F57"/><circle cx="46" cy="20" r="6" fill="#FEBC2E"/><circle cx="68" cy="20" r="6" fill="#28C840"/>
-<text x="335.5" y="25" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" fill="#8B949E">terminal: vaultwarden-mcp-broker unlock</text>
+<text x="348.5" y="25" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" fill="#8B949E">terminal: vaultwarden-mcp-broker unlock</text>
 <text x="26" y="62" xml:space="preserve" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.5"><tspan fill="#56D364" font-weight="700">$ </tspan><tspan fill="#E6EDF3">vaultwarden-mcp-broker unlock</tspan></text>
-<text x="26" y="83" xml:space="preserve" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.5"><tspan fill="#E6EDF3" font-weight="700">Подключение к хранилищу паролей</tspan></text>
-<text x="26" y="104" xml:space="preserve" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.5"><tspan fill="#E6EDF3">Адрес хранилища (https://…): https://vault.example.com</tspan></text>
-<text x="26" y="125" xml:space="preserve" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.5"><tspan fill="#E6EDF3">Почта учётной записи: maria@example.com</tspan></text>
-<text x="26" y="146" xml:space="preserve" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.5"><tspan fill="#56D364">Сервер найден: это хранилище паролей Vaultwarden</tspan></text>
-<text x="26" y="167" xml:space="preserve" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.5"><tspan fill="#E6EDF3">Как долго не спрашивать пароль на этом компьютере? Ключ доступа хранится</tspan></text>
-<text x="26" y="188" xml:space="preserve" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.5"><tspan fill="#E6EDF3">зашифрованным, по истечении срока пароль нужно ввести снова.</tspan></text>
-<text x="26" y="209" xml:space="preserve" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.5"><tspan fill="#E6EDF3">  1) до перезапуска брокера</tspan></text>
-<text x="26" y="230" xml:space="preserve" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.5"><tspan fill="#E6EDF3">  2) 1 день</tspan></text>
-<text x="26" y="251" xml:space="preserve" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.5"><tspan fill="#E6EDF3">  3) 3 дня</tspan></text>
-<text x="26" y="272" xml:space="preserve" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.5"><tspan fill="#E6EDF3">  4) 7 дней (рекомендуем)</tspan></text>
-<text x="26" y="293" xml:space="preserve" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.5"><tspan fill="#E6EDF3">  5) 14 дней</tspan></text>
-<text x="26" y="314" xml:space="preserve" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.5"><tspan fill="#E6EDF3">  6) 30 дней</tspan></text>
-<text x="26" y="335" xml:space="preserve" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.5"><tspan fill="#E6EDF3">Номер из списка (Enter: рекомендуемый): </tspan></text>
-<text x="26" y="356" xml:space="preserve" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.5"><tspan fill="#E6EDF3">Пароль от хранилища (ввод не виден): </tspan></text>
-<text x="26" y="377" xml:space="preserve" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.5"><tspan fill="#56D364">Разблокировано до 20 декабря 2026, 19:30 (UTC)</tspan></text>
+<text x="26" y="83" xml:space="preserve" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.5"><tspan fill="#E6EDF3" font-weight="700">Connect to the password vault</tspan></text>
+<text x="26" y="104" xml:space="preserve" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.5"><tspan fill="#E6EDF3">Vault address (https://…): https://vault.example.com</tspan></text>
+<text x="26" y="125" xml:space="preserve" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.5"><tspan fill="#E6EDF3">Account email: maria@example.com</tspan></text>
+<text x="26" y="146" xml:space="preserve" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.5"><tspan fill="#56D364">Server found: it is a Vaultwarden vault</tspan></text>
+<text x="26" y="167" xml:space="preserve" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.5"><tspan fill="#E6EDF3">How long should the broker not ask for the password on this computer? The</tspan></text>
+<text x="26" y="188" xml:space="preserve" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.5"><tspan fill="#E6EDF3">access key is stored encrypted; when the period ends you enter the password</tspan></text>
+<text x="26" y="209" xml:space="preserve" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.5"><tspan fill="#E6EDF3">again.</tspan></text>
+<text x="26" y="230" xml:space="preserve" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.5"><tspan fill="#E6EDF3">  1) until the broker restarts</tspan></text>
+<text x="26" y="251" xml:space="preserve" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.5"><tspan fill="#E6EDF3">  2) 1 day</tspan></text>
+<text x="26" y="272" xml:space="preserve" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.5"><tspan fill="#E6EDF3">  3) 3 days</tspan></text>
+<text x="26" y="293" xml:space="preserve" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.5"><tspan fill="#E6EDF3">  4) 7 days (recommended)</tspan></text>
+<text x="26" y="314" xml:space="preserve" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.5"><tspan fill="#E6EDF3">  5) 14 days</tspan></text>
+<text x="26" y="335" xml:space="preserve" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.5"><tspan fill="#E6EDF3">  6) 30 days</tspan></text>
+<text x="26" y="356" xml:space="preserve" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.5"><tspan fill="#E6EDF3">Number from the list (Enter: recommended): </tspan></text>
+<text x="26" y="377" xml:space="preserve" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.5"><tspan fill="#E6EDF3">Vault password (input hidden): </tspan></text>
+<text x="26" y="398" xml:space="preserve" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14.5"><tspan fill="#56D364">Unlocked until 21 December 2026, 08:36 (UTC)</tspan></text>
 </svg>

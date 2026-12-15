@@ -168,7 +168,10 @@ mod imp {
     use std::io;
 
     fn unsupported() -> io::Error {
-        io::Error::new(io::ErrorKind::Unsupported, "реестр есть только в Windows")
+        io::Error::new(
+            io::ErrorKind::Unsupported,
+            i18n::t!("installer.registry.windowsOnly"),
+        )
     }
     pub fn get_string(_: &str, _: &str) -> Option<String> {
         None

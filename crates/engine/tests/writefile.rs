@@ -20,19 +20,16 @@ async fn env_netrc_and_overwrite() {
     let (text, is_err) = x
         .call(
             "write_file",
-            json!({"path": p, "template": "TOKEN={{vw:spike:token}}\nUSER={{vw:spike:login}}\n"}),
+            json!({"path": p, "template": "TOKEN={{vw:sample-item:token}}\nUSER={{vw:sample-item:login}}\n"}),
         )
         .await;
     assert!(!is_err, "{text}");
     require_no_leak("answer", &text);
     let r: Value = serde_json::from_str(&text).unwrap();
     let got = std::fs::read(&p).unwrap();
-    assert_eq!(
-        got,
-        format!("TOKEN={T_TOKEN}\nUSER=spike-user\n").as_bytes()
-    );
+    assert_eq!(got, format!("TOKEN={T_TOKEN}\nUSER=test-user\n").as_bytes());
     assert_eq!(r["bytes"], json!(got.len()));
-    // the template holds placeholders: the hash of the content would be the hash of the secret (SB-08)
+    // the template holds placeholders: the hash of the content would be the hash of the secret (file hash)
     assert!(r.get("sha256").is_none(), "{text}");
     assert_eq!(r["overwritten"], json!(false));
     // without overwrite: refused, the file is untouched
@@ -44,7 +41,7 @@ async fn env_netrc_and_overwrite() {
     let (text, is_err) = x
         .call(
             "write_file",
-            json!({"path": p, "template": "A={{vw:spike:password}}", "overwrite": true}),
+            json!({"path": p, "template": "A={{vw:sample-item:password}}", "overwrite": true}),
         )
         .await;
     assert!(
@@ -61,7 +58,7 @@ async fn env_netrc_and_overwrite() {
         let hn = hn.split(':').next().unwrap().to_string();
         let np = dir.join("netrc");
         let (text, is_err) = x
-            .call("write_file", json!({"path": np, "template": format!("machine {hn} login {{{{vw:spike:login}}}} password {{{{vw:spike:password}}}}\n")}))
+            .call("write_file", json!({"path": np, "template": format!("machine {hn} login {{{{vw:sample-item:login}}}} password {{{{vw:sample-item:password}}}}\n")}))
             .await;
         assert!(!is_err, "{text}");
         let (out, _) = x
@@ -104,10 +101,13 @@ async fn refusal_by_the_user() {
     let (text, is_err) = x
         .call(
             "write_file",
-            json!({"path": p, "template": "A={{vw:spike:token}}"}),
+            json!({"path": p, "template": "A={{vw:sample-item:token}}"}),
         )
         .await;
-    assert!(is_err && text.contains("не разрешил"), "{text}");
+    assert!(
+        is_err && text.contains("did not allow the use of the secret"),
+        "{text}"
+    );
     assert!(!p.exists(), "the file was created after a refusal");
     assert_eq!(x.approver.requests()[0].action, "write_file");
 }
@@ -116,7 +116,7 @@ async fn refusal_by_the_user() {
 async fn path_guard() {
     let x = TEnv::new();
     let dir = tmp_dir();
-    let tpl = "K={{vw:spike:token}}";
+    let tpl = "K={{vw:sample-item:token}}";
     let reject = |name: &'static str, path: PathBuf| {
         let x = &x;
         async move {
@@ -124,7 +124,7 @@ async fn path_guard() {
                 .call("write_file", json!({"path": path, "template": tpl}))
                 .await;
             assert!(
-                is_err && text.contains("путь отклонён"),
+                is_err && text.contains("path rejected"),
                 "{name}: path {path:?} not refused: {text}"
             );
             if path.is_absolute() && path.exists() {

@@ -339,6 +339,10 @@ pub struct Settings {
     pub ask_on_first_use: bool,
     /// A value goes out in `http_request` only to a host from the record's URIs.
     pub bind_host: bool,
+    /// Unattended mode: the daemon allows every call without asking a person. Only the daemon sets it, from
+    /// its `approval_mode` setting that a person switches on; the host binding of a record that has URIs stays
+    /// a hard check.
+    pub allow_all: bool,
 }
 
 impl Default for Settings {
@@ -346,6 +350,7 @@ impl Default for Settings {
         Settings {
             ask_on_first_use: true,
             bind_host: true,
+            allow_all: false,
         }
     }
 }

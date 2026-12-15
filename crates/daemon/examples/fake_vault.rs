@@ -45,9 +45,9 @@ async fn main() {
         fake.st().totp_code = Some(TOTP.to_string());
     }
     fake.add_item(&Item {
-        name: "spike-broker-test".into(),
+        name: "test-item".into(),
         notes: "SPIKE-vw-note-99".into(),
-        user: "spike-user".into(),
+        user: "test-user".into(),
         pass: "SPIKE-vw-pw-7788".into(),
         uris: vec!["http://127.0.0.1:60277/".into()],
         fields: vec![field("token", "SPIKE-vw-tok-4455", 1)],
@@ -59,7 +59,7 @@ async fn main() {
     });
 
     let items: Vec<Value> = vec![
-        json!({"name": "spike-broker-test", "fields": ["username", "password", "token", "notes", "uri"]}),
+        json!({"name": "test-item", "fields": ["username", "password", "token", "notes", "uri"]}),
         json!({"name": "other-service", "fields": ["password", "uri"]}),
     ];
     println!(

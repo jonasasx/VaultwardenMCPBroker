@@ -23,7 +23,7 @@ async fn client_name_comes_from_client_info() {
     let run = tokio::spawn(async move { srv.serve(sin, sout).await });
     cin.write_all(br#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","clientInfo":{"name":"claude-code"}}}"#).await.unwrap();
     cin.write_all(b"\n").await.unwrap();
-    cin.write_all(br#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"exec","arguments":{"shell":"bash","command":"true \"{{vw:spike:token}}\""}}}"#).await.unwrap();
+    cin.write_all(br#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"exec","arguments":{"shell":"bash","command":"true \"{{vw:sample-item:token}}\""}}}"#).await.unwrap();
     cin.write_all(b"\n").await.unwrap();
     drop(cin);
     run.await.unwrap().unwrap();

@@ -1,0 +1,5 @@
+# The tests assert English texts. The language of a process comes from the operating system when nothing is set,
+# so cargo runs (tests, examples, the screenshot and terminal-capture tooling) pin it to English; a value that is
+# already in the environment wins. A shipped binary never reads this file.
+[env]
+VW_MCP_BROKER_LANG = { value = "en", force = false }

@@ -1,6 +1,7 @@
-// Состояние брокера для всех экранов: опрос /api/status и /api/approvals раз в 3 секунды.
-// Пока страница опрашивает, демон считает окно открытым и не открывает браузер сам (docs/daemon-api.md).
+// The broker state for all screens: /api/status and /api/approvals are polled every 3 seconds.
+// While the page polls, the daemon considers the window open and does not open the browser itself (docs/daemon-api.md).
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { applyDaemonLanguage, useT } from '@/i18n/runtime';
 import { api, asApiError, onUnauthorized, type ApiError } from './api';
 import { agentName } from './texts';
 import { setFaviconDot, signalNewApproval } from './notify';
@@ -11,23 +12,23 @@ export const POLL_MS = 3000;
 interface StatusValue {
   status: Status | null;
   approvals: Approval[];
-  /** Момент последнего ответа approvals, для обратного отсчёта (миллисекунды, Date.now()). */
+  /** The moment of the last approvals answer, for the countdown (milliseconds, Date.now()). */
   approvalsAt: number;
-  /** Ошибка последнего опроса; прежние данные остаются на экране. */
+  /** The error of the last poll; the previous data stay on the screen. */
   error: ApiError | null;
-  /** Первый ответ ещё не пришёл. */
+  /** The first answer has not arrived yet. */
   loading: boolean;
-  /** Сессия окна недействительна (401). */
+  /** The window session is not valid (401). */
   unauthorized: boolean;
-  /** Предупреждение от последней разблокировки (ключ не записан на диск). */
+  /** The warning from the last unlock (the key was not written to the disk). */
   warning: string | null;
   setWarning: (w: string | null) => void;
-  /** Сообщение после разблокировки: до какого числа запомнен пароль. */
+  /** The message after an unlock: until which date the password is remembered. */
   unlockNote: string | null;
   setUnlockNote: (w: string | null) => void;
-  /** Текст для скринридера о новом запросе (aria-live). */
+  /** The text for a screen reader about a new request (aria-live). */
   announcement: string;
-  /** Применить статус из ответа действия, не дожидаясь опроса. */
+  /** Applies the status from an action answer without waiting for the poll. */
   applyStatus: (s: Status) => void;
   refresh: () => Promise<void>;
 }
@@ -44,6 +45,7 @@ export function StatusProvider({ children, enabled = true }: { children: ReactNo
   const [warning, setWarning] = useState<string | null>(null);
   const [unlockNote, setUnlockNote] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState('');
+  const t = useT();
   const seen = useRef<Set<string> | null>(null);
   const alive = useRef(true);
   const stopped = useRef(false);
@@ -57,6 +59,7 @@ export function StatusProvider({ children, enabled = true }: { children: ReactNo
         const [s, a] = await Promise.all([api.status(), api.approvals()]);
         if (!alive.current) return;
         setStatus(s);
+        void applyDaemonLanguage(s.language);
         setApprovals(a);
         setApprovalsAt(Date.now());
         setError(null);
@@ -98,15 +101,15 @@ export function StatusProvider({ children, enabled = true }: { children: ReactNo
 
   useEffect(() => {
     const n = approvals.length;
-    document.title = n > 0 ? `(${n}) Vaultwarden MCP Broker` : 'Vaultwarden MCP Broker';
+    document.title = n > 0 ? t('shell.pageTitleWaiting', { count: n }) : t('shell.pageTitle');
     setFaviconDot(n > 0);
-  }, [approvals.length]);
+  }, [approvals.length, t]);
 
-  // новые запросы: сообщение скринридеру, звук, уведомление браузера
+  // new requests: a message for the screen reader, a sound, a browser notification
   useEffect(() => {
     const ids = new Set(approvals.map((a) => a.id));
     if (seen.current === null) {
-      // первая загрузка: запросы, которые уже ждут, тоже новость для человека
+      // the first load: requests that are already waiting are news for the person too
       seen.current = new Set();
     }
     const fresh = approvals.filter((a) => !seen.current?.has(a.id));
@@ -114,9 +117,11 @@ export function StatusProvider({ children, enabled = true }: { children: ReactNo
     if (fresh.length === 0) return;
     const first = fresh[0] as Approval;
     const who = agentName(first.client !== 'unknown' ? first.client : first.agent);
-    const text = `Новый запрос: ${who} просит доступ к записи «${first.item}»`;
-    setAnnouncement(`${text}.${approvals.length > 1 ? ` Всего ждут ответа: ${approvals.length}.` : ''}`);
+    const text = t('shell.announce.newRequest', { agent: who, item: first.item });
+    setAnnouncement(`${text}.${approvals.length > 1 ? ` ${t('shell.announce.total', { count: approvals.length })}` : ''}`);
     signalNewApproval(text);
+    // the language is not a trigger: only a change of the request list announces
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [approvals]);
 
   const value = useMemo<StatusValue>(
@@ -128,11 +133,11 @@ export function StatusProvider({ children, enabled = true }: { children: ReactNo
 
 export function useStatus(): StatusValue {
   const v = useContext(Ctx);
-  if (!v) throw new Error('StatusProvider отсутствует');
+  if (!v) throw new Error('StatusProvider is missing');
   return v;
 }
 
-/** То же без исключения, когда провайдера нет (компоненты, которые работают и отдельно, например в тестах). */
+/** The same without an exception when there is no provider (components that also work alone, for example in tests). */
 export function useMaybeStatus(): StatusValue | null {
   return useContext(Ctx);
 }

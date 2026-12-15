@@ -44,7 +44,7 @@ impl World {
         let srv = TestSrv::new();
         let f = Fake::start(Account::new(EMAIL, MASTER, KdfParams::pbkdf2(5000))).await;
         f.add_item(&Item {
-            name: "spike".into(),
+            name: "sample-item".into(),
             user: T_LOGIN.into(),
             pass: T_PASSWORD.into(),
             uris: vec![srv.a_url.clone(), srv.b_url.clone()],
@@ -69,8 +69,12 @@ impl World {
 
     fn env(&self) -> Vec<(String, String)> {
         vec![
+            // the texts the tests look for are English, whatever the language of the machine
+            ("VW_MCP_BROKER_LANG".into(), "en".into()),
             ("VW_MCP_BROKER_NO_BROWSER".into(), "1".into()),
             ("VW_MCP_BROKER_SESSION".into(), "screen".into()),
+            // a daemon started by a client is a new process: its key must survive in a file of the test
+            ("VW_MCP_BROKER_KEY_STORE".into(), "file".into()),
             // the tests run under an agent themselves; the refusal for an agent has a test of its own
             ("VW_MCP_BROKER_SKIP_AGENT_CHECK".into(), "1".into()),
             (
@@ -197,14 +201,14 @@ async fn mcp_over_the_daemon_end_to_end() {
     let (text, is_err) = call(
         &c,
         "http_request",
-        json!({"method": "GET", "url": format!("{a}/bearer"), "headers": {"Authorization": "Bearer {{vw:spike:token}}"}}),
+        json!({"method": "GET", "url": format!("{a}/bearer"), "headers": {"Authorization": "Bearer {{vw:sample-item:token}}"}}),
     );
     assert!(!is_err && text.contains(r#""status": 200"#), "{text}");
     require_no_leak("bearer", &text);
     let (text, _) = call(
         &c,
         "http_request",
-        json!({"method": "POST", "url": format!("{a}/echo"), "json": {"who": "{{vw:spike:username}}", "pw": "{{vw:spike}}"}}),
+        json!({"method": "POST", "url": format!("{a}/echo"), "json": {"who": "{{vw:sample-item:username}}", "pw": "{{vw:sample-item}}"}}),
     );
     assert!(text.contains(T_LOGIN), "the login is not a secret");
     require_no_leak("echo", &text);
@@ -232,13 +236,14 @@ async fn mcp_over_the_daemon_end_to_end() {
     let e0 = ev
         .iter()
         .find(|e| {
-            e["tool"] == "http_request" && e["placeholders"].to_string().contains("spike:token")
+            e["tool"] == "http_request"
+                && e["placeholders"].to_string().contains("sample-item:token")
         })
         .unwrap();
     assert_eq!(e0["client"], "test-agent");
     assert_eq!(e0["status"], "ok");
     assert!(e0["host"].as_str().unwrap().starts_with("127.0.0.1:"));
-    assert!(e0["placeholders"].to_string().contains("spike:token"));
+    assert!(e0["placeholders"].to_string().contains("sample-item:token"));
     assert!(
         e0["agent"].is_string(),
         "the daemon adds the agent it found"
@@ -259,10 +264,10 @@ async fn mcp_over_the_daemon_end_to_end() {
     let (text, is_err) = call(
         &c,
         "http_request",
-        json!({"method": "GET", "url": format!("http://localhost:{port}/bearer"), "headers": {"Authorization": "Bearer {{vw:spike:token}}"}}),
+        json!({"method": "GET", "url": format!("http://localhost:{port}/bearer"), "headers": {"Authorization": "Bearer {{vw:sample-item:token}}"}}),
     );
     assert!(
-        is_err && text.contains("адрес не разрешён для этой записи"),
+        is_err && text.contains("address is not allowed for this item"),
         "{text}"
     );
     assert_eq!(w.srv.log().len(), before, "nothing was sent");
@@ -287,7 +292,7 @@ async fn mcp_over_the_daemon_end_to_end() {
     );
     assert!(d.app.approvals.decide(&p[0].id, Decision::Deny));
     let (text, is_err) = t.await.unwrap();
-    assert!(is_err && text.contains("не разрешил"), "{text}");
+    assert!(is_err && text.contains("did not allow"), "{text}");
     assert!(!marker.exists(), "a refused command must not run");
 
     let t = bg_call(&c, "exec", cmd("once"));
@@ -299,7 +304,7 @@ async fn mcp_over_the_daemon_end_to_end() {
     assert_eq!(std::fs::read_to_string(&marker).unwrap().trim(), "once");
     let _ = std::fs::remove_file(&marker);
 
-    // "always" is not offered for exec (SB-04): the answer counts as "once", and the next call asks again
+    // "always" is not offered for exec: the answer counts as "once", and the next call asks again
     let t = bg_call(&c, "exec", cmd("always1"));
     let p = wait_pending(&d, 1).await;
     assert!(
@@ -351,7 +356,7 @@ async fn mcp_over_the_daemon_end_to_end() {
     let out = w.cli(&["status"]);
     let so = String::from_utf8_lossy(&out.stdout);
     assert!(
-        out.status.success() && so.contains("Брокер: запущен") && so.contains("разблокировано до"),
+        out.status.success() && so.contains("Broker: running") && so.contains("unlocked until"),
         "{so}"
     );
     let out = w.cli(&["open", "--no-browser"]);
@@ -392,7 +397,7 @@ async fn mcp_over_the_daemon_end_to_end() {
         .unwrap();
     assert_eq!(st["state"], "unlocked");
     let out = w.cli(&["lock"]);
-    assert!(String::from_utf8_lossy(&out.stdout).contains("Хранилище заблокировано"));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("The vault is locked"));
     assert!(!d.app.vault.status().unlocked);
     assert!(!w.data().join("session.bin").exists());
 
@@ -407,11 +412,11 @@ async fn mcp_over_the_daemon_end_to_end() {
     let (text, is_err) = call(
         &c,
         "http_request",
-        json!({"method": "GET", "url": format!("{a}/bearer"), "headers": {"Authorization": "Bearer {{vw:spike:token}}"}}),
+        json!({"method": "GET", "url": format!("{a}/bearer"), "headers": {"Authorization": "Bearer {{vw:sample-item:token}}"}}),
     );
     assert!(is_err, "{text}");
     assert!(
-        text.contains("хранилище заблокировано") && text.contains("в окне брокера"),
+        text.contains("the vault is locked") && text.contains("in the broker window"),
         "{text}"
     );
     require_no_leak("locked", &text);
@@ -466,8 +471,8 @@ async fn wrap_over_the_daemon() {
     // locked: the same message as in the mcp mode
     d.app.vault.lock(daemon::vault::LockReason::Manual);
     let (text, is_err) = call(&c, "args", json!({"token": "{{vw:nouri:token}}"}));
-    assert!(is_err || text.contains("заблокировано"), "{text}");
-    assert!(text.contains("заблокировано"), "{text}");
+    assert!(is_err || text.contains("locked"), "{text}");
+    assert!(text.contains("locked"), "{text}");
     d.stop().await;
 }
 
@@ -503,16 +508,16 @@ async fn the_client_starts_the_daemon_and_the_key_survives_its_death() {
     let w = World::new().await;
     let _guard = DaemonGuard(w.data());
     let a = w.srv.a_url.clone();
-    let req = json!({"method": "GET", "url": format!("{a}/bearer"), "headers": {"Authorization": "Bearer {{vw:spike:token}}"}});
+    let req = json!({"method": "GET", "url": format!("{a}/bearer"), "headers": {"Authorization": "Bearer {{vw:sample-item:token}}"}});
 
     // no daemon runs: the client starts one; the vault is locked, the agent is told so
     let c = w.mcp();
     let (text, is_err) = call(&c, "http_request", req.clone());
-    assert!(is_err && text.contains("хранилище заблокировано"), "{text}");
+    assert!(is_err && text.contains("the vault is locked"), "{text}");
     let pid1 = pid_of(&w.data()).expect("the daemon wrote its info");
     let out = w.cli(&["status"]);
     assert!(out.status.success());
-    assert!(String::from_utf8_lossy(&out.stdout).contains("Хранилище: заблокировано"));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("Vault: locked"));
 
     // unlock through the window the way a person does: `open` gives the URL, the page logs in and sends the form
     let out = w.cli(&["open", "--no-browser"]);
@@ -559,7 +564,7 @@ async fn the_client_starts_the_daemon_and_the_key_survives_its_death() {
     let v: Value = r.json().await.unwrap();
     assert_eq!(v["result"], "unlocked", "{v}");
     let out = w.cli(&["status"]);
-    assert!(String::from_utf8_lossy(&out.stdout).contains("разблокировано до"));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("unlocked until"));
 
     let (text, is_err) = call(&c, "http_request", req.clone());
     assert!(!is_err && text.contains(r#""status": 200"#), "{text}");
@@ -601,7 +606,7 @@ async fn the_client_starts_the_daemon_and_the_key_survives_its_death() {
     }
     let out = w.cli(&["status"]);
     assert_eq!(out.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&out.stderr).contains("Брокер не запущен"));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("The broker is not running"));
     assert!(w.data().join("session.bin").exists());
 
     // the same agent process asks again: the client starts a new daemon, which restores the key without a
@@ -621,4 +626,54 @@ async fn the_client_starts_the_daemon_and_the_key_survives_its_death() {
     assert!(w.fake.calls("/identity/connect/token") > tokens);
     drop(c);
     kill(pid2);
+}
+
+// ---------------------------------------------------------------- the language of the command line
+
+fn run_lang(args: &[&str]) -> std::process::Output {
+    std::process::Command::new(broker())
+        .args(args)
+        .env("VW_MCP_BROKER_LANG", "en")
+        .env("VW_MCP_BROKER_SESSION", "screen")
+        .env("VW_MCP_BROKER_KEY_STORE", "file")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("the program starts")
+}
+
+#[test]
+fn lang_flag_changes_the_language_of_the_usage_text_before_or_after_the_command() {
+    // an unknown command prints the usage and exits with 2; `--lang` may stand anywhere
+    let en = run_lang(&["--lang", "en", "no-such-command"]);
+    assert_eq!(en.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&en.stderr).contains("usage:"));
+
+    for args in [
+        ["--lang", "ru", "no-such-command"],
+        ["--lang=ru", "no-such-command", "x"],
+        ["no-such-command", "--lang", "ru"],
+    ] {
+        let ru = run_lang(&args);
+        assert_eq!(ru.status.code(), Some(2), "{args:?}");
+        let err = String::from_utf8_lossy(&ru.stderr);
+        assert!(err.contains("использование:"), "{args:?}: {err}");
+        assert!(!err.contains("usage:"), "{args:?}: {err}");
+        // commands and flags stay literal
+        assert!(err.contains("vaultwarden-mcp-broker daemon [--data-dir <dir>]"));
+    }
+}
+
+#[test]
+fn lang_flag_with_an_unknown_language_lists_the_valid_ones() {
+    let o = run_lang(&["--lang", "klingon", "status"]);
+    assert_eq!(o.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(err.contains("unknown language \"klingon\""), "{err}");
+    assert!(
+        err.contains("en, ru, zh-CN, es, pt-BR, de, fr, ja, ko, th"),
+        "{err}"
+    );
+    let o = run_lang(&["--lang"]);
+    assert_eq!(o.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("--lang needs a value"));
 }

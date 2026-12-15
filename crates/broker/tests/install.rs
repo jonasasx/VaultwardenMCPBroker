@@ -1,9 +1,8 @@
 //! The installer end to end with the real binary: `setup`, the window API for agents, `update` over a running
 //! daemon, `uninstall` with and without `--purge`. Everything lives in a temporary directory: the program
 //! directory, the data directory, the profile with the fake CLIs of the agents, and a registry subtree under
-//! `HKCU\Software\vaultwarden-mcp-broker-test`. The real `Run`, `Uninstall` and the agents' configuration are not touched.
-
-#![cfg(windows)]
+//! `HKCU\Software\vaultwarden-mcp-broker-test` (on Linux and macOS: the directories of the sandbox, no `systemctl`,
+//! no `launchctl`). The real `Run`, `Uninstall`, autostart and the agents' configuration are not touched.
 
 mod common;
 
@@ -14,8 +13,22 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use common::broker;
+#[cfg(windows)]
 use installer::registry;
 use serde_json::{Value, json};
+
+/// Suffix of the program files.
+#[cfg(windows)]
+const EXE: &str = ".exe";
+#[cfg(not(windows))]
+const EXE: &str = "";
+
+/// What the setup and the removal report about the shortcut.
+#[cfg(windows)]
+const SHORTCUT_TITLE: &str = "Start menu shortcut";
+#[cfg(not(windows))]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+const SHORTCUT_TITLE: &str = "Application menu shortcut";
 
 static N: AtomicU32 = AtomicU32::new(0);
 /// Windows hands every inheritable handle to every child: two tests that spawn at once would give one test's
@@ -38,7 +51,7 @@ fn fakecli() -> PathBuf {
         .and_then(Path::parent)
         .unwrap()
         .join("examples")
-        .join("fakecli.exe");
+        .join(format!("fakecli{EXE}"));
     assert!(
         p.exists(),
         "{} is missing: run `cargo test --workspace` (it builds the examples of every crate)",
@@ -59,7 +72,7 @@ impl Sb {
         std::fs::create_dir_all(&bin).unwrap();
         std::fs::create_dir_all(root.join("home")).unwrap();
         for a in agents {
-            std::fs::copy(fakecli(), bin.join(format!("{a}.exe"))).unwrap();
+            std::fs::copy(fakecli(), bin.join(format!("{a}{EXE}"))).unwrap();
         }
         Sb {
             install: root.join("install"),
@@ -79,8 +92,13 @@ impl Sb {
         self.root.join("start-menu")
     }
 
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     fn shortcut(&self) -> PathBuf {
-        self.start_menu().join("Vaultwarden MCP Broker.lnk")
+        self.start_menu().join(if cfg!(windows) {
+            "Vaultwarden MCP Broker.lnk"
+        } else {
+            "vaultwarden-mcp-broker.desktop"
+        })
     }
 
     fn cmd(&self, exe: &Path) -> Command {
@@ -94,6 +112,11 @@ impl Sb {
             .env("VW_MCP_BROKER_START_MENU_DIR", self.start_menu())
             .env("VW_MCP_BROKER_NO_BROWSER", "1")
             .env("VW_MCP_BROKER_SESSION", "screen")
+            // the person at the screen says yes to every question of the system (the real dialogs never run in tests)
+            .env("VW_MCP_BROKER_VERIFIER", "approve")
+            .env("VW_MCP_BROKER_KEY_STORE", "file")
+            // the texts the tests read are English, whatever the language of the machine is
+            .env("VW_MCP_BROKER_LANG", "en")
             // the tests run under an agent themselves; the refusal for an agent has a test of its own
             .env("VW_MCP_BROKER_SKIP_AGENT_CHECK", "1")
             .env("VW_MCP_BROKER_POLICY", self.root.join("no-policy.json"))
@@ -109,17 +132,26 @@ impl Sb {
     }
 
     fn installed(&self) -> PathBuf {
-        self.install.join("vaultwarden-mcp-broker.exe")
+        self.install.join(format!("vaultwarden-mcp-broker{EXE}"))
     }
 
+    #[cfg_attr(not(windows), allow(dead_code))]
     fn cfg(&self) -> installer::Config {
         installer::Config {
             install_dir: self.install.clone(),
             data: daemon::paths::Paths::new(&self.data),
             data_dir_overridden: true,
             home: self.home.clone(),
-            appdata: self.home.join("AppData").join("Roaming"),
-            local_appdata: self.home.join("AppData").join("Local"),
+            appdata: if cfg!(windows) {
+                self.home.join("AppData").join("Roaming")
+            } else {
+                self.home.join(".config")
+            },
+            local_appdata: if cfg!(windows) {
+                self.home.join("AppData").join("Local")
+            } else {
+                self.home.join(".local").join("share")
+            },
             start_menu: self.start_menu(),
             cli_dirs: Some(vec![self.bin.clone()]),
             registry_root: self.reg_root.clone(),
@@ -150,17 +182,16 @@ impl Sb {
 
     fn daemon_up(&self, exe: &Path) -> bool {
         let o = self.run(exe, &["status"]);
-        o.status.success() && String::from_utf8_lossy(&o.stdout).contains("запущен")
+        o.status.success() && String::from_utf8_lossy(&o.stdout).contains("running")
     }
 }
 
 impl Drop for Sb {
     fn drop(&mut self) {
         if let Some(pid) = self.daemon_pid() {
-            let _ = Command::new("taskkill")
-                .args(["/PID", &pid.to_string(), "/F"])
-                .output();
+            kill_pid(pid);
         }
+        #[cfg(windows)]
         let _ = registry::remove_test_root(&self.reg_root);
         std::thread::sleep(Duration::from_millis(300));
         let _ = std::fs::remove_dir_all(&self.root);
@@ -195,8 +226,49 @@ fn sha(p: &Path) -> Vec<u8> {
     Sha256::digest(std::fs::read(p).unwrap()).to_vec()
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn registry_cfg(sb: &Sb) -> installer::Config {
     sb.cfg()
+}
+
+/// Ends a process hard: what `taskkill /F` and `kill -9` do.
+fn kill_pid(pid: u32) {
+    #[cfg(windows)]
+    let _ = Command::new("taskkill")
+        .args(["/PID", &pid.to_string(), "/F"])
+        .output();
+    #[cfg(unix)]
+    let _ = Command::new("kill").args(["-9", &pid.to_string()]).output();
+}
+
+/// The autostart of the sandbox as the installer wrote it: the value of `Run` on Windows, the unit file on Linux, the
+/// LaunchAgent on macOS. `None`: not set.
+fn autostart_value(sb: &Sb) -> Option<String> {
+    #[cfg(windows)]
+    {
+        registry::get_run(&registry_cfg(sb))
+    }
+    #[cfg(target_os = "linux")]
+    {
+        std::fs::read_to_string(
+            sb.home
+                .join(".config")
+                .join("systemd")
+                .join("user")
+                .join("vaultwarden-mcp-broker.service"),
+        )
+        .ok()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::fs::read_to_string(
+            sb.home
+                .join("Library")
+                .join("LaunchAgents")
+                .join("io.github.jonasasx.vaultwarden-mcp-broker.plist"),
+        )
+        .ok()
+    }
 }
 
 // ---------- the window API ----------
@@ -267,10 +339,10 @@ fn agent_hub_commands_read_the_cache_and_change_nothing() {
     // not installed: nothing to do
     let o = sb.run(&exe, &["agents", "connect", "agent-hub"]);
     assert!(o.status.success(), "{}", text(&o));
-    assert!(text(&o).contains("не найден"), "{}", text(&o));
+    assert!(text(&o).contains("not found"), "{}", text(&o));
     let o = sb.run(&exe, &["agents", "status"]);
     assert!(
-        text(&o).contains("Agent Hub") && text(&o).contains("не установлен"),
+        text(&o).contains("Agent Hub") && text(&o).contains("not installed"),
         "{}",
         text(&o)
     );
@@ -281,7 +353,7 @@ fn agent_hub_commands_read_the_cache_and_change_nothing() {
     let out = text(&o);
     assert_eq!(o.status.code(), Some(3), "{out}");
     assert!(
-        out.contains("нужен ручной шаг") && out.contains("mcp_add"),
+        out.contains("a manual step is needed") && out.contains("mcp_add"),
         "{out}"
     );
     let json_start = out.find('{').expect("the entry");
@@ -307,7 +379,7 @@ fn agent_hub_commands_read_the_cache_and_change_nothing() {
     let before = std::fs::read(hub.join("mcp-registry.json")).unwrap();
     let o = sb.run(&exe, &["agents", "status"]);
     assert!(
-        text(&o).contains("подключён (по кэшу реестра хаба)"),
+        text(&o).contains("connected (from the hub registry cache)"),
         "{}",
         text(&o)
     );
@@ -338,15 +410,16 @@ fn dry_run_shows_the_plan_and_changes_nothing() {
     let o = sb.run(&broker(), &["setup", "--dry-run"]);
     let out = text(&o);
     assert!(o.status.success(), "{out}");
-    assert!(out.contains("[план]"), "{out}");
+    assert!(out.contains("[plan]"), "{out}");
     assert!(
         out.contains("claude mcp add --scope user vaultwarden-mcp-broker --"),
         "{out}"
     );
-    assert!(out.contains("Это план: ничего не изменено"), "{out}");
+    assert!(out.contains("This is a plan: nothing was changed"), "{out}");
     assert!(!sb.install.exists(), "no files");
     assert!(!sb.data.exists(), "no data directory, no daemon");
-    assert!(registry::get_run(&registry_cfg(&sb)).is_none());
+    assert!(autostart_value(&sb).is_none());
+    #[cfg(windows)]
     assert!(registry::get_uninstall(&registry_cfg(&sb)).is_none());
     assert!(sb.calls().is_empty(), "no CLI call");
     assert!(!sb.home.join(".claude.json").exists());
@@ -354,6 +427,50 @@ fn dry_run_shows_the_plan_and_changes_nothing() {
     let o = sb.run(&broker(), &["uninstall", "--dry-run"]);
     assert!(o.status.success(), "{}", text(&o));
     assert!(!sb.install.exists());
+}
+
+#[test]
+fn setup_approval_mode_allow_all_needs_a_person_and_ask_is_written() {
+    let sb = Sb::new(&["claude"]);
+    sb.run(&broker(), &["version"]);
+    // the unattended mode from a process without a terminal (an agent's pipes, a script): refused before anything
+    // is installed or written
+    let o = sb.run(
+        &broker(),
+        &[
+            "setup",
+            "--no-open",
+            "--approval-mode",
+            "allow_all",
+            "--for",
+            "1h",
+        ],
+    );
+    let out = text(&o);
+    assert_eq!(o.status.code(), Some(3), "{out}");
+    assert!(out.contains("This action is for a person"), "{out}");
+    assert!(!sb.install.exists(), "nothing installed: {out}");
+    assert!(!sb.data.join("settings.json").exists(), "nothing written");
+    // wrong values and a stray --for
+    for args in [
+        ["setup", "--approval-mode", "sometimes"].as_slice(),
+        ["setup", "--approval-mode", "allow_all", "--for", "3h"].as_slice(),
+    ] {
+        let o = sb.run(&broker(), args);
+        assert_eq!(o.status.code(), Some(2), "{args:?}: {}", text(&o));
+    }
+    let o = sb.run(&broker(), &["setup", "--for", "1h", "--dry-run"]);
+    assert_eq!(o.status.code(), Some(2), "{}", text(&o));
+    // `ask` is the strong choice: no terminal needed; the daemon that setup starts reads it as its own
+    let o = sb.run(&broker(), &["setup", "--no-open", "--approval-mode", "ask"]);
+    let out = text(&o);
+    assert!(o.status.success(), "{out}");
+    assert!(out.contains("Approval mode: ask"), "{out}");
+    let settings = std::fs::read_to_string(sb.data.join("settings.json")).unwrap();
+    assert!(
+        settings.contains("\"approval_mode\": \"ask\""),
+        "{settings}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -368,15 +485,23 @@ async fn setup_installs_connects_agents_and_is_idempotent() {
     assert!(exe.exists());
     assert_eq!(sha(&exe), sha(&broker()));
     assert!(sb.daemon_up(&exe), "the daemon runs");
-    let cfg = registry_cfg(&sb);
-    let run = registry::get_run(&cfg).unwrap();
+    let run = autostart_value(&sb).unwrap();
+    #[cfg(windows)]
     assert!(
         run.starts_with(&format!("\"{}\" daemon", exe.display())),
         "{run}"
     );
-    let u = registry::get_uninstall(&cfg).unwrap();
-    assert_eq!(u.location, sb.install.display().to_string());
-    assert_eq!(u.uninstall, format!("\"{}\" uninstall", exe.display()));
+    #[cfg(not(windows))]
+    assert!(
+        run.contains(&exe.display().to_string()) && run.contains("daemon"),
+        "{run}"
+    );
+    #[cfg(windows)]
+    {
+        let u = registry::get_uninstall(&registry_cfg(&sb)).unwrap();
+        assert_eq!(u.location, sb.install.display().to_string());
+        assert_eq!(u.uninstall, format!("\"{}\" uninstall", exe.display()));
+    }
     // agents, through their CLIs
     let j = sb.claude_json();
     assert_eq!(
@@ -393,22 +518,25 @@ async fn setup_installs_connects_agents_and_is_idempotent() {
             .unwrap()
             .contains_key("vaultwarden-mcp-broker")
     );
-    assert!(out.contains("Qwen Code: не установлен"), "{out}");
+    assert!(out.contains("Qwen Code: not installed"), "{out}");
     assert!(out.contains("Agent Hub"), "{out}");
-    assert!(out.contains("Ярлык в меню «Пуск»: создан"), "{out}");
-    assert!(
-        sb.shortcut().is_file(),
-        "the shortcut is in the sandbox menu"
-    );
+    #[cfg(not(target_os = "macos"))]
+    {
+        assert!(out.contains(&format!("{SHORTCUT_TITLE}: created")), "{out}");
+        assert!(
+            sb.shortcut().is_file(),
+            "the shortcut is in the sandbox menu"
+        );
+    }
     let adds = sb.calls().len();
     assert_eq!(adds, 2);
     let pid = sb.daemon_pid().unwrap();
 
-    // a second run changes nothing: no [готово], no CLI call, the same daemon
+    // a second run changes nothing: no [done], no CLI call, the same daemon
     let o = sb.run(&exe, &["setup", "--no-open"]);
     let out2 = text(&o);
     assert!(o.status.success(), "{out2}");
-    assert!(!out2.contains("[готово]"), "{out2}");
+    assert!(!out2.contains("[done]"), "{out2}");
     assert_eq!(sb.calls().len(), adds);
     assert_eq!(sb.daemon_pid(), Some(pid));
 
@@ -416,11 +544,11 @@ async fn setup_installs_connects_agents_and_is_idempotent() {
     let o = sb.run(&exe, &["agents", "status"]);
     let st = text(&o);
     assert!(
-        st.contains("Claude Code") && st.contains("подключён"),
+        st.contains("Claude Code") && st.contains("connected"),
         "{st}"
     );
     assert!(
-        st.contains("Qwen Code") && st.contains("не установлен"),
+        st.contains("Qwen Code") && st.contains("not installed"),
         "{st}"
     );
     assert_eq!(sb.calls().len(), adds);
@@ -429,7 +557,10 @@ async fn setup_installs_connects_agents_and_is_idempotent() {
     let w = Win::open(&sb, &exe).await;
     let (code, v) = w.req("GET", "/api/status", None).await;
     assert_eq!(code, 200);
-    assert_eq!(v["capabilities"], json!({"clients": true, "wrap": true}));
+    assert_eq!(
+        v["capabilities"],
+        json!({"clients": true, "wrap": true, "updates": false})
+    );
     let (code, v) = w.req("GET", "/api/clients", None).await;
     assert_eq!(code, 200);
     let by = |id: &str| {
@@ -454,7 +585,7 @@ async fn setup_installs_connects_agents_and_is_idempotent() {
         by("qwen-code")["reason"]
             .as_str()
             .unwrap()
-            .contains("не найдена")
+            .contains("not installed on this computer")
     );
 
     let (code, v) = w
@@ -560,12 +691,12 @@ async fn the_agent_is_recognised_by_its_parent_process() {
     let o = sb.run(&broker(), &["setup", "--no-open", "--no-agents"]);
     assert!(o.status.success(), "{}", text(&o));
     let exe = sb.installed();
-    // `claude.exe` starts the broker the way Claude Code starts an MCP server, `<installed> mcp`
+    // `claude` starts the broker the way Claude Code starts an MCP server, `<installed> mcp`
     for (fake, want) in [("claude", "claude-code"), ("codex", "codex")] {
         let guard = SPAWN
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut c = sb.cmd(&sb.bin.join(format!("{fake}.exe")));
+        let mut c = sb.cmd(&sb.bin.join(format!("{fake}{EXE}")));
         let mut child = c
             .arg("hold")
             .arg(&exe)
@@ -588,8 +719,8 @@ async fn the_agent_is_recognised_by_its_parent_process() {
             .find(|c| c["agent"] == want)
             .unwrap_or_else(|| panic!("no {want} in {v}"))
             .clone();
-        assert_eq!(cl["image"], "vaultwarden-mcp-broker.exe");
-        assert_eq!(cl["parents"][0], format!("{fake}.exe"));
+        assert_eq!(cl["image"], format!("vaultwarden-mcp-broker{EXE}"));
+        assert_eq!(cl["parents"][0], format!("{fake}{EXE}"));
         assert_eq!(cl["args"], json!(["mcp"]));
         drop(child.stdin.take()); // the fake agent ends
         let _ = child.wait();
@@ -604,10 +735,10 @@ fn update_replaces_the_file_under_a_running_daemon() {
     assert!(o.status.success(), "{}", text(&o));
     let exe = sb.installed();
     let pid = sb.daemon_pid().unwrap();
-    let run_before = registry::get_run(&registry_cfg(&sb));
+    let run_before = autostart_value(&sb);
     let adds = sb.calls().len();
 
-    // a "new version": the same program with a tail (the PE loader ignores it)
+    // a "new version": the same program with a tail (the loaders of PE and ELF ignore it)
     let newer = sb.root.join("new-vaultwarden-mcp-broker.exe");
     let mut bytes = std::fs::read(&exe).unwrap();
     bytes.extend_from_slice(b"new build 0123456789");
@@ -626,25 +757,15 @@ fn update_replaces_the_file_under_a_running_daemon() {
     );
     let out = text(&o);
     assert!(o.status.success(), "{out}");
-    assert!(
-        out.contains("[готово]") && out.contains("перезапущен"),
-        "{out}"
-    );
+    assert!(out.contains("[done]") && out.contains("restarted"), "{out}");
     // nobody unlocked the vault of this sandbox: the text must not claim a restored key
-    assert!(
-        out.contains("перезапущен, хранилище заблокировано"),
-        "{out}"
-    );
-    assert!(!out.contains("восстановлен"), "{out}");
+    assert!(out.contains("restarted, the vault is locked"), "{out}");
+    assert!(!out.contains("restored"), "{out}");
     assert_eq!(sha(&exe), sha(&newer), "the installed file is the new one");
     wait("the daemon restarts", 20, || {
         sb.daemon_pid().is_some_and(|p| p != pid) && sb.daemon_up(&exe)
     });
-    assert_eq!(
-        registry::get_run(&registry_cfg(&sb)),
-        run_before,
-        "autostart is kept"
-    );
+    assert_eq!(autostart_value(&sb), run_before, "autostart is kept");
     assert_eq!(sb.calls().len(), adds, "the agents are untouched");
     assert_eq!(
         sb.claude_json()["mcpServers"]["vaultwarden-mcp-broker"]["command"],
@@ -663,7 +784,7 @@ fn update_replaces_the_file_under_a_running_daemon() {
         ],
     );
     assert!(o.status.success());
-    assert!(!text(&o).contains("[готово]"), "{}", text(&o));
+    assert!(!text(&o).contains("[done]"), "{}", text(&o));
 
     // not a broker: refused, the installed file stays
     let junk = sb.root.join("junk.exe");
@@ -679,8 +800,62 @@ fn update_replaces_the_file_under_a_running_daemon() {
         ],
     );
     assert!(!o.status.success());
-    assert!(text(&o).contains("[ОШИБКА]"), "{}", text(&o));
+    assert!(text(&o).contains("[ERROR]"), "{}", text(&o));
     assert_eq!(sha(&exe), sha(&newer));
+}
+
+/// The daemon was started by a process that is still alive and keeps the handle of it (a launcher, a shell tool,
+/// a monitor). On Windows a process that has ended stays in the system, with its id and its image name, until
+/// the last handle to it is closed: the update must take the exit of the daemon for the stop, not the loss of
+/// its image name (found on a real machine: "the broker did not stop", rolled back).
+#[test]
+fn update_stops_a_daemon_whose_starter_still_holds_its_handle() {
+    let sb = Sb::new(&["claude"]);
+    let o = sb.run(&broker(), &["setup", "--no-open"]);
+    assert!(o.status.success(), "{}", text(&o));
+    let exe = sb.installed();
+    kill_pid(sb.daemon_pid().unwrap());
+    wait("the daemon of the setup ends", 20, || !sb.daemon_up(&exe));
+    // a daemon started here; `held` keeps the handle of its process open through the whole update
+    let mut held = {
+        let _g = SPAWN
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        sb.cmd(&exe)
+            .arg("daemon")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap()
+    };
+    let pid = held.id();
+    wait("the daemon started here answers", 20, || {
+        sb.daemon_pid() == Some(pid) && sb.daemon_up(&exe)
+    });
+
+    let newer = sb.root.join("new-vaultwarden-mcp-broker.exe");
+    let mut bytes = std::fs::read(&exe).unwrap();
+    bytes.extend_from_slice(b"new build held-handle");
+    std::fs::write(&newer, &bytes).unwrap();
+    let o = sb.run(
+        &exe,
+        &[
+            "update",
+            "--from",
+            newer.to_str().unwrap(),
+            "--sha256",
+            &sha_hex(&newer),
+        ],
+    );
+    let out = text(&o);
+    assert!(o.status.success(), "{out}");
+    assert!(out.contains("[done]") && out.contains("restarted"), "{out}");
+    assert!(!out.contains("did not stop"), "{out}");
+    assert_eq!(sha(&exe), sha(&newer), "the installed file is the new one");
+    wait("the daemon restarts", 20, || {
+        sb.daemon_pid().is_some_and(|p| p != pid) && sb.daemon_up(&exe)
+    });
+    let _ = held.wait();
 }
 
 fn setup_with_wrap(sb: &Sb) -> PathBuf {
@@ -704,6 +879,7 @@ fn setup_with_wrap(sb: &Sb) -> PathBuf {
     exe
 }
 
+#[cfg(windows)]
 #[test]
 fn the_shortcut_opens_the_window_and_starts_the_daemon() {
     let sb = Sb::new(&[]);
@@ -739,7 +915,7 @@ fn the_shortcut_opens_the_window_and_starts_the_daemon() {
     };
     let out = text(&o);
     assert!(o.status.success(), "{out}");
-    assert!(out.contains("Окно брокера открыто"), "{out}");
+    assert!(out.contains("The broker window is open"), "{out}");
     assert!(
         !out.contains("#token=") && !out.contains("http://127.0.0.1"),
         "no address with a token may be printed: {out}"
@@ -755,7 +931,7 @@ fn uninstall_removes_everything_but_the_data() {
     let out = text(&o);
     assert!(o.status.success(), "{out}");
     assert!(
-        out.contains("Данные и ключ") && out.contains("сохранены"),
+        out.contains("Data and key") && out.contains("kept in"),
         "{out}"
     );
     // agents: the broker's entry is gone and the wrapped server is back to what it was
@@ -777,11 +953,15 @@ fn uninstall_removes_everything_but_the_data() {
             .contains_key("vaultwarden-mcp-broker")
     );
     // registry
-    assert!(registry::get_run(&registry_cfg(&sb)).is_none());
+    assert!(autostart_value(&sb).is_none());
+    #[cfg(windows)]
     assert!(registry::get_uninstall(&registry_cfg(&sb)).is_none());
     // the shortcut
-    assert!(out.contains("Ярлык в меню «Пуск»: удалён"), "{out}");
-    assert!(!sb.shortcut().exists());
+    #[cfg(not(target_os = "macos"))]
+    {
+        assert!(out.contains(&format!("{SHORTCUT_TITLE}: removed")), "{out}");
+        assert!(!sb.shortcut().exists());
+    }
     // the daemon is gone
     assert!(!sb.run(&broker(), &["status"]).status.success());
     // the files go after this program ends
@@ -815,12 +995,12 @@ fn uninstall_purge_removes_the_data_and_the_stored_key() {
     });
 }
 
-// ---------- SB-12: an update file is checked before anything starts it ----------
+// ---------- update verification: an update file is checked before anything starts it ----------
 
 /// A "new version" that proves whether it was started: the fake CLI logs every call under the root of the folder
 /// it runs in (`<data>\update-<pid>\vaultwarden-mcp-broker.exe` for the staged copy: `<data>\calls.log`).
 fn marker_program(sb: &Sb) -> PathBuf {
-    let p = sb.root.join("marker-vaultwarden-mcp-broker.exe");
+    let p = sb.root.join(format!("marker-vaultwarden-mcp-broker{EXE}"));
     std::fs::copy(fakecli(), &p).unwrap();
     p
 }
@@ -832,7 +1012,7 @@ fn started(sb: &Sb) -> bool {
 }
 
 #[test]
-fn sb12_update_without_a_hash_does_not_start_the_file() {
+fn update_verification_update_without_a_hash_does_not_start_the_file() {
     let sb = Sb::new(&["claude"]);
     let o = sb.run(&broker(), &["setup", "--no-open"]);
     assert!(o.status.success(), "{}", text(&o));
@@ -858,7 +1038,7 @@ fn sb12_update_without_a_hash_does_not_start_the_file() {
 }
 
 #[test]
-fn sb12_update_with_a_wrong_hash_does_not_start_the_file() {
+fn update_verification_update_with_a_wrong_hash_does_not_start_the_file() {
     let sb = Sb::new(&["claude"]);
     let o = sb.run(&broker(), &["setup", "--no-open"]);
     assert!(o.status.success(), "{}", text(&o));
@@ -878,7 +1058,7 @@ fn sb12_update_with_a_wrong_hash_does_not_start_the_file() {
         );
         let out = text(&o);
         assert!(!o.status.success(), "{out}");
-        assert!(out.contains("[ОШИБКА]"), "{out}");
+        assert!(out.contains("[ERROR]"), "{out}");
         assert!(
             !started(&sb),
             "the file was started although its hash is wrong"
@@ -907,7 +1087,7 @@ fn sb12_update_with_a_wrong_hash_does_not_start_the_file() {
 }
 
 #[test]
-fn sb12_a_signed_manifest_replaces_the_typed_hash() {
+fn update_verification_a_signed_manifest_replaces_the_typed_hash() {
     use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
     let sb = Sb::new(&["claude"]);
     let o = sb.run(&broker(), &["setup", "--no-open"]);
@@ -915,7 +1095,12 @@ fn sb12_a_signed_manifest_replaces_the_typed_hash() {
     let exe = sb.installed();
     let newer = sb.root.join("new-vaultwarden-mcp-broker.exe");
     let mut bytes = std::fs::read(&exe).unwrap();
-    bytes.extend_from_slice(b"signed build");
+    // the file must report the version that the signed manifest promises
+    bytes.extend_from_slice(
+        b"
+VWTEST version=9.9.9
+",
+    );
     std::fs::write(&newer, &bytes).unwrap();
     let kp = Ed25519KeyPair::from_seed_unchecked(&[5u8; 32]).unwrap();
     let pubkey: String = kp
@@ -924,10 +1109,28 @@ fn sb12_a_signed_manifest_replaces_the_typed_hash() {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect();
-    let manifest = format!(
-        r#"{{"version":"9.9.9","files":{{"vaultwarden-mcp-broker.exe":"{}"}}}}"#,
-        sha_hex(&newer)
-    );
+    let (os, arch) = installer::release::platform();
+    let day = |d: i64| {
+        daemon::clock::rfc3339(
+            std::time::SystemTime::now()
+                + Duration::from_secs(86_400) * u32::try_from(d.max(0)).unwrap(),
+        )
+    };
+    let manifest = json!({
+        "schema": 1,
+        "version": "9.9.9",
+        "released_at": daemon::clock::rfc3339(std::time::SystemTime::now() - Duration::from_secs(3600)),
+        "expires_at": day(90),
+        "assets": [{
+            "os": os,
+            "arch": arch,
+            "name": "vaultwarden-mcp-broker-test.bin",
+            "url": "https://example.com/vaultwarden-mcp-broker-test.bin",
+            "sha256": sha_hex(&newer),
+            "size": std::fs::metadata(&newer).unwrap().len(),
+        }],
+    })
+    .to_string();
     let mpath = sb.root.join("manifest.json");
     std::fs::write(&mpath, &manifest).unwrap();
     std::fs::write(
@@ -957,7 +1160,7 @@ fn sb12_a_signed_manifest_replaces_the_typed_hash() {
     // this build holds only the release key: a signature made with the test's own key does not verify
     let o = run(&[], &mpath);
     assert!(!o.status.success(), "{}", text(&o));
-    assert!(text(&o).contains("ключом релизов"), "{}", text(&o));
+    assert!(text(&o).contains("release key"), "{}", text(&o));
     // a development build can trust a key of the test's own
     let o = run(&[("VW_MCP_BROKER_RELEASE_PUBKEY", &pubkey)], &mpath);
     assert!(o.status.success(), "{}", text(&o));
@@ -975,13 +1178,14 @@ fn sb12_a_signed_manifest_replaces_the_typed_hash() {
     std::fs::write(&newer, b"another file").unwrap();
     let o = run(&[("VW_MCP_BROKER_RELEASE_PUBKEY", &pubkey)], &mpath);
     assert!(!o.status.success());
-    assert!(text(&o).contains("не совпал"), "{}", text(&o));
+    assert!(text(&o).contains("does not match"), "{}", text(&o));
 }
 
-// ---------- SB-01: `open` for an agent ----------
+// ---------- window access: `open` for an agent ----------
 
+#[cfg(windows)]
 #[test]
-fn sb01_open_is_refused_for_a_caller_that_has_an_agent_among_its_parents() {
+fn window_access_open_is_refused_for_a_caller_that_has_an_agent_among_its_parents() {
     use std::os::windows::process::CommandExt;
     let sb = Sb::new(&["claude"]);
     let o = sb.run(&broker(), &["setup", "--no-open"]);
@@ -1005,6 +1209,8 @@ fn sb01_open_is_refused_for_a_caller_that_has_an_agent_among_its_parents() {
             .env("VW_MCP_BROKER_START_MENU_DIR", sb.start_menu())
             .env("VW_MCP_BROKER_NO_BROWSER", "1")
             .env("VW_MCP_BROKER_SESSION", "screen")
+            .env("VW_MCP_BROKER_KEY_STORE", "file")
+            .env("VW_MCP_BROKER_LANG", "en")
             .env("VW_MCP_BROKER_POLICY", sb.root.join("no-policy.json"))
             .raw_arg(format!("/D /C \"\"{}\" open{extra}\"", exe.display()))
             .stdin(Stdio::null());
@@ -1019,7 +1225,7 @@ fn sb01_open_is_refused_for_a_caller_that_has_an_agent_among_its_parents() {
         let out = text(&o);
         assert!(!o.status.success(), "{out}");
         assert!(
-            out.contains("Окно нужно открыть самому: меню «Пуск» → «Vaultwarden MCP Broker»"),
+            out.contains(&daemon::proto::window_forbidden_text()),
             "{out}"
         );
         assert!(
@@ -1028,4 +1234,678 @@ fn sb01_open_is_refused_for_a_caller_that_has_an_agent_among_its_parents() {
         );
         assert!(!out.contains("http://127.0.0.1"), "{out}");
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn window_access_open_is_refused_for_a_caller_that_has_an_agent_among_its_parents() {
+    let sb = Sb::new(&["claude"]);
+    let o = sb.run(&broker(), &["setup", "--no-open"]);
+    assert!(o.status.success(), "{}", text(&o));
+    let exe = sb.installed();
+    let _g = SPAWN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    for extra in [None, Some("--no-browser")] {
+        // a "Claude Code": the fake CLI under the name `claude` starts `vaultwarden-mcp-broker open` as its child
+        let mut cc = sb.cmd(&sb.bin.join("claude"));
+        // the rule is the daemon's: this run does not skip it (the daemon of the test lives without the switch)
+        cc.env_remove("VW_MCP_BROKER_SKIP_AGENT_CHECK")
+            .arg("run")
+            .arg(&exe)
+            .arg("open");
+        if let Some(e) = extra {
+            cc.arg(e);
+        }
+        // an already running daemon (started by `setup` with the switch) would skip the rule: stop it first
+        if let Some(pid) = sb.daemon_pid() {
+            kill_pid(pid);
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        let o = cc.output().unwrap();
+        let out = text(&o);
+        assert!(!o.status.success(), "{out}");
+        assert!(
+            out.contains(&daemon::proto::window_forbidden_text()),
+            "{out}"
+        );
+        assert!(
+            !out.contains("#token="),
+            "no address with a token may be printed: {out}"
+        );
+        assert!(!out.contains("http://127.0.0.1"), "{out}");
+    }
+}
+
+// ---------- the automatic update ----------
+//
+// A release server on the loopback (a thread with a socket): it serves `latest.json`, `latest.json.sig` (behind a
+// redirect, as GitHub does) and the program file. The program under test is a development build that trusts the
+// test's own key (`VW_MCP_BROKER_RELEASE_PUBKEY`) and takes the address from `VW_MCP_BROKER_UPDATE_URL`. A "new
+// version" is the program itself with a tail that makes it report another version (`installer::config::dev_tail`).
+
+use std::collections::HashMap;
+use std::io::Read;
+use std::net::TcpListener;
+use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
+
+use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
+
+struct Server {
+    port: u16,
+    files: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+    hits: Arc<Mutex<Vec<String>>>,
+}
+
+fn serve() -> Server {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    let files: Arc<Mutex<HashMap<String, Vec<u8>>>> = Arc::default();
+    let hits: Arc<Mutex<Vec<String>>> = Arc::default();
+    let (f, h) = (Arc::clone(&files), Arc::clone(&hits));
+    std::thread::spawn(move || {
+        for conn in l.incoming() {
+            let Ok(mut s) = conn else { continue };
+            let (f, h) = (Arc::clone(&f), Arc::clone(&h));
+            std::thread::spawn(move || {
+                let mut req = Vec::new();
+                let mut b = [0u8; 1];
+                while !req.ends_with(b"\r\n\r\n") {
+                    match s.read(&mut b) {
+                        Ok(1) => req.push(b[0]),
+                        _ => return,
+                    }
+                }
+                let text = String::from_utf8_lossy(&req).into_owned();
+                let path = text
+                    .lines()
+                    .next()
+                    .and_then(|l| l.split_whitespace().nth(1))
+                    .unwrap_or("/")
+                    .to_string();
+                h.lock().unwrap().push(path.clone());
+                let resp = if let Some(rest) = path.strip_prefix("/latest/download/") {
+                    // what GitHub does for `releases/latest/download/<file>`
+                    format!(
+                        "HTTP/1.1 302 Found\r\nLocation: /rel/{rest}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    )
+                    .into_bytes()
+                } else if let Some(body) = f.lock().unwrap().get(&path) {
+                    let mut r = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    )
+                    .into_bytes();
+                    r.extend_from_slice(body);
+                    r
+                } else {
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        .to_vec()
+                };
+                let _ = std::io::Write::write_all(&mut s, &resp);
+            });
+        }
+    });
+    Server { port, files, hits }
+}
+
+impl Server {
+    fn url(&self) -> String {
+        format!("http://127.0.0.1:{}/latest/download/latest.json", self.port)
+    }
+
+    fn put(&self, path: &str, bytes: Vec<u8>) {
+        self.files.lock().unwrap().insert(path.to_string(), bytes);
+    }
+
+    fn hit(&self, part: &str) -> bool {
+        self.hits.lock().unwrap().iter().any(|p| p.contains(part))
+    }
+}
+
+/// What a test publishes.
+struct Pub {
+    version: String,
+    file: Vec<u8>,
+    released_ago: u64,
+    expires_in: i64,
+    min_version: Option<String>,
+    os: String,
+    /// What the manifest says about the file, when it must differ from the truth.
+    sha256: Option<String>,
+    size: Option<u64>,
+}
+
+impl Pub {
+    fn new(version: &str, file: Vec<u8>) -> Pub {
+        Pub {
+            version: version.into(),
+            file,
+            released_ago: 3600,
+            expires_in: 90 * 86_400,
+            min_version: None,
+            os: std::env::consts::OS.into(),
+            sha256: None,
+            size: None,
+        }
+    }
+}
+
+struct Keys {
+    kp: Ed25519KeyPair,
+    hex: String,
+}
+
+fn keys(seed: u8) -> Keys {
+    let kp = Ed25519KeyPair::from_seed_unchecked(&[seed; 32]).unwrap();
+    let hex = kp
+        .public_key()
+        .as_ref()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    Keys { kp, hex }
+}
+
+/// Publishes a release: the file, the manifest and its signature. Returns the manifest bytes.
+fn publish(srv: &Server, k: &Keys, p: &Pub) -> Vec<u8> {
+    use sha2::{Digest, Sha256};
+    let now = SystemTime::now();
+    let at = |secs: i64| {
+        let base = now
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        daemon::clock::rfc3339(daemon::clock::from_unix_secs(
+            u64::try_from(i64::try_from(base).unwrap() + secs).unwrap(),
+        ))
+    };
+    let name = format!("vaultwarden-mcp-broker-test-{}.bin", p.version);
+    let sha = p.sha256.clone().unwrap_or_else(|| {
+        Sha256::digest(&p.file)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    });
+    let mut doc = json!({
+        "schema": 1,
+        "version": p.version,
+        "released_at": at(-i64::try_from(p.released_ago).unwrap()),
+        "expires_at": at(p.expires_in),
+        "notes": "Fixes for the test",
+        "assets": [{
+            "os": p.os,
+            "arch": std::env::consts::ARCH,
+            "name": name,
+            "url": format!("http://127.0.0.1:{}/files/{name}", srv.port),
+            "sha256": sha,
+            "size": p.size.unwrap_or(p.file.len() as u64),
+        }],
+    });
+    if let Some(m) = &p.min_version {
+        doc["min_version"] = json!(m);
+    }
+    let bytes = serde_json::to_vec_pretty(&doc).unwrap();
+    srv.put("/rel/latest.json", bytes.clone());
+    srv.put("/rel/latest.json.sig", k.kp.sign(&bytes).as_ref().to_vec());
+    srv.put(&format!("/files/{name}"), p.file.clone());
+    bytes
+}
+
+/// A copy of the program with a tail: another version, or a daemon that does not start.
+fn with_tail(exe: &Path, tail: &str) -> Vec<u8> {
+    let mut b = std::fs::read(exe).unwrap();
+    b.extend_from_slice(format!("\nVWTEST {tail}\n").as_bytes());
+    b
+}
+
+impl Sb {
+    /// A command of the sandbox with the release server and the test key.
+    fn run_up(&self, exe: &Path, srv: &Server, k: &Keys, args: &[&str]) -> Output {
+        let _g = SPAWN
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.cmd_up(exe, srv, k).args(args).output().unwrap()
+    }
+
+    fn cmd_up(&self, exe: &Path, srv: &Server, k: &Keys) -> Command {
+        let mut c = self.cmd(exe);
+        // The daemon of the sandbox is started by these commands and the default policy is the automatic update:
+        // after its first look (90 seconds by default) it would download and install a valid manifest by itself,
+        // in the middle of a test that is not about the automatic update. On a loaded machine a test lasts that
+        // long. The daemon looks once a day here; the tests of the automatic update set their own tick later.
+        c.env("VW_MCP_BROKER_UPDATE_TICK_MS", "86400000")
+            .env("VW_MCP_BROKER_UPDATE_URL", srv.url())
+            .env("VW_MCP_BROKER_RELEASE_PUBKEY", &k.hex);
+        c
+    }
+
+    fn update_state(&self) -> Value {
+        serde_json::from_slice(&std::fs::read(self.data.join("update.json")).unwrap_or_default())
+            .unwrap_or(Value::Null)
+    }
+
+    /// `.old-*` and `.new-*` files next to the installed program.
+    fn leftovers(&self) -> Vec<String> {
+        std::fs::read_dir(&self.install)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.contains(".old-") || n.contains(".new-"))
+            .collect()
+    }
+
+    fn version_of(&self, exe: &Path) -> String {
+        let o = self.run(exe, &["version"]);
+        String::from_utf8_lossy(&o.stdout).trim().to_string()
+    }
+}
+
+#[test]
+fn update_check_follows_the_redirect_verifies_and_reports() {
+    let sb = Sb::new(&["claude"]);
+    let srv = serve();
+    let k = keys(11);
+    let exe = broker();
+    let current = installer::config::VERSION;
+
+    // the same version: nothing to do
+    publish(&srv, &k, &Pub::new(current, b"same".to_vec()));
+    let o = sb.run_up(&exe, &srv, &k, &["update", "--check"]);
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("latest version"), "{}", text(&o));
+    assert!(
+        srv.hit("/rel/latest.json.sig"),
+        "the signature is fetched next to the manifest"
+    );
+
+    // a newer one: exit code 10 and the notes
+    publish(&srv, &k, &Pub::new("9.9.9", b"new".to_vec()));
+    let o = sb.run_up(&exe, &srv, &k, &["update", "--check"]);
+    assert_eq!(o.status.code(), Some(10), "{}", text(&o));
+    assert!(text(&o).contains("9.9.9") && text(&o).contains("Fixes for the test"));
+    let st = sb.update_state();
+    assert_eq!(st["latest"], "9.9.9");
+    let o = sb.run_up(&exe, &srv, &k, &["update", "--check", "--json"]);
+    let v: Value = serde_json::from_str(text(&o).trim()).unwrap();
+    assert_eq!(
+        (v["available"].clone(), v["forced"].clone()),
+        (json!(true), json!(false))
+    );
+
+    // below min_version: forced
+    let mut p = Pub::new("9.9.9", b"new".to_vec());
+    p.min_version = Some("9.0.0".into());
+    publish(&srv, &k, &p);
+    let o = sb.run_up(&exe, &srv, &k, &["update", "--check"]);
+    assert!(text(&o).contains("mandatory"), "{}", text(&o));
+}
+
+#[test]
+fn update_check_refuses_a_forged_expired_old_or_foreign_manifest() {
+    let sb = Sb::new(&["claude"]);
+    let srv = serve();
+    let k = keys(11);
+    let exe = broker();
+    let check = |sb: &Sb| {
+        let o = sb.run_up(&exe, &srv, &k, &["update", "--check"]);
+        (o.status.success() || o.status.code() == Some(10), text(&o))
+    };
+
+    // signed by another key
+    publish(&srv, &keys(12), &Pub::new("9.9.9", b"new".to_vec()));
+    let (ok, t) = check(&sb);
+    assert!(!ok && t.contains("signature"), "{t}");
+
+    // changed after signing
+    let m = publish(&srv, &k, &Pub::new("9.9.9", b"new".to_vec()));
+    srv.put(
+        "/rel/latest.json",
+        String::from_utf8(m)
+            .unwrap()
+            .replace("9.9.9", "9.9.8")
+            .into_bytes(),
+    );
+    let (ok, t) = check(&sb);
+    assert!(!ok && t.contains("signature"), "{t}");
+
+    // expired
+    let mut p = Pub::new("9.9.9", b"new".to_vec());
+    p.released_ago = 200 * 86_400;
+    p.expires_in = -100 * 86_400;
+    publish(&srv, &k, &p);
+    let (ok, t) = check(&sb);
+    assert!(!ok && t.contains("expired"), "{t}");
+
+    // older than the installed version: a replayed manifest
+    publish(&srv, &k, &Pub::new("0.0.1", b"old".to_vec()));
+    let (ok, t) = check(&sb);
+    assert!(!ok && t.contains("older"), "{t}");
+
+    // no file for this system
+    let mut p = Pub::new("9.9.9", b"new".to_vec());
+    p.os = if cfg!(windows) { "linux" } else { "windows" }.into();
+    publish(&srv, &k, &p);
+    let (ok, t) = check(&sb);
+    assert!(!ok && t.contains("no file"), "{t}");
+
+    // the server has nothing
+    srv.files.lock().unwrap().clear();
+    let (ok, t) = check(&sb);
+    assert!(!ok && t.contains("answered with an error (404)"), "{t}");
+    // and the failure is what the window will show
+    assert!(sb.update_state()["error"].is_string());
+}
+
+#[test]
+fn update_installs_the_new_version_keeps_the_old_one_and_rolls_back() {
+    let sb = Sb::new(&["claude"]);
+    let srv = serve();
+    let k = keys(11);
+    let o = sb.run_up(&broker(), &srv, &k, &["setup", "--no-open"]);
+    assert!(o.status.success(), "{}", text(&o));
+    let exe = sb.installed();
+    let old_sha = sha(&exe);
+    let pid = sb.daemon_pid().unwrap();
+    let new_bytes = with_tail(&exe, "version=9.9.9");
+    publish(&srv, &k, &Pub::new("9.9.9", new_bytes.clone()));
+
+    let o = sb.run_up(&exe, &srv, &k, &["update"]);
+    let out = text(&o);
+    assert!(o.status.success(), "{out}");
+    assert!(out.contains("update") && out.contains("→ 9.9.9"), "{out}");
+    assert_eq!(
+        std::fs::read(&exe).unwrap(),
+        new_bytes,
+        "the installed file is the downloaded one"
+    );
+    assert_eq!(sb.version_of(&exe), "9.9.9");
+    wait("the daemon restarts", 20, || {
+        sb.daemon_pid().is_some_and(|p| p != pid) && sb.daemon_up(&exe)
+    });
+    // Windows cannot delete the running file that the update command itself was started from: a helper does it
+    // a few seconds later
+    wait("the replaced file is removed", 30, || {
+        sb.leftovers().is_empty()
+    });
+    assert!(!sb.data.join("update-download").exists());
+    let st = sb.update_state();
+    assert_eq!(st["last_apply"]["outcome"], "applied", "{st}");
+    assert_eq!(st["last_apply"]["to"], "9.9.9");
+    assert_eq!(st["previous"]["version"], installer::config::VERSION);
+    assert!(
+        sb.data
+            .join("previous")
+            .join(format!("vaultwarden-mcp-broker{EXE}"))
+            .is_file()
+    );
+
+    // the same version again: nothing to do
+    let o = sb.run_up(&exe, &srv, &k, &["update"]);
+    assert!(
+        o.status.success() && text(&o).contains("nothing to update"),
+        "{}",
+        text(&o)
+    );
+
+    // back to the version that was replaced
+    let pid = sb.daemon_pid().unwrap();
+    let o = sb.run_up(&exe, &srv, &k, &["rollback"]);
+    assert!(o.status.success(), "{}", text(&o));
+    assert_eq!(sha(&exe), old_sha);
+    assert_eq!(sb.version_of(&exe), installer::config::VERSION);
+    wait("the daemon restarts", 20, || {
+        sb.daemon_pid().is_some_and(|p| p != pid) && sb.daemon_up(&exe)
+    });
+    // the automatic update leaves the version that was rolled back from alone
+    assert_eq!(sb.update_state()["skip_version"], "9.9.9");
+}
+
+#[test]
+fn a_new_version_that_does_not_start_is_replaced_by_the_old_one() {
+    let sb = Sb::new(&["claude"]);
+    let srv = serve();
+    let k = keys(11);
+    let o = sb.run_up(&broker(), &srv, &k, &["setup", "--no-open"]);
+    assert!(o.status.success(), "{}", text(&o));
+    let exe = sb.installed();
+    let old_sha = sha(&exe);
+    publish(
+        &srv,
+        &k,
+        &Pub::new("9.9.9", with_tail(&exe, "version=9.9.9 daemon=fail")),
+    );
+    let o = sb.run_up(&exe, &srv, &k, &["update"]);
+    let out = text(&o);
+    assert!(!o.status.success(), "{out}");
+    assert!(
+        out.contains("Rolling back to the previous version: the previous file was restored"),
+        "{out}"
+    );
+    assert_eq!(sha(&exe), old_sha, "the old program is back");
+    assert!(sb.daemon_up(&exe), "and it runs");
+    let st = sb.update_state();
+    assert_eq!(st["last_apply"]["outcome"], "rolled_back", "{st}");
+    assert_eq!(st["last_apply"]["to"], "9.9.9");
+    assert!(sb.leftovers().is_empty(), "{:?}", sb.leftovers());
+}
+
+#[test]
+fn a_file_that_differs_from_the_manifest_is_not_installed() {
+    let sb = Sb::new(&["claude"]);
+    let srv = serve();
+    let k = keys(11);
+    let o = sb.run_up(&broker(), &srv, &k, &["setup", "--no-open"]);
+    assert!(o.status.success(), "{}", text(&o));
+    let exe = sb.installed();
+    let old_sha = sha(&exe);
+    let new_bytes = with_tail(&exe, "version=9.9.9");
+
+    // the hash in the manifest is not the hash of the file
+    let mut p = Pub::new("9.9.9", new_bytes.clone());
+    p.sha256 = Some("00".repeat(32));
+    publish(&srv, &k, &p);
+    let o = sb.run_up(&exe, &srv, &k, &["update"]);
+    assert!(
+        !o.status.success() && text(&o).contains("The file hash does not match"),
+        "{}",
+        text(&o)
+    );
+    // another size
+    let mut p = Pub::new("9.9.9", new_bytes.clone());
+    p.size = Some(new_bytes.len() as u64 + 5);
+    publish(&srv, &k, &p);
+    let o = sb.run_up(&exe, &srv, &k, &["update"]);
+    assert!(
+        !o.status.success() && text(&o).contains("The file size"),
+        "{}",
+        text(&o)
+    );
+    // more bytes than the manifest allows
+    let mut p = Pub::new("9.9.9", new_bytes.clone());
+    p.size = Some(new_bytes.len() as u64 - 5);
+    publish(&srv, &k, &p);
+    let o = sb.run_up(&exe, &srv, &k, &["update"]);
+    assert!(
+        !o.status.success() && text(&o).contains("larger than expected"),
+        "{}",
+        text(&o)
+    );
+
+    assert_eq!(sha(&exe), old_sha, "nothing was installed");
+    assert!(
+        !sb.data.join("update-download").exists(),
+        "a refused download is removed"
+    );
+    assert!(sb.leftovers().is_empty());
+    assert!(sb.daemon_up(&exe));
+    // a dry run downloads nothing
+    publish(&srv, &k, &Pub::new("9.9.9", new_bytes));
+    srv.hits.lock().unwrap().clear();
+    let o = sb.run_up(&exe, &srv, &k, &["update", "--dry-run"]);
+    assert!(
+        o.status.success() && text(&o).contains("[plan]"),
+        "{}",
+        text(&o)
+    );
+    assert!(!srv.hit("/files/"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_window_checks_and_installs_through_the_helper() {
+    let sb = Sb::new(&["claude"]);
+    let srv = serve();
+    let k = keys(11);
+    let o = sb.run_up(&broker(), &srv, &k, &["setup", "--no-open"]);
+    assert!(o.status.success(), "{}", text(&o));
+    let exe = sb.installed();
+    let pid = sb.daemon_pid().unwrap();
+    let new_bytes = with_tail(&exe, "version=9.9.9");
+    publish(&srv, &k, &Pub::new("9.9.9", new_bytes.clone()));
+
+    // the window is opened with the same environment: the daemon was started with the address
+    let w = {
+        let _g = SPAWN
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let o = sb
+            .cmd_up(&exe, &srv, &k)
+            .args(["open", "--no-browser"])
+            .output()
+            .unwrap();
+        drop(_g);
+        assert!(o.status.success(), "{}", text(&o));
+        let url = String::from_utf8_lossy(&o.stdout).trim().to_string();
+        let (base, frag) = url.split_once("/#").unwrap();
+        let token = frag
+            .split('&')
+            .find_map(|p| p.strip_prefix("token="))
+            .unwrap();
+        let http = reqwest::Client::new();
+        let r = http
+            .post(format!("{base}/api/session"))
+            .header("origin", base)
+            .json(&json!({"token": token}))
+            .send()
+            .await
+            .unwrap();
+        Win {
+            http,
+            base: base.to_string(),
+            cookie: r.json::<Value>().await.unwrap()["session"]
+                .as_str()
+                .unwrap()
+                .to_string(),
+        }
+    };
+    let (_, st) = w.req("GET", "/api/status", None).await;
+    assert_eq!(st["capabilities"]["updates"], true, "{st}");
+    let (code, v) = w.req("POST", "/api/update/check", Some(json!({}))).await;
+    assert_eq!(code, 200, "{v}");
+    assert_eq!(
+        (v["state"].clone(), v["latest"].clone()),
+        (json!("available"), json!("9.9.9"))
+    );
+    assert_eq!(v["policy"], "notify", "the default is to tell");
+    let (code, v) = w.req("POST", "/api/update/apply", Some(json!({}))).await;
+    assert_eq!(code, 200, "{v}");
+    assert_eq!(v["result"], "started");
+
+    // the helper waits a few seconds, replaces the program and starts the new daemon
+    wait("the program is replaced", 60, || {
+        std::fs::read(&exe).is_ok_and(|b| b == new_bytes)
+    });
+    wait("the new daemon answers", 30, || {
+        sb.daemon_pid().is_some_and(|p| p != pid) && sb.daemon_up(&exe)
+    });
+    wait("the result is recorded", 20, || {
+        sb.update_state()["last_apply"]["outcome"] == "applied"
+    });
+    assert!(
+        sb.update_state()["last_apply"]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("automatically")
+    );
+    wait("the replaced file is removed", 30, || {
+        sb.leftovers().is_empty()
+    });
+}
+
+#[test]
+fn the_automatic_policy_is_an_explicit_choice_and_then_installs_without_being_asked() {
+    let sb = Sb::new(&["claude"]);
+    let srv = serve();
+    let k = keys(11);
+    let exe0 = broker();
+    // the daemon looks at once and often (a development build only)
+    let o = {
+        let _g = SPAWN
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // the new version is published before the daemon starts, but the program that starts it is the old one
+        let new_bytes = with_tail(&exe0, "version=9.9.9");
+        publish(&srv, &k, &Pub::new("9.9.9", new_bytes));
+        // `auto` is an explicit choice and a weakening: a person at a terminal reads the risk and says yes (the pipe
+        // stands for the terminal in a development build), and the system, here a fake that answers yes, is asked
+        let mut child = sb
+            .cmd_up(&exe0, &srv, &k)
+            .env("VW_MCP_BROKER_UPDATE_TICK_MS", "300")
+            .env("VW_MCP_BROKER_ASSUME_TTY", "1")
+            .env("VW_MCP_BROKER_VERIFIER", "approve")
+            .env("VW_MCP_BROKER_SESSION", "screen")
+            .args(["setup", "--no-open", "--update-policy", "auto"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        {
+            use std::io::Write;
+            let mut stdin = child.stdin.take().unwrap();
+            stdin.write_all(b"y\n").unwrap();
+        }
+        child.wait_with_output().unwrap()
+    };
+    assert!(o.status.success(), "{}", text(&o));
+    let exe = sb.installed();
+    wait("the daemon installed the update by itself", 90, || {
+        sb.update_state()["last_apply"]["outcome"] == "applied"
+    });
+    assert_eq!(sb.version_of(&exe), "9.9.9");
+    wait("the new daemon answers", 30, || sb.daemon_up(&exe));
+    assert!(
+        sb.update_state()["last_apply"]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("automatically")
+    );
+}
+
+#[test]
+fn an_update_that_cannot_tell_whether_requests_wait_needs_the_users_word() {
+    let sb = Sb::new(&["claude"]);
+    let srv = serve();
+    let k = keys(11);
+    let o = sb.run_up(&broker(), &srv, &k, &["setup", "--no-open"]);
+    assert!(o.status.success(), "{}", text(&o));
+    let exe = sb.installed();
+    let old_sha = sha(&exe);
+    let new_bytes = with_tail(&exe, "version=9.9.9");
+    publish(&srv, &k, &Pub::new("9.9.9", new_bytes.clone()));
+    // this program is not the image of the running daemon, so the daemon refuses to say anything about its state
+    let o = sb.run_up(&broker(), &srv, &k, &["update"]);
+    assert!(!o.status.success(), "{}", text(&o));
+    assert!(
+        text(&o).contains("Broker restart postponed") && text(&o).contains("--yes"),
+        "{}",
+        text(&o)
+    );
+    assert_eq!(sha(&exe), old_sha, "nothing was replaced");
+    assert!(sb.daemon_up(&exe));
+    // the user agrees
+    let o = sb.run_up(&broker(), &srv, &k, &["update", "--yes"]);
+    assert!(o.status.success(), "{}", text(&o));
+    assert_eq!(std::fs::read(&exe).unwrap(), new_bytes);
 }

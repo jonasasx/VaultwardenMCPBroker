@@ -1,5 +1,6 @@
-//! Operating-system glue: the only place with `unsafe` (Windows API). Everything above works with safe
-//! functions: DPAPI, the DACL of the pipe and of files, the identity of a pipe client, the process tree.
+//! Operating-system glue: the only place with `unsafe` (Windows API; on Unix `getuid`, `kill`, `proc_pidinfo`).
+//! Everything above works with safe functions: DPAPI, the DACL of the pipe and of files, the identity of a pipe
+//! client, the process tree.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -220,6 +221,17 @@ mod unix {
         true
     }
 
+    /// Whether `path` and the folder it is in belong to the administrator (root) and nobody else can write to them:
+    /// the user account cannot have made or changed them. `policy.json` is believed to turn the verification off only
+    /// then (docs/user-verification.md).
+    #[must_use]
+    pub fn owned_by_administrator(path: &Path) -> bool {
+        use std::os::unix::fs::MetadataExt;
+        let ok =
+            |p: &Path| std::fs::metadata(p).is_ok_and(|m| m.uid() == 0 && m.mode() & 0o022 == 0);
+        ok(path) && path.parent().is_some_and(ok)
+    }
+
     /// Restricts a file (0600) or a directory (0700) to the owner.
     ///
     /// # Errors
@@ -235,7 +247,13 @@ mod unix {
     pub fn process_image_path(pid: u32) -> Option<PathBuf> {
         #[cfg(target_os = "linux")]
         {
-            std::fs::read_link(format!("/proc/{pid}/exe")).ok()
+            let link = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?;
+            // a program that was replaced or removed while it runs reads as `<path> (deleted)`
+            let text = link.to_string_lossy();
+            match text.strip_suffix(" (deleted)") {
+                Some(path) => Some(PathBuf::from(path)),
+                None => Some(link),
+            }
         }
         #[cfg(target_os = "macos")]
         {
@@ -257,6 +275,30 @@ mod unix {
         {
             let _ = pid;
             None
+        }
+    }
+
+    /// Whether the process still runs. A process that has ended has no image name here (`/proc/<pid>/exe` of a
+    /// zombie cannot be read; `proc_pidpath` fails for it too).
+    #[must_use]
+    pub fn process_alive(pid: u32) -> bool {
+        process_image_path(pid).is_some()
+    }
+
+    /// Sends SIGTERM (`force`: SIGKILL) to a process of the same user.
+    ///
+    /// # Errors
+    /// When the process does not exist or belongs to another user.
+    pub fn signal_process(pid: u32, force: bool) -> io::Result<()> {
+        let pid = i32::try_from(pid).map_err(|_| io::Error::other("bad pid"))?;
+        let sig = if force { libc::SIGKILL } else { libc::SIGTERM };
+        // SAFETY: `kill` takes plain integers; a wrong pid only makes it fail.
+        #[allow(unsafe_code)]
+        let rc = unsafe { libc::kill(pid, sig) };
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(io::Error::last_os_error())
         }
     }
 
@@ -314,12 +356,38 @@ mod unix {
         }
         #[cfg(not(target_os = "linux"))]
         {
+            #[cfg(target_os = "macos")]
+            if let Some(ppid) = macos_ppid(pid) {
+                return Some(ppid);
+            }
             let out = std::process::Command::new("ps")
                 .args(["-o", "ppid=", "-p", &pid.to_string()])
                 .output()
                 .ok()?;
             String::from_utf8_lossy(&out.stdout).trim().parse().ok()
         }
+    }
+
+    /// The parent of a process from the kernel (`proc_pidinfo`, `PROC_PIDTBSDINFO`): no helper process that
+    /// could be replaced on the `PATH`.
+    #[cfg(target_os = "macos")]
+    fn macos_ppid(pid: u32) -> Option<u32> {
+        // SAFETY: an all-zero `proc_bsdinfo` is a valid value of this plain C structure.
+        #[allow(unsafe_code)]
+        let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+        let size = i32::try_from(std::mem::size_of::<libc::proc_bsdinfo>()).ok()?;
+        // SAFETY: `info` is valid for `size` bytes for the whole call.
+        #[allow(unsafe_code)]
+        let n = unsafe {
+            libc::proc_pidinfo(
+                i32::try_from(pid).ok()?,
+                libc::PROC_PIDTBSDINFO,
+                0,
+                (&raw mut info).cast(),
+                size,
+            )
+        };
+        (n == size).then_some(info.pbi_ppid)
     }
 }
 
@@ -341,15 +409,15 @@ mod win {
     };
     use windows_sys::Win32::Security::Authorization::{
         ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
-        SE_FILE_OBJECT, SetNamedSecurityInfoW,
+        GetNamedSecurityInfoW, SE_FILE_OBJECT, SetNamedSecurityInfoW,
     };
     use windows_sys::Win32::Security::Cryptography::{
         CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
     };
     use windows_sys::Win32::Security::{
         ACL, DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, GetTokenInformation,
-        PROTECTED_DACL_SECURITY_INFORMATION, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER,
-        TokenUser,
+        OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, SECURITY_ATTRIBUTES,
+        TOKEN_QUERY, TOKEN_USER, TokenUser,
     };
     use windows_sys::Win32::Storage::FileSystem::QueryDosDeviceW;
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
@@ -360,8 +428,8 @@ mod win {
         GetNamedPipeClientProcessId, GetNamedPipeClientSessionId,
     };
     use windows_sys::Win32::System::Threading::{
-        GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
-        QueryFullProcessImageNameW,
+        GetCurrentProcess, GetExitCodeProcess, OpenProcess, OpenProcessToken,
+        PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
     };
     use zeroize::{Zeroize, Zeroizing};
 
@@ -476,6 +544,49 @@ mod win {
         // SAFETY: allocated by the OS with LocalAlloc.
         unsafe { LocalFree(s.cast()) };
         Ok(out)
+    }
+
+    /// Whether `path` and the folder it is in are owned by an administrator account (Administrators, SYSTEM or a
+    /// service such as TrustedInstaller): a file that the user account made is owned by the user, and a process
+    /// that runs as the user cannot give a file to the administrators. `policy.json` is believed to turn the
+    /// verification off only then (docs/user-verification.md).
+    #[must_use]
+    pub fn owned_by_administrator(path: &Path) -> bool {
+        fn owner_ok(path: &Path) -> bool {
+            let wp = wide_path(path);
+            let mut owner: *mut c_void = ptr::null_mut();
+            let mut sd: *mut c_void = ptr::null_mut();
+            // SAFETY: a valid path and valid out-pointers; the descriptor is freed below.
+            let rc = unsafe {
+                GetNamedSecurityInfoW(
+                    wp.as_ptr(),
+                    SE_FILE_OBJECT,
+                    OWNER_SECURITY_INFORMATION,
+                    &raw mut owner,
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                    &raw mut sd,
+                )
+            };
+            if rc != 0 || owner.is_null() {
+                return false;
+            }
+            let mut s: *mut u16 = ptr::null_mut();
+            // SAFETY: `owner` points into the descriptor that is still alive.
+            let text = if unsafe { ConvertSidToStringSidW(owner, &raw mut s) } == 0 {
+                String::new()
+            } else {
+                let t = from_wide_ptr(s);
+                // SAFETY: allocated by the OS with LocalAlloc.
+                unsafe { LocalFree(s.cast()) };
+                t
+            };
+            // SAFETY: allocated by the OS with LocalAlloc.
+            unsafe { LocalFree(sd) };
+            matches!(text.as_str(), "S-1-5-32-544" | "S-1-5-18") || text.starts_with("S-1-5-80-")
+        }
+        owner_ok(path) && path.parent().is_some_and(owner_ok)
     }
 
     /// Replaces the ACL of a file or directory with "full control for the current user only", without
@@ -761,6 +872,20 @@ mod win {
         })
     }
 
+    /// Whether a pipe with this name still has an instance. Asks the file system and does not connect: a probe
+    /// that opened the pipe would take the instance of a waiting listener.
+    #[must_use]
+    pub fn pipe_exists(name: &str) -> bool {
+        use windows_sys::Win32::System::Pipes::WaitNamedPipeW;
+        const ERROR_FILE_NOT_FOUND: i32 = 2;
+        let w = wide(name);
+        // SAFETY: `w` is a NUL-terminated wide string that lives until the call returns.
+        if unsafe { WaitNamedPipeW(w.as_ptr(), 1) } != 0 {
+            return true;
+        }
+        std::io::Error::last_os_error().raw_os_error() != Some(ERROR_FILE_NOT_FOUND)
+    }
+
     /// The process id of the client of a connected pipe instance.
     ///
     /// # Errors
@@ -795,6 +920,30 @@ mod win {
     #[must_use]
     pub fn process_image_path(pid: u32) -> Option<PathBuf> {
         win32_image_path(pid).or_else(|| nt_image_path(pid))
+    }
+
+    /// Whether the process still runs.
+    ///
+    /// The image name does not tell: a process that has ended stays in the system as an object for as long as
+    /// any other process holds a handle to it (the one that started it, a monitor), and until the last handle is
+    /// closed it keeps its id and its image name. Only the exit code says whether it ended. A process that cannot
+    /// be opened at all (a higher integrity level) counts as running while the process table lists it.
+    #[must_use]
+    pub fn process_alive(pid: u32) -> bool {
+        // exit code of a process that has not ended (STILL_ACTIVE)
+        const STILL_ACTIVE: u32 = 259;
+        // SAFETY: plain API call.
+        let h = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if h.is_null() {
+            return process_image_path(pid).is_some();
+        }
+        let h = Handle(h);
+        let mut code = 0u32;
+        // SAFETY: valid handle and out-pointer.
+        if unsafe { GetExitCodeProcess(h.0, &raw mut code) } == 0 {
+            return true;
+        }
+        code == STILL_ACTIVE
     }
 
     /// `QueryFullProcessImageNameW` on a handle opened with limited rights.
@@ -1060,6 +1209,48 @@ mod win {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_file_the_user_made_is_not_owned_by_an_administrator() {
+        let dir = std::env::temp_dir().join(format!("vwmb-owner-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("policy.json");
+        std::fs::write(&f, b"{}").unwrap();
+        // a process that runs as an elevated administrator (or root) owns what it makes: only the plain user is certain
+        #[cfg(unix)]
+        let plain_user = {
+            #[allow(unsafe_code)]
+            // SAFETY: geteuid has no preconditions.
+            let uid = unsafe { libc::geteuid() };
+            uid != 0
+        };
+        #[cfg(windows)]
+        let plain_user = false;
+        if plain_user {
+            assert!(!owned_by_administrator(&f));
+        }
+        assert!(
+            !owned_by_administrator(&dir.join("missing.json")),
+            "a missing file is not trusted"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_of_root_that_nobody_else_can_write_is_trusted() {
+        assert!(owned_by_administrator(std::path::Path::new("/etc/passwd")));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_of_the_system_is_trusted() {
+        let root = std::env::var_os("SystemRoot")
+            .map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+        assert!(owned_by_administrator(
+            &root.join(r"System32\drivers\etc\hosts")
+        ));
+    }
+
     fn drives() -> Vec<(char, String)> {
         vec![
             ('C', r"\Device\HarddiskVolume3".into()),
@@ -1179,9 +1370,10 @@ mod tests {
 
     impl Dirs {
         fn new() -> Dirs {
-            let n = std::time::SystemTime::now()
-                .duration_since(std::time::SystemTime::UNIX_EPOCH)
-                .map_or(0, |d| d.as_nanos());
+            // A counter, not the clock: the clock of Windows ticks every few milliseconds, two tests that start in the
+            // same tick would share a folder and the first one to finish would remove it under the other.
+            static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             let root = std::env::temp_dir().join(format!("vw-sys-test-{}-{n}", std::process::id()));
             std::fs::create_dir_all(root.join("Папка с пробелами").join("sub")).unwrap();
             std::fs::create_dir_all(root.join("other")).unwrap();
@@ -1309,6 +1501,35 @@ mod tests {
         }
 
         #[test]
+        fn a_process_that_ended_but_is_held_by_its_parent_is_not_alive() {
+            let mut c = Command::new(ping())
+                .args(["-n", "30", "127.0.0.1"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("ping starts");
+            let pid = c.id();
+            assert!(process_alive(pid));
+            // `taskkill /F` as the installer does; `c` is not dropped: its handle keeps the ended process around
+            let _ = Command::new("taskkill")
+                .args(["/PID", &pid.to_string(), "/F"])
+                .output();
+            let t = std::time::Instant::now();
+            while process_alive(pid) && t.elapsed() < std::time::Duration::from_secs(10) {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            assert!(!process_alive(pid), "the exit code says it ended");
+            // what made the installer wait in vain: the ended process still has its image name
+            assert!(
+                process_image_path(pid).is_some(),
+                "an ended process held by a handle still has an image name"
+            );
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+
+        #[test]
         fn the_process_table_gives_the_image_of_this_process() {
             let me = current_exe().unwrap();
             let by_table = nt_image_path(std::process::id()).expect("class 88 answers");
@@ -1420,9 +1641,20 @@ mod tests {
             c.wait().unwrap();
             // the id is free only when the last handle is closed
             drop(c);
-            // the id of an ended process is free until another process takes it
-            let got = nt_image_path(pid);
-            assert!(got.is_none() || !same_path(&got.unwrap(), &exe));
+            // The id of an ended process is free until another process takes it. Windows hands every inheritable
+            // handle to every child, so a process that another test starts at this moment can keep the ended one
+            // in the table for a while: wait until the last such handle is gone.
+            let gone = |got: Option<PathBuf>| got.is_none_or(|p| !same_path(&p, &exe));
+            for _ in 0..200 {
+                if gone(nt_image_path(pid)) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            assert!(
+                gone(nt_image_path(pid)),
+                "an ended process is still named after 10 s"
+            );
         }
 
         /// A process of the system that this user's token cannot open: the table still names its image.

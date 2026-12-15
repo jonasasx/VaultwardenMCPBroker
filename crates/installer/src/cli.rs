@@ -36,6 +36,22 @@ fn drain<R: Read + Send + 'static>(r: R) -> std::thread::JoinHandle<String> {
     })
 }
 
+/// Starts the command; a file that another process has open for writing at this moment ("text file busy", an
+/// agent that is being updated, or a copy of the file that has just been written while a thread of this process
+/// forks) is tried again a few times.
+fn spawn_retrying(cmd: &mut Command) -> io::Result<std::process::Child> {
+    let mut tries = 0;
+    loop {
+        match cmd.spawn() {
+            Err(e) if e.kind() == io::ErrorKind::ExecutableFileBusy && tries < 20 => {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            r => return r,
+        }
+    }
+}
+
 /// Runs `exe args…` without a window and waits at most `timeout`.
 ///
 /// # Errors
@@ -51,7 +67,7 @@ pub fn run(exe: &Path, args: &[String], timeout: Duration) -> io::Result<CliOutp
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
-    let mut child = cmd.spawn()?;
+    let mut child = spawn_retrying(&mut cmd)?;
     let out = child.stdout.take().map(drain);
     let err = child.stderr.take().map(drain);
     let start = Instant::now();

@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useReducer, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useReducer, useRef, useState, type FormEvent } from 'react';
 import { Loader2 } from 'lucide-react';
+import { useT } from '@/i18n/runtime';
 import { api } from '@/lib/api';
 import { useAction, useNow } from '@/lib/hooks';
 import { normalizeServer, validateEmail, validateServer } from '@/lib/settingsForm';
-import { PASSWORD_HINT, RETENTION_HELP, RETENTION_LABEL, RETENTION_RISK, retentionLabel } from '@/lib/texts';
+import { passwordHint, retentionHelp, retentionLabel, retentionRisk, retentionTitle } from '@/lib/texts';
 import {
   backToPassword,
   initialFlow,
@@ -33,35 +34,35 @@ import { Input } from './ui/input';
 type Action = { type: 'set'; next: FlowState };
 const reduce = (_: FlowState, a: Action): FlowState => a.next;
 
-/** Срок по умолчанию должен входить в список допустимых; иначе берём ближайший меньший. */
+/** The default period must be one of the allowed ones; otherwise the nearest smaller one is taken. */
 export function pickRetention(choices: number[], preferred: number): number {
   if (choices.includes(preferred)) return preferred;
   const lower = choices.filter((c) => c <= preferred);
   return lower.length > 0 ? Math.max(...lower) : (choices[0] ?? 0);
 }
 
-/** Режим подключения (мастер): к паролю добавляются адрес хранилища и почта, адрес проверяется до отправки пароля. */
+/** Connect mode (the wizard): the vault address and the email are added to the password, the address is checked before the password is sent. */
 export interface ConnectMode {
-  /** Адрес, сохранённый в настройках (пусто на первом запуске). */
+  /** The address saved in the settings (empty on the first run). */
   savedServer: string;
-  /** Адрес, который предлагает администратор (`policy.default_server`). */
+  /** The address the administrator suggests (`policy.default_server`). */
   defaultServer: string;
 }
 
 type ServerNote = { tone: 'success' | 'warning' | 'error'; text: string } | null;
 
 /**
- * Разблокировка хранилища: пароль и срок, при необходимости второй шаг с кодом подтверждения.
- * Пароль не хранится в состоянии: читается из поля при отправке и стирается после ответа.
- * В режиме `connect` (первый запуск) форма включает адрес и почту: до отправки пароля брокер проверяет, что по адресу
- * отвечает хранилище паролей (POST /api/server/check, пароль на проверку не уходит).
+ * Unlocking the vault: the password and the period, a second step with a verification code when needed.
+ * The password is not kept in the state: it is read from the field on submit and wiped after the answer.
+ * In `connect` mode (the first run) the form includes the address and the email: before the password is sent, the
+ * broker checks that a password vault answers at the address (POST /api/server/check, the password is not sent for the check).
  */
 export function UnlockForm({
   server,
   email,
   choices,
   defaultRetention,
-  submitLabel = 'Разблокировать',
+  submitLabel,
   autoFocus,
   rememberRetention,
   connect,
@@ -73,17 +74,19 @@ export function UnlockForm({
   defaultRetention: number;
   submitLabel?: string;
   autoFocus?: boolean;
-  /** Выбранный срок становится сроком по умолчанию (первый запуск). */
+  /** The chosen period becomes the default one (the first run). */
   rememberRetention?: boolean;
   connect?: ConnectMode;
   onUnlocked: (r: { status: Status; warning: string | null }) => void;
 }) {
+  const t = useT();
+  const submitText = submitLabel ?? t('unlock.submit');
   const [flow, dispatch] = useReducer(reduce, undefined, initialFlow);
   const [retention, setRetention] = useState(String(pickRetention(choices, defaultRetention)));
   const [code, setCode] = useState('');
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [blockedUntil, setBlockedUntil] = useState(0);
-  // режим подключения
+  // connect mode
   const [srv, setSrv] = useState(server || connect?.defaultServer || '');
   const [mail, setMail] = useState(email);
   const [srvError, setSrvError] = useState<string | null>(null);
@@ -99,15 +102,15 @@ export function UnlockForm({
   const now = useNow(blockedUntil > 0);
   const blocked = blockedUntil > now;
 
-  const options = useMemo(() => choices.map((d) => ({ value: String(d), label: retentionLabel(d, true) })), [choices]);
+  const options = choices.map((d) => ({ value: String(d), label: retentionLabel(d, true) }));
 
-  // список допустимых сроков (политика) или срок по умолчанию из настроек пришли позже: значение подгоняется,
-  // пока человек сам ничего не выбрал
+  // the list of allowed periods (the policy) or the default period from the settings arrived later: the value is
+  // adjusted while the person has not chosen anything
   const touched = useRef(false);
   useEffect(() => {
     setRetention((cur) => (!touched.current || !choices.includes(Number(cur)) ? String(pickRetention(choices, defaultRetention)) : cur));
   }, [choices, defaultRetention]);
-  // адрес по умолчанию от администратора приходит вместе со статусом
+  // the default address from the administrator arrives together with the status
   const prefilled = useRef(false);
   useEffect(() => {
     if (connect && !prefilled.current && !srv && connect.defaultServer) {
@@ -131,7 +134,7 @@ export function UnlockForm({
     return new Promise((resolve) => setConfirmServer({ url, resolve }));
   }
 
-  /** Проверка адреса до пароля. `true` — можно отправлять пароль. */
+  /** Checks the address before the password. `true` means the password can be sent. */
   async function checkServer(url: string): Promise<boolean> {
     setChecking(true);
     try {
@@ -150,8 +153,8 @@ export function UnlockForm({
       return true;
     } catch (e) {
       const err = e as { field?: string | null; message?: string };
-      if (err.field === 'server') setSrvError(err.message ?? 'Адрес записан неверно');
-      else setSrvNote({ tone: 'error', text: err.message ?? 'Не удалось проверить адрес' });
+      if (err.field === 'server') setSrvError(err.message ?? t('unlock.server.invalid'));
+      else setSrvNote({ tone: 'error', text: err.message ?? t('unlock.server.checkFailed') });
       srvInput.current?.focus();
       return false;
     } finally {
@@ -251,38 +254,36 @@ export function UnlockForm({
     return (
       <form onSubmit={submit} autoComplete="off" noValidate className="flex flex-col gap-4" data-testid="twofactor-form">
         <div>
-          <h3 className="text-base font-semibold">Код подтверждения</h3>
+          <h3 className="text-base font-semibold">{t('unlock.twofactor.title')}</h3>
           <p className="mt-1 text-sm text-muted-foreground">
-            Хранилище просит второй раз подтвердить, что это вы. Это защита вашей учётной записи, а не брокера. Пароль вводить заново не нужно.
+            {t('unlock.twofactor.why')}
           </p>
           <p className="mt-1 text-sm text-muted-foreground">
-            {flow.provider === 'authenticator'
-              ? 'Откройте приложение-аутентификатор на телефоне и введите шестизначный код для этого хранилища.'
-              : 'Хранилище отправит код на вашу почту. Нажмите «Отправить код», затем введите его ниже.'}
+            {flow.provider === 'authenticator' ? t('unlock.twofactor.authenticatorHelp') : t('unlock.twofactor.emailHelp')}
           </p>
         </div>
         {flow.providers.length > 1 && (
           <RadioGroup
-            ariaLabel="Способ подтверждения"
+            ariaLabel={t('unlock.twofactor.methodLabel')}
             value={flow.provider}
             onChange={pickProvider}
             disabled={busy}
-            options={flow.providers.map((p) => ({ value: p, label: p === 'authenticator' ? 'Приложение-аутентификатор' : 'Код по почте' }))}
+            options={flow.providers.map((p) => ({ value: p, label: p === 'authenticator' ? t('unlock.twofactor.methodApp') : t('unlock.twofactor.methodEmail') }))}
           />
         )}
         {flow.provider === 'email' && (
           <div className="flex flex-wrap items-center gap-3">
             <Button type="button" variant="secondary" onClick={() => void sendEmail()} disabled={busy}>
-              {flow.emailSent ? 'Отправить код ещё раз' : 'Отправить код на почту'}
+              {flow.emailSent ? t('unlock.twofactor.resendEmail') : t('unlock.twofactor.sendEmail')}
             </Button>
-            {flow.emailSent && <span className="text-sm text-muted-foreground">Код отправлен. Проверьте почту.</span>}
+            {flow.emailSent && <span className="text-sm text-muted-foreground">{t('unlock.twofactor.emailSent')}</span>}
           </div>
         )}
         <Notice tone={flow.retry ? 'warning' : 'info'}>
           {flow.message.replace(/[.!?]?$/, '.')}
-          {flow.retry && ` Попытка ${flow.attempt} из ${MAX_TWOFACTOR_ATTEMPTS}.`}
+          {flow.retry && ` ${t('unlock.twofactor.attempt', { attempt: flow.attempt, max: MAX_TWOFACTOR_ATTEMPTS })}`}
         </Notice>
-        <Field id="twofactor-code" label="Код" error={fieldError ?? error?.message}>
+        <Field id="twofactor-code" label={t('unlock.twofactor.codeLabel')} error={fieldError ?? error?.message}>
           <Input
             ref={codeInput}
             id="twofactor-code"
@@ -294,17 +295,17 @@ export function UnlockForm({
             onChange={(e) => setCode(e.target.value)}
             aria-invalid={Boolean(fieldError ?? error) || undefined}
             aria-describedby={describedBy('twofactor-code', false, Boolean(fieldError ?? error))}
-            placeholder="123456"
+            placeholder={t('unlock.twofactor.codePlaceholder')}
             className="max-w-48 text-lg tracking-widest"
           />
         </Field>
         <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center">
           <Button type="button" variant="ghost" onClick={() => dispatch({ type: 'set', next: backToPassword() })} disabled={busy}>
-            Назад к паролю
+            {t('unlock.twofactor.back')}
           </Button>
           <Button type="submit" disabled={busy} className="sm:min-w-40">
             {busy && <Loader2 className="size-4 animate-spin" aria-hidden />}
-            Подтвердить
+            {t('unlock.twofactor.confirm')}
           </Button>
         </div>
       </form>
@@ -319,12 +320,12 @@ export function UnlockForm({
       {generalError && generalError.code === 'twofactor_unsupported' ? (
         <Notice tone="error">
           <p>{generalError.message}</p>
-          <p className="mt-1">Что делать: войдите в хранилище в браузере, откройте настройки учётной записи, включите код из приложения-аутентификатора или код по почте и вернитесь сюда.</p>
+          <p className="mt-1">{t('unlock.unsupported.hint')}</p>
         </Notice>
       ) : generalError && generalError.code === 'new_device' ? (
         <Notice tone="error">
           <p>{generalError.message}</p>
-          <p className="mt-1">Что делать: откройте письмо от хранилища, подтвердите новое устройство и нажмите «{submitLabel}» ещё раз.</p>
+          <p className="mt-1">{t('unlock.newDevice.hint', { submit: submitText })}</p>
         </Notice>
       ) : (
         generalError && <ErrorNotice error={generalError} />
@@ -333,8 +334,8 @@ export function UnlockForm({
         <>
           <Field
             id="connect-server"
-            label="Адрес хранилища"
-            hint={connect.defaultServer && srv === connect.defaultServer ? 'Адрес предложил администратор. Если вам дали другой, замените его.' : 'Например, https://vault.example.com'}
+            label={t('unlock.server.label')}
+            hint={connect.defaultServer && srv === connect.defaultServer ? t('unlock.server.hintSuggested') : t('unlock.server.hintExample')}
             error={srvError}
           >
             <Input
@@ -344,7 +345,7 @@ export function UnlockForm({
               autoComplete="off"
               autoFocus={autoFocus}
               spellCheck={false}
-              placeholder="https://vault.example.com"
+              placeholder={t('unlock.server.placeholder')}
               value={srv}
               onChange={(e) => {
                 setSrv(e.target.value);
@@ -355,25 +356,25 @@ export function UnlockForm({
               aria-describedby={describedBy('connect-server', true, Boolean(srvError))}
             />
           </Field>
-          <Hint label="Где это взять?">Адрес хранилища паролей вам дал администратор или он указан в приглашении. Обычно он выглядит как https://vault.example.com. Если адреса нет, спросите у администратора.</Hint>
+          <Hint label={t('unlock.server.helpLabel')}>{t('unlock.server.help')}</Hint>
           {srvNote && (
             <Notice tone={srvNote.tone === 'success' ? 'info' : srvNote.tone === 'warning' ? 'warning' : 'error'}>
               <span data-testid="server-check">{srvNote.text}</span>
               {srvNote.tone === 'warning' && (
                 <span className="mt-2 block">
                   <Button type="button" variant="outline" size="sm" onClick={() => setAllowUnknown(true)}>
-                    Всё равно продолжить
+                    {t('unlock.server.continueAnyway')}
                   </Button>
                 </span>
               )}
             </Notice>
           )}
-          <Field id="connect-email" label="Почта учётной записи" hint="Та, с которой вы входите в хранилище." error={mailError}>
+          <Field id="connect-email" label={t('unlock.email.label')} hint={t('unlock.email.hint')} error={mailError}>
             <Input
               id="connect-email"
               type="email"
               autoComplete="off"
-              placeholder="name@example.com"
+              placeholder={t('unlock.email.placeholder')}
               value={mail}
               onChange={(e) => setMail(e.target.value)}
               aria-invalid={mailError ? true : undefined}
@@ -382,7 +383,7 @@ export function UnlockForm({
           </Field>
         </>
       )}
-      <Field id="master-password" label="Пароль от хранилища" error={pwError} hint={PASSWORD_HINT}>
+      <Field id="master-password" label={t('unlock.password.label')} error={pwError} hint={passwordHint()}>
         <PasswordField
           ref={pw}
           id="master-password"
@@ -392,12 +393,10 @@ export function UnlockForm({
         />
       </Field>
       <div className="flex flex-col gap-1">
-        <Hint label="Забыли пароль?">Брокер не знает пароль и не может его восстановить. Обратитесь к администратору хранилища: он поможет сбросить доступ.</Hint>
-        <Hint label="Почему здесь безопасно вводить пароль?">
-          Эта страница открыта самим брокером на вашем компьютере и недоступна из сети. Пароль уходит только на сервер вашего хранилища и нигде не сохраняется: ни в окне, ни в журнале.
-        </Hint>
+        <Hint label={t('unlock.password.forgotLabel')}>{t('unlock.password.forgot')}</Hint>
+        <Hint label={t('unlock.password.safeLabel')}>{t('unlock.password.safe')}</Hint>
       </div>
-      <Field id="retention" label={RETENTION_LABEL} hint={`${RETENTION_HELP} ${RETENTION_RISK}`}>
+      <Field id="retention" label={retentionTitle()} hint={`${retentionHelp()} ${retentionRisk()}`}>
         <ChoiceSelect
           id="retention"
           value={retention}
@@ -412,14 +411,14 @@ export function UnlockForm({
       <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center">
         <Button type="submit" disabled={sending || blocked} className="sm:min-w-44">
           {sending && <Loader2 className="size-4 animate-spin" aria-hidden />}
-          {blocked ? `Подождите ${wait} с` : checking ? 'Проверяем адрес…' : submitLabel}
+          {blocked ? t('unlock.wait', { seconds: wait }) : checking ? t('unlock.checking') : submitText}
         </Button>
       </div>
       <ConfirmDialog
         open={confirmServer !== null}
-        title="Пароль будет отправлен на другой адрес"
-        confirmLabel="Отправить пароль на новый адрес"
-        cancelLabel="Отмена"
+        title={t('unlock.confirmServer.title')}
+        confirmLabel={t('unlock.confirmServer.confirm')}
+        cancelLabel={t('unlock.confirmServer.cancel')}
         danger
         onCancel={() => {
           confirmServer?.resolve(false);
@@ -430,7 +429,7 @@ export function UnlockForm({
           setConfirmServer(null);
         }}
       >
-        Вы меняете адрес хранилища: пароль от хранилища уйдёт на «{confirmServer?.url}», а не на «{connect?.savedServer}». Продолжайте, только если этот адрес вам дал администратор.
+        {t('unlock.confirmServer.text', { url: confirmServer?.url ?? '', saved: connect?.savedServer ?? '' })}
       </ConfirmDialog>
     </form>
   );

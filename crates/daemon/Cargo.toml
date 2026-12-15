@@ -31,6 +31,7 @@ missing_docs = "warn"
 
 [dependencies]
 engine = { path = "../engine" }
+i18n = { path = "../i18n" }
 vwclient = { path = "../vwclient" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-util", "net", "time", "sync", "fs", "process", "signal"] }
 async-trait = "0.1"
@@ -69,10 +70,28 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+# Windows Hello (`UserConsentVerifier`), `hello.rs` only: the same crate version as the installer.
+windows = { version = "0.62", features = [
+    "Foundation",
+    "Security_Credentials_UI",
+    "Win32_Foundation",
+    "Win32_System_WinRT",
+    "Win32_UI_WindowsAndMessaging",
+] }
+windows-future = "0.3"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
-keyring = { version = "3", default-features = false, features = ["apple-native", "async-secret-service", "tokio", "crypto-rust"] }
+
+# macOS: the login Keychain.
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", default-features = false, features = ["apple-native"] }
+
+# Linux: the Secret Service over D-Bus (zbus on async-io, not on tokio: a call from a Tokio worker thread does not panic)
+# and the kernel keyring of the user (headless sessions without D-Bus).
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3", default-features = false, features = ["async-secret-service", "crypto-rust"] }
+linux-keyutils = { version = "0.2", features = ["std"] }
 
 [dev-dependencies]
 daemon = { path = ".", features = ["dev-env"] }

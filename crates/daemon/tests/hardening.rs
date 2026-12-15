@@ -11,6 +11,7 @@ use std::time::Duration;
 use common::{Env, Opts, Web};
 use daemon::proto::{ResolveResult, message};
 use daemon::sys::ProcInfo;
+use daemon::verify::{Mode, Outcome};
 use daemon::{CallError, DaemonClient};
 use serde_json::{Value, json};
 
@@ -86,10 +87,10 @@ async fn unlocked() -> (Env, Web, Arc<DaemonClient>) {
     (e, w, c)
 }
 
-// ---------------------------------------------------------------- SB-01
+// ---------------------------------------------------------------- window access
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb01_open_window_is_refused_when_an_agent_is_a_parent() {
+async fn window_access_open_window_is_refused_when_an_agent_is_a_parent() {
     let e = Env::new(Opts {
         skip_agent_check: false,
         ..Opts::default()
@@ -109,9 +110,17 @@ async fn sb01_open_window_is_refused_when_an_agent_is_a_parent() {
         matches!(&r, Err(CallError::Daemon(code)) if code == "window_forbidden"),
         "{r:?}"
     );
+    #[cfg(windows)]
     assert_eq!(
         message("window_forbidden"),
-        "Окно нужно открыть самому: меню «Пуск» → «Vaultwarden MCP Broker»"
+        "The window has to be opened by the user: Start menu → \"Vaultwarden MCP Broker\""
+    );
+    #[cfg(not(windows))]
+    assert!(
+        message("window_forbidden")
+            .starts_with("The window has to be opened by the user: applications menu → \"Vaultwarden MCP Broker\""),
+        "{}",
+        message("window_forbidden")
     );
     assert_eq!(
         e.opener.count(),
@@ -136,7 +145,7 @@ async fn sb01_open_window_is_refused_when_an_agent_is_a_parent() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb01_open_window_for_the_user_returns_the_address_and_opens_nothing() {
+async fn window_access_open_window_for_the_user_returns_the_address_and_opens_nothing() {
     let e = Env::new(Opts {
         skip_agent_check: false,
         ..Opts::default()
@@ -181,13 +190,14 @@ async fn sb01_open_window_for_the_user_returns_the_address_and_opens_nothing() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb01_sessions_remember_the_agent_and_say_so_in_the_status() {
+async fn window_access_sessions_remember_the_agent_and_say_so_in_the_status() {
     let e = Env::new(Opts::default()).await;
     let user = e.web_login().await;
     let url = e
         .app()
         .window
-        .login_url_for("status", Some("claude-code"), "dev");
+        .login_url_for("status", Some("claude-code"), "dev")
+        .unwrap();
     let agent = login_with(&e, &url).await;
     assert_eq!(
         agent.status().await["window_opened_by_agent"],
@@ -204,85 +214,111 @@ async fn sb01_sessions_remember_the_agent_and_say_so_in_the_status() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb01_weakening_the_protection_needs_a_users_fresh_window_and_a_code() {
+async fn window_access_weakening_the_protection_is_asked_of_the_person_by_the_system_and_no_code_comes_to_the_page()
+ {
     let e = Env::new(Opts::default()).await;
     let user = e.web_login().await;
     let agent = login_with(
         &e,
         &e.app()
             .window
-            .login_url_for("status", Some("claude-code"), "dev"),
+            .login_url_for("status", Some("claude-code"), "dev")
+            .unwrap(),
     )
     .await;
     let weaken = json!({"ask_on_first_use": false});
-    let unchanged = |w: Web| async move {
+    let ask_state = |w: Web| async move {
         let (_, s, _) = w.req_raw("GET", "/api/settings", None).await;
         s["settings"]["ask_on_first_use"].clone()
     };
 
-    // a window that an agent opened cannot do it, with any code
-    let (st, v, _) = agent
-        .req_raw("POST", "/api/settings/confirm", Some(json!({})))
-        .await;
-    assert_eq!(
-        (st, v["error"]["code"].as_str()),
-        (403, Some("session_opened_by_agent")),
-        "{v}"
+    // nothing hands out a code any more, to anybody
+    for w in [&user, &agent] {
+        let (st, v, _) = w
+            .req_raw("POST", "/api/settings/confirm", Some(json!({})))
+            .await;
+        assert_eq!(st, 404, "{v}");
+    }
+    // a window that an agent opened cannot do it, whatever the body carries
+    for extra in [
+        json!({"confirm_code": "123456"}),
+        json!({"verify": {"id": "x", "code": "123456"}}),
+    ] {
+        let mut b = weaken.clone();
+        for (k, v) in extra.as_object().unwrap() {
+            b[k] = v.clone();
+        }
+        let (st, v, _) = agent.req_raw("PUT", "/api/settings", Some(b)).await;
+        assert_eq!(
+            (st, v["error"]["code"].as_str()),
+            (403, Some("session_opened_by_agent")),
+            "{v}"
+        );
+    }
+    assert_eq!(ask_state(user_clone(&e, &user)).await, json!(true));
+    assert!(
+        e.verifier.prompts().is_empty(),
+        "the system was not asked for an agent's window"
     );
-    let (st, v, _) = agent
-        .req_raw(
-            "PUT",
-            "/api/settings",
-            Some(json!({"ask_on_first_use": false, "confirm_code": "123456"})),
-        )
-        .await;
-    assert_eq!(
-        (st, v["error"]["code"].as_str()),
-        (403, Some("session_opened_by_agent")),
-        "{v}"
-    );
-    assert_eq!(unchanged(user_clone(&e, &user)).await, json!(true));
 
-    // the user's window: without a code the change is not made
+    // the user's window: the system is asked, and every answer but yes leaves the setting alone
+    for (outcome, mode, status, code) in [
+        (
+            Outcome::Denied,
+            Some(Mode::System),
+            403,
+            "verification_denied",
+        ),
+        (
+            Outcome::TimedOut,
+            Some(Mode::System),
+            504,
+            "verification_timeout",
+        ),
+        (
+            Outcome::Failed,
+            Some(Mode::System),
+            500,
+            "verification_failed",
+        ),
+        (Outcome::Granted, None, 503, "verification_unavailable"),
+    ] {
+        e.verifier.set_mode(mode);
+        e.verifier.set_outcome(outcome);
+        let (st, v, _) = user
+            .req_raw("PUT", "/api/settings", Some(weaken.clone()))
+            .await;
+        assert_eq!(
+            (st, v["error"]["code"].as_str()),
+            (status, Some(code)),
+            "{outcome:?}: {v}"
+        );
+        assert_eq!(
+            ask_state(user_clone(&e, &user)).await,
+            json!(true),
+            "{outcome:?}"
+        );
+    }
+    // yes
+    e.verifier.set_mode(Some(Mode::System));
+    e.verifier.set_outcome(Outcome::Granted);
     let (st, v, _) = user
         .req_raw("PUT", "/api/settings", Some(weaken.clone()))
-        .await;
-    assert_eq!(
-        (st, v["error"]["code"].as_str()),
-        (409, Some("confirmation_required")),
-        "{v}"
-    );
-    assert_eq!(unchanged(user_clone(&e, &user)).await, json!(true));
-    // a wrong code, then the right one
-    let (st, v, _) = user
-        .req_raw("POST", "/api/settings/confirm", Some(json!({})))
-        .await;
-    assert_eq!(st, 200, "{v}");
-    let code = v["code"].as_str().unwrap().to_string();
-    assert_eq!(code.len(), 6);
-    let (st, v, _) = user
-        .req_raw(
-            "PUT",
-            "/api/settings",
-            Some(json!({"ask_on_first_use": false, "confirm_code": "abcdef"})),
-        )
-        .await;
-    assert_eq!(
-        (st, v["error"]["code"].as_str()),
-        (403, Some("invalid_confirm_code")),
-        "{v}"
-    );
-    let (st, v, _) = user
-        .req_raw(
-            "PUT",
-            "/api/settings",
-            Some(json!({"ask_on_first_use": false, "confirm_code": code})),
-        )
         .await;
     assert_eq!(st, 200, "{v}");
     assert_eq!(v["settings"]["ask_on_first_use"], false);
     assert!(audit_text(&e).contains(r#""tool":"settings""#));
-    // the code is single-use: strengthening needs none, weakening again asks for a new one
+    assert!(
+        audit_text(&e)
+            .lines()
+            .any(|l| l.contains(r#""tool":"verify""#)
+                && l.contains(r#""via":"window""#)
+                && l.contains(r#""status":"ok""#)),
+        "the verification is journalled: {}",
+        audit_text(&e)
+    );
+    // strengthening asks nothing
+    let before = e.verifier.prompts().len();
     let (st, _, _) = user
         .req_raw(
             "PUT",
@@ -290,27 +326,97 @@ async fn sb01_weakening_the_protection_needs_a_users_fresh_window_and_a_code() {
             Some(json!({"ask_on_first_use": true})),
         )
         .await;
-    assert_eq!(st, 200, "strengthening needs no code");
-    let (st, v, _) = user
-        .req_raw(
-            "PUT",
-            "/api/settings",
-            Some(json!({"ask_on_first_use": false, "confirm_code": code})),
-        )
-        .await;
-    assert_eq!(
-        (st, v["error"]["code"].as_str()),
-        (403, Some("invalid_confirm_code")),
-        "reused: {v}"
-    );
+    assert_eq!(st, 200, "strengthening needs no confirmation");
+    assert_eq!(e.verifier.prompts().len(), before);
     // bind_host is covered the same way
+    e.verifier.set_outcome(Outcome::Denied);
     let (st, v, _) = user
         .req_raw("PUT", "/api/settings", Some(json!({"bind_host": false})))
         .await;
     assert_eq!(
         (st, v["error"]["code"].as_str()),
-        (409, Some("confirmation_required")),
+        (403, Some("verification_denied")),
         "{v}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn window_access_a_challenge_dialog_shows_the_code_only_on_the_screen() {
+    let e = Env::new(Opts::default()).await;
+    e.verifier.set_mode(Some(Mode::Challenge));
+    let user = e.web_login().await;
+    let weaken = json!({"ask_on_first_use": false});
+    let (st, v, headers) = user
+        .req_raw("PUT", "/api/settings", Some(weaken.clone()))
+        .await;
+    assert_eq!(
+        (st, v["error"]["code"].as_str()),
+        (409, Some("verification_required")),
+        "{v}"
+    );
+    // the dialog is on the screen of the computer, and its code is nowhere in what the page got
+    let shown = e.verifier.shown();
+    assert_eq!(shown.len(), 1);
+    let code = shown[0].1.clone();
+    assert_eq!(code.len(), 6);
+    let wire = format!("{v} {headers:?}");
+    assert!(
+        !wire.contains(&code),
+        "the response carries the code: {wire}"
+    );
+    assert!(
+        !audit_text(&e).contains(&code),
+        "the audit trail carries the code"
+    );
+    let id = v["error"]["verify"]["id"].as_str().unwrap().to_string();
+    assert_eq!(v["error"]["verify"]["mode"], "challenge");
+    // a wrong code
+    let wrong = if code == "000000" { "111111" } else { "000000" };
+    let (st, v2, _) = user
+        .req_raw(
+            "PUT",
+            "/api/settings",
+            Some(json!({"ask_on_first_use": false, "verify": {"id": id, "code": wrong}})),
+        )
+        .await;
+    assert_eq!(
+        (st, v2["error"]["code"].as_str()),
+        (409, Some("invalid_verification_code")),
+        "{v2}"
+    );
+    assert_eq!(v2["error"]["verify"]["left"], 2);
+    assert!(!v2.to_string().contains(&code));
+    // another purpose's challenge does not do: a code for the settings is no answer to a request
+    // the right code, with spaces the way a person reads it
+    let spaced = format!("{} {}", &code[..3], &code[3..]);
+    let (st, v3, _) = user
+        .req_raw(
+            "PUT",
+            "/api/settings",
+            Some(json!({"ask_on_first_use": false, "verify": {"id": id, "code": spaced}})),
+        )
+        .await;
+    assert_eq!(st, 200, "{v3}");
+    assert_eq!(v3["settings"]["ask_on_first_use"], false);
+    // it works once
+    let (_, _, _) = user
+        .req_raw(
+            "PUT",
+            "/api/settings",
+            Some(json!({"ask_on_first_use": true})),
+        )
+        .await;
+    let (st, v4, _) = user
+        .req_raw(
+            "PUT",
+            "/api/settings",
+            Some(json!({"ask_on_first_use": false, "verify": {"id": id, "code": code}})),
+        )
+        .await;
+    assert_eq!(
+        (st, v4["error"]["code"].as_str()),
+        (409, Some("verification_expired")),
+        "{v4}"
     );
 }
 
@@ -322,50 +428,44 @@ fn user_clone(e: &Env, w: &Web) -> Web {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb01_an_old_session_cannot_weaken_the_protection_but_can_do_the_rest() {
+async fn window_access_the_age_of_the_session_is_not_the_authority_the_system_is() {
     let e = Env::new(Opts::default()).await;
     let user = e.web_login().await;
     e.clock.advance(Duration::from_secs(11 * 60));
-    let (st, v, _) = user
-        .req_raw("POST", "/api/settings/confirm", Some(json!({})))
-        .await;
-    assert_eq!(
-        (st, v["error"]["code"].as_str()),
-        (403, Some("fresh_session_required")),
-        "{v}"
-    );
+    // an old window may weaken the protection when the person says yes on the screen, and may not when he says no
+    e.verifier.set_outcome(Outcome::Denied);
     let (st, v, _) = user
         .req_raw(
             "PUT",
             "/api/settings",
-            Some(json!({"ask_on_first_use": false, "confirm_code": "000000"})),
+            Some(json!({"ask_on_first_use": false})),
         )
         .await;
     assert_eq!(
         (st, v["error"]["code"].as_str()),
-        (403, Some("fresh_session_required")),
+        (403, Some("verification_denied")),
         "{v}"
     );
-    assert!(
-        v["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("Vaultwarden MCP Broker")
-    );
-    // an ordinary change goes through, and so does a new window
+    e.verifier.set_outcome(Outcome::Granted);
+    let (st, v, _) = user
+        .req_raw(
+            "PUT",
+            "/api/settings",
+            Some(json!({"ask_on_first_use": false})),
+        )
+        .await;
+    assert_eq!(st, 200, "{v}");
+    // an ordinary change asks nothing
+    let before = e.verifier.prompts().len();
     let (st, _, _) = user
         .req_raw("PUT", "/api/settings", Some(json!({"retention_days": 3})))
         .await;
     assert_eq!(st, 200);
-    let fresh = e.web_login().await;
-    let (st, _, _) = fresh
-        .req_raw("POST", "/api/settings/confirm", Some(json!({})))
-        .await;
-    assert_eq!(st, 200);
+    assert_eq!(e.verifier.prompts().len(), before);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb14_the_server_address_changes_only_with_a_confirmation_and_not_by_an_agent() {
+async fn key_derivation_the_server_address_changes_only_with_a_confirmation_and_not_by_an_agent() {
     let e = Env::new(Opts::default()).await;
     let user = e.web_login().await;
     // the first address needs no confirmation
@@ -404,7 +504,8 @@ async fn sb14_the_server_address_changes_only_with_a_confirmation_and_not_by_an_
         &e,
         &e.app()
             .window
-            .login_url_for("status", Some("claude-code"), "dev"),
+            .login_url_for("status", Some("claude-code"), "dev")
+            .unwrap(),
     )
     .await;
     let (st, v, _) = agent
@@ -447,10 +548,10 @@ async fn sb14_the_server_address_changes_only_with_a_confirmation_and_not_by_an_
     );
 }
 
-// ---------------------------------------------------------------- SB-14 (key derivation)
+// ---------------------------------------------------------------- key derivation
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb14_a_weak_key_derivation_is_refused_unless_the_policy_allows_it() {
+async fn key_derivation_a_weak_key_derivation_is_refused_unless_the_policy_allows_it() {
     // the fake vault derives with 5000 passes
     let e = Env::new(Opts {
         policy_json: Some(r#"{"allow_weak_kdf": false}"#.into()),
@@ -471,7 +572,7 @@ async fn sb14_a_weak_key_derivation_is_refused_unless_the_policy_allows_it() {
         v["error"]["message"]
             .as_str()
             .unwrap()
-            .contains("слабые параметры")
+            .contains("weak encryption parameters")
     );
     assert_eq!(w.status().await["state"], "locked");
     // the default policy file of the harness allows it
@@ -480,10 +581,10 @@ async fn sb14_a_weak_key_derivation_is_refused_unless_the_policy_allows_it() {
     assert_eq!(e2.unlock(&w2, 7).await["result"], "unlocked");
 }
 
-// ---------------------------------------------------------------- SB-07
+// ---------------------------------------------------------------- window session
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb07_the_session_is_a_header_and_a_cookie_is_no_session() {
+async fn window_session_the_session_is_a_header_and_a_cookie_is_no_session() {
     let e = Env::new(Opts::default()).await;
     let w = e.web_login().await;
     let sid = w.session.clone().unwrap();
@@ -539,7 +640,7 @@ async fn sb07_the_session_is_a_header_and_a_cookie_is_no_session() {
     assert!(r.headers().get("access-control-allow-origin").is_none());
     assert!(r.headers().get("access-control-allow-headers").is_none());
     // the session response carries the id in the body only
-    let url = e.app().window.login_url("status");
+    let url = e.app().window.login_url("status").unwrap();
     let token = url
         .split("token=")
         .nth(1)
@@ -560,10 +661,10 @@ async fn sb07_the_session_is_a_header_and_a_cookie_is_no_session() {
     assert_eq!(v["session"].as_str().unwrap().len(), 64);
 }
 
-// ---------------------------------------------------------------- SB-04 / SB-16
+// ---------------------------------------------------------------- approval scope / wrapped tools
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb04_the_card_carries_method_path_command_file_and_the_always_flag() {
+async fn approval_scope_the_card_carries_method_path_command_file_and_the_always_flag() {
     let (_e, w, c) = unlocked().await;
     let item = "with-item-key";
 
@@ -643,7 +744,7 @@ async fn sb04_the_card_carries_method_path_command_file_and_the_always_flag() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb16_a_wrapped_mcp_tool_cannot_be_allowed_always() {
+async fn wrapped_tools_a_wrapped_mcp_tool_cannot_be_allowed_always() {
     let (_e, w, c) = unlocked().await;
     let mut params = p(
         "with-item-key",
@@ -671,12 +772,12 @@ async fn sb16_a_wrapped_mcp_tool_cannot_be_allowed_always() {
     assert_eq!(d["decisions"], json!([]));
 }
 
-// ---------------------------------------------------------------- SB-09
+// ---------------------------------------------------------------- host binding
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb09_the_gate_compares_scheme_and_port_with_the_record_uris() {
+async fn host_binding_the_gate_compares_scheme_and_port_with_the_record_uris() {
     let (e, _w, c) = unlocked().await;
-    let item = "spike-broker-test";
+    let item = "test-item";
     // the record names https://app.example.test:8443
     for (scheme, host, ok) in [
         ("https", "app.example.test:8443", true),
@@ -722,10 +823,10 @@ async fn sb09_the_gate_compares_scheme_and_port_with_the_record_uris() {
     );
 }
 
-// ---------------------------------------------------------------- SB-20
+// ---------------------------------------------------------------- daemon events
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb20_a_client_cannot_write_the_events_of_the_daemon() {
+async fn daemon_events_a_client_cannot_write_the_events_of_the_daemon() {
     let (e, _w, c) = unlocked().await;
     for tool in [
         "approval",
@@ -764,10 +865,10 @@ async fn sb20_a_client_cannot_write_the_events_of_the_daemon() {
     );
 }
 
-// ---------------------------------------------------------------- SB-17
+// ---------------------------------------------------------------- connection limits
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb17_connections_are_limited() {
+async fn connection_limits_connections_are_limited() {
     use daemon::ipc::{connect, read_frame, write_frame};
     let e = Env::new(Opts::default()).await;
     let mut held = Vec::new();
@@ -796,14 +897,14 @@ async fn sb17_connections_are_limited() {
     );
 }
 
-// ---------------------------------------------------------------- SB-03
+// ---------------------------------------------------------------- state file integrity
 
 fn settings_path(e: &Env) -> std::path::PathBuf {
     e.data_dir().join("settings.json")
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb03_settings_edited_behind_the_daemon_are_reset_and_reported() {
+async fn state_file_integrity_settings_edited_behind_the_daemon_are_reset_and_reported() {
     let mut e = Env::new(Opts::default()).await;
     let w = e.web_login().await;
     let (st, _, _) = w
@@ -829,14 +930,14 @@ async fn sb03_settings_edited_behind_the_daemon_are_reset_and_reported() {
     let (_, s, _) = w.req("GET", "/api/settings", None).await;
     assert_eq!(
         s["settings"],
-        json!({"server": "", "email": "", "retention_days": 7, "ask_on_first_use": true, "bind_host": true, "idle_lock_minutes": 0, "headless": "auto"}),
+        json!({"server": "", "email": "", "retention_days": 7, "ask_on_first_use": true, "bind_host": true, "idle_lock_minutes": 0, "headless": "auto", "update_policy": "notify", "language": "auto", "approval_mode": "ask", "allow_all_until": null}),
         "the settings are back to the safe defaults"
     );
     let notice = w.status().await["tamper_notice"].clone();
     assert!(
         notice
             .as_str()
-            .is_some_and(|n| n.contains("изменён не через брокер")),
+            .is_some_and(|n| n.contains("changed outside the broker")),
         "{notice}"
     );
     assert!(audit_text(&e).contains(r#""tool":"integrity""#));
@@ -847,7 +948,7 @@ async fn sb03_settings_edited_behind_the_daemon_are_reset_and_reported() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb03_decisions_edited_behind_the_daemon_are_dropped() {
+async fn state_file_integrity_decisions_edited_behind_the_daemon_are_dropped() {
     let (mut e, w, c) = unlocked().await;
     // a real "always" decision for an HTTP host
     let t = ask(
@@ -877,7 +978,7 @@ async fn sb03_decisions_edited_behind_the_daemon_are_dropped() {
     let path = e.data_dir().join("decisions.json");
     let mut v: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     v["items"].as_array_mut().unwrap().push(json!({
-        "id": "ffffffffffff", "client": "agent-1", "item": "spike-broker-test",
+        "id": "ffffffffffff", "client": "agent-1", "item": "test-item",
         "scope": "http:evil.example.test", "decision": "allow_always", "created": "2026-12-12T00:00:00Z"
     }));
     std::fs::write(&path, serde_json::to_vec_pretty(&v).unwrap()).unwrap();
@@ -891,13 +992,15 @@ async fn sb03_decisions_edited_behind_the_daemon_are_dropped() {
     );
     let notice = w.status().await["tamper_notice"].clone();
     assert!(
-        notice.as_str().is_some_and(|n| n.contains("«Всегда»")),
+        notice
+            .as_str()
+            .is_some_and(|n| n.contains("\"Always allow\"")),
         "{notice}"
     );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb03_a_removed_checksum_record_counts_as_tampering() {
+async fn state_file_integrity_a_removed_checksum_record_counts_as_tampering() {
     let mut e = Env::new(Opts::default()).await;
     let w = e.web_login().await;
     w.req(
@@ -919,7 +1022,7 @@ async fn sb03_a_removed_checksum_record_counts_as_tampering() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sb04_decisions_for_exec_and_write_file_left_by_an_older_version_are_dropped() {
+async fn approval_scope_decisions_for_exec_and_write_file_left_by_an_older_version_are_dropped() {
     let mut e = Env::new(Opts::default()).await;
     e.stop().await;
     // a version without checksums left these files: neither a key nor a record exists
@@ -944,10 +1047,10 @@ async fn sb04_decisions_for_exec_and_write_file_left_by_an_older_version_are_dro
     assert_eq!(scopes, vec!["http:x.example.test"]);
 }
 
-// ---------------------------------------------------------------- SB-13
+// ---------------------------------------------------------------- daemon environment
 
 #[test]
-fn sb13_the_environment_of_a_daemon_started_by_a_client_is_a_short_list() {
+fn daemon_environment_the_environment_of_a_daemon_started_by_a_client_is_a_short_list() {
     use daemon::client::daemon_env_allowed;
     for ok in [
         "SystemRoot",
@@ -983,19 +1086,32 @@ fn sb13_the_environment_of_a_daemon_started_by_a_client_is_a_short_list() {
 
 /// The real thing: the process the client starts as "the daemon" prints its environment.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn sb13_a_started_daemon_really_gets_a_clean_environment() {
-    if !cfg!(windows) {
-        return;
-    }
+async fn daemon_environment_a_started_daemon_really_gets_a_clean_environment() {
     let dir = engine::testkit::tmp_dir();
     let out = dir.join("env.txt");
+    #[cfg(windows)]
+    let (endpoint, exe, args) = (
+        format!(r"\\.\pipe\sb-no-such-daemon-{}", std::process::id()),
+        r"C:\Windows\System32\cmd.exe",
+        vec![
+            "/D".to_string(),
+            "/C".into(),
+            format!("set > {}", out.display()),
+        ],
+    );
+    #[cfg(unix)]
+    let (endpoint, exe, args) = (
+        dir.join("no-such-daemon.sock").display().to_string(),
+        "/bin/sh",
+        vec!["-c".to_string(), format!("env > '{}'", out.display())],
+    );
     let c = DaemonClient::new(daemon::ClientConfig {
-        endpoint: format!(r"\\.\pipe\sb-no-such-daemon-{}", std::process::id()),
+        endpoint,
         client_hint: "t".into(),
         args: vec![],
         spawn: Some(daemon::SpawnSpec {
-            exe: r"C:\Windows\System32\cmd.exe".into(),
-            args: vec!["/D".into(), "/C".into(), format!("set > {}", out.display())],
+            exe: exe.into(),
+            args,
         }),
         start_wait: Duration::from_millis(1500),
     });
@@ -1025,6 +1141,7 @@ async fn sb13_a_started_daemon_really_gets_a_clean_environment() {
             "{leaked} leaked: {names:?}"
         );
     }
+    #[cfg(windows)]
     assert!(names.contains(&"systemroot".to_string()), "{names:?}");
     assert!(names.contains(&"path".to_string()), "{names:?}");
 }
@@ -1036,7 +1153,7 @@ async fn sb13_a_started_daemon_really_gets_a_clean_environment() {
 #[cfg(windows)]
 #[test]
 #[ignore = "registers a temporary URL protocol under HKCU and starts a command through ShellExecute"]
-fn sb01_shell_open_starts_the_handler_with_the_whole_address() {
+fn window_access_shell_open_starts_the_handler_with_the_whole_address() {
     let dir = engine::testkit::tmp_dir();
     let out = dir.join("arg.txt");
     let proto = format!("sbtest{}", std::process::id());

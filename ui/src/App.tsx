@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 import { BrowserRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { useT } from '@/i18n/runtime';
 import { PageSkeleton } from '@/components/Skeleton';
 import { ErrorState, Notice } from '@/components/StateViews';
 import SiteHeader from '@/components/SiteHeader';
 import { GlobalBanners } from '@/components/GlobalBanners';
+import { UpdateBanner } from '@/components/UpdateBanner';
 import { SessionProblem } from '@/components/SessionProblem';
-import { MSG_UNAUTHORIZED, type ApiError } from '@/lib/api';
+import { msgUnauthorized, type ApiError } from '@/lib/api';
 import { bootstrapSession, type Boot } from '@/lib/session';
 import { StatusProvider, useStatus } from '@/lib/StatusContext';
 import HomePage from '@/pages/HomePage';
@@ -19,7 +21,7 @@ export default function App() {
   return (
     <BrowserRouter>
       <Routes>
-        {/* витрина кита не требует брокера */}
+        {/* the kit showcase does not need the broker */}
         <Route path="/kit" element={<KitShell />} />
         <Route path="*" element={<Window />} />
       </Routes>
@@ -28,6 +30,10 @@ export default function App() {
 }
 
 function KitShell() {
+  const t = useT();
+  useEffect(() => {
+    document.title = t('shell.pageTitle');
+  }, [t]);
   return (
     <>
       <SiteHeader pending={0} showNav={false} />
@@ -36,8 +42,9 @@ function KitShell() {
   );
 }
 
-/** Окно управления: вход по токену из адреса, затем опрос состояния. */
+/** The management window: sign-in by the token from the address, then polling of the state. */
 function Window() {
+  const t = useT();
   const [boot] = useState<Boot>(() => bootstrapSession());
   const [exchange, setExchange] = useState<{ done: boolean; error: ApiError | null }>({ done: false, error: null });
   const [attempt, setAttempt] = useState(0);
@@ -55,7 +62,7 @@ function Window() {
       <>
         <SiteHeader pending={0} showNav={false} />
         <main className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6">
-          <PageSkeleton label="Открываем окно…" />
+          <PageSkeleton label={t('shell.opening')} />
         </main>
       </>
     );
@@ -64,7 +71,7 @@ function Window() {
     return (
       <>
         <SiteHeader pending={0} showNav={false} />
-        <SessionProblem title="Окно не открылось" message={exchange.error.message} />
+        <SessionProblem title={t('shell.openFailed')} message={exchange.error.message} />
       </>
     );
   }
@@ -76,6 +83,7 @@ function Window() {
 }
 
 function Shell({ view, onRetry }: { view: Parameters<typeof HomePage>[0]['view']; onRetry: () => void }) {
+  const t = useT();
   const { status, error, loading, unauthorized, refresh } = useStatus();
   const loc = useLocation();
   const wizard = loc.pathname === '/setup';
@@ -84,7 +92,7 @@ function Shell({ view, onRetry }: { view: Parameters<typeof HomePage>[0]['view']
     return (
       <>
         <SiteHeader pending={0} showNav={false} />
-        <SessionProblem title="Окно устарело" message={MSG_UNAUTHORIZED} onRetry={onRetry} />
+        <SessionProblem title={t('shell.outdated')} message={msgUnauthorized()} onRetry={onRetry} />
       </>
     );
   }
@@ -93,7 +101,7 @@ function Shell({ view, onRetry }: { view: Parameters<typeof HomePage>[0]['view']
       <>
         <SiteHeader pending={0} showNav={false} />
         <main className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6">
-          {loading ? <PageSkeleton /> : <ErrorState message={error?.message ?? 'Не удалось получить состояние брокера'} onRetry={() => void refresh()} />}
+          {loading ? <PageSkeleton /> : <ErrorState message={error?.message ?? t('shell.statusFailed')} onRetry={() => void refresh()} />}
         </main>
       </>
     );
@@ -102,11 +110,12 @@ function Shell({ view, onRetry }: { view: Parameters<typeof HomePage>[0]['view']
     <>
       <SiteHeader pending={status.pending_approvals} showNav={!wizard} locked={status.state === 'locked' && status.configured} />
       <GlobalBanners />
+      <UpdateBanner />
       {error && (
         <div className="mx-auto w-full max-w-6xl px-4 pt-4 sm:px-6" data-testid="offline-banner">
           <Notice tone="warning">
             {error.message}
-            {/[.!?]$/.test(error.message) ? '' : '.'} Повторяем попытку каждые 3 секунды, показаны последние известные данные.
+            {/[.!?]$/.test(error.message) ? '' : '.'} {t('shell.offlineRetry')}
           </Notice>
         </div>
       )}

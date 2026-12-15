@@ -1,41 +1,49 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Loader2, Lock } from 'lucide-react';
+import { LanguagePicker } from '@/components/LanguagePicker';
 import { AgentsPanel } from '@/components/AgentsPanel';
 import { WrapPanel } from '@/components/WrapPanel';
+import { UpdatesPanel } from '@/components/UpdatesPanel';
 import { ChoiceSelect } from '@/components/ChoiceSelect';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { DANGER_BUTTON } from '@/components/danger';
 import { ErrorNotice } from '@/components/ErrorNotice';
 import { Cmd, ExpertBlock } from '@/components/ExpertBlock';
+import { useVerify } from '@/components/VerifyDialog';
 import { describedBy, Field } from '@/components/Field';
 import { Hint } from '@/components/Hint';
 import PageContainer from '@/components/PageContainer';
 import { RiskDialog, type RiskKey } from '@/components/RiskDialog';
+import { RadioGroup } from '@/components/RadioGroup';
 import { PageSkeleton } from '@/components/Skeleton';
 import { ErrorState, Notice } from '@/components/StateViews';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
+import { useT } from '@/i18n/runtime';
 import { api, type ApiError } from '@/lib/api';
 import { useAction, useAsync } from '@/lib/hooks';
 import { askNotificationPermission, loadPrefs, notificationState, savePrefs, type SignalPrefs } from '@/lib/notify';
 import { normalizeServer, validateEmail, validateServer } from '@/lib/settingsForm';
 import { useStatus } from '@/lib/StatusContext';
-import { agentName, IDLE_CHOICES, idleLabel, RETENTION_HELP, RETENTION_RISK, retentionLabel } from '@/lib/texts';
-import type { Settings, SettingsResponse } from '@/lib/types';
+import { agentName, IDLE_CHOICES, idleLabel, retentionHelp, retentionLabel, retentionRisk } from '@/lib/texts';
+import { formatDateTime } from '@/lib/format';
+import type { AllowAllFor, Settings, SettingsConfirm, SettingsResponse } from '@/lib/types';
 
 export default function SettingsPage() {
+  const t = useT();
   const { data, error, loading, reload } = useAsync(() => api.settings(), []);
   if (loading && !data) {
     return (
-      <PageContainer title="Настройки">
+      <PageContainer title={t('settings.title')}>
         <PageSkeleton />
       </PageContainer>
     );
   }
   if (error && !data) {
     return (
-      <PageContainer title="Настройки">
+      <PageContainer title={t('settings.title')}>
         <Card>
           <CardContent>
             <ErrorState message={error.message} onRetry={reload} />
@@ -49,6 +57,7 @@ export default function SettingsPage() {
 }
 
 function SettingsForm({ initial }: { initial: SettingsResponse }) {
+  const t = useT();
   const { status, applyStatus, setWarning, setUnlockNote, refresh } = useStatus();
   const [resp, setResp] = useState(initial);
   const s = resp.settings;
@@ -62,28 +71,38 @@ function SettingsForm({ initial }: { initial: SettingsResponse }) {
   const [note, setNote] = useState<{ tone: 'info' | 'error'; text: string } | null>(null);
   const [failure, setFailure] = useState<ApiError | null>(null);
   const [risk, setRisk] = useState<RiskKey | null>(null);
+  const [unattendedFor, setUnattendedFor] = useState<AllowAllFor>('1h');
   const [serverConfirm, setServerConfirm] = useState<string | null>(null);
   const [prefs, setPrefs] = useState<SignalPrefs>(loadPrefs);
   const [permNote, setPermNote] = useState<string | null>(null);
   const save = useAction();
   const toggle = useAction();
   const lock = useAction();
+  // changes that weaken the protection are confirmed by the operating system on the screen of the computer
+  const verify = useVerify();
 
   useEffect(() => {
     setServer(resp.settings.server);
     setEmail(resp.settings.email);
   }, [resp.settings.server, resp.settings.email]);
 
+  const approval = status?.approval ?? resp.approval;
+  const unattended = approval?.mode === 'allow_all';
+  const unattendedOptions = useMemo(
+    () =>
+      (['1h', '24h', '7d', 'forever'] as const).map((v) => ({ value: v, label: t(`settings.unattended.duration.${v}` as const) })),
+    [t],
+  );
   const retentionOptions = useMemo(() => resp.policy.choices.map((d) => ({ value: String(d), label: retentionLabel(d, true) })), [resp.policy.choices]);
   const idleOptions = useMemo(() => {
     const list = IDLE_CHOICES.includes(s.idle_lock_minutes) ? IDLE_CHOICES : [...IDLE_CHOICES, s.idle_lock_minutes].sort((a, b) => a - b);
     return list.map((m) => ({ value: String(m), label: idleLabel(m) }));
   }, [s.idle_lock_minutes]);
 
-  async function patch(p: Partial<Settings>, okText?: string): Promise<ApiError | null> {
+  async function patch(p: Partial<Settings> & SettingsConfirm, okText?: string): Promise<ApiError | null> {
     setNote(null);
     setFailure(null);
-    const res = await toggle.run(() => api.saveSettings(p));
+    const res = await toggle.run(() => verify.run((proof) => api.saveSettings(proof ? { ...p, verify: proof } : p)));
     if (!res) return null;
     if (res.ok) {
       setResp(res.value);
@@ -106,11 +125,13 @@ function SettingsForm({ initial }: { initial: SettingsResponse }) {
     setServerError(se);
     setEmailError(ee);
     if (se || ee) return;
-    const res = await save.run(() => api.saveSettings({ server: srv, email: email.trim(), ...(confirmChange ? { confirm_server_change: true } : {}) }));
+    const res = await save.run(() =>
+      verify.run((proof) => api.saveSettings({ server: srv, email: email.trim(), ...(confirmChange ? { confirm_server_change: true } : {}), ...(proof ? { verify: proof } : {}) })),
+    );
     if (!res) return;
     if (res.ok) {
       setResp(res.value);
-      setNote({ tone: 'info', text: 'Хранилище сохранено. Чтобы им пользоваться, разблокируйте его на главной странице.' });
+      setNote({ tone: 'info', text: t('settings.vault.saved') });
       void refresh();
     } else if (res.error.code === 'confirmation_required' && res.error.field === 'server') {
       setServerConfirm(srv);
@@ -128,13 +149,13 @@ function SettingsForm({ initial }: { initial: SettingsResponse }) {
       setWarning(null);
       setUnlockNote(null);
       applyStatus(res.value.status);
-      setNote({ tone: 'info', text: 'Хранилище заблокировано. Чтобы продолжить, введите пароль от хранилища на главной странице.' });
+      setNote({ tone: 'info', text: t('settings.vault.locked') });
     } else setFailure(res.error);
   }
 
-  /** Закрывает окно риска и возвращает фокус на переключатель, с которого оно открылось. */
+  /** Closes the risk dialog and returns focus to the switch it was opened from. */
   function closeRisk() {
-    const id = risk === 'bind_host' ? 'set-bind' : 'set-ask';
+    const id = risk === 'bind_host' ? 'set-bind' : risk === 'approval_mode' ? 'set-unattended-on' : risk === 'update_policy' ? 'set-update-auto' : 'set-ask';
     setRisk(null);
     setTimeout(() => document.getElementById(id)?.focus(), 0);
   }
@@ -152,7 +173,7 @@ function SettingsForm({ initial }: { initial: SettingsResponse }) {
     else {
       setSignal({ ...prefs, notification: false });
       setPermNote(
-        perm === 'unsupported' ? 'Этот браузер не умеет показывать уведомления.' : 'Браузер не разрешил уведомления. Разрешите их для этой страницы в настройках сайта в адресной строке и включите снова.',
+        perm === 'unsupported' ? t('settings.signal.unsupported') : t('settings.signal.denied'),
       );
     }
   }
@@ -160,19 +181,20 @@ function SettingsForm({ initial }: { initial: SettingsResponse }) {
   const dirty = normalizeServer(server) !== s.server || email.trim() !== s.email;
 
   return (
-    <PageContainer title="Настройки">
+    <PageContainer title={t('settings.title')}>
       <div className="flex w-full max-w-3xl flex-col gap-4">
         {note && <Notice tone={note.tone}>{note.text}</Notice>}
         {failure && <ErrorNotice error={failure} />}
-        {byAgent && <Notice tone="error">Это окно открыл процесс агента, поэтому менять защиту здесь нельзя. Закройте окно и откройте «Vaultwarden MCP Broker» из меню «Пуск».</Notice>}
+        {byAgent && <Notice tone="error">{t('settings.byAgentNotice')}</Notice>}
+        {status?.verification?.mode === 'unavailable' && <Notice tone="warning">{t('settings.verifyUnavailable')}</Notice>}
 
         <Card>
           <CardHeader>
-            <CardTitle>Хранилище</CardTitle>
-            <CardDescription>Откуда брокер берёт пароли и токены для агентов.</CardDescription>
+            <CardTitle>{t('settings.vault.title')}</CardTitle>
+            <CardDescription>{t('settings.vault.description')}</CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-4">
-            <Field id="set-server" label="Адрес хранилища" hint="Например, https://vault.example.com" error={serverError}>
+            <Field id="set-server" label={t('settings.vault.serverLabel')} hint={t('settings.vault.serverHint')} error={serverError}>
               <Input
                 id="set-server"
                 inputMode="url"
@@ -185,8 +207,8 @@ function SettingsForm({ initial }: { initial: SettingsResponse }) {
                 aria-describedby={describedBy('set-server', true, Boolean(serverError))}
               />
             </Field>
-            <Hint label="Где взять адрес хранилища?">Адрес вам дал администратор или он указан в приглашении в хранилище. Если его нет, спросите у администратора.</Hint>
-            <Field id="set-email" label="Почта учётной записи" error={emailError}>
+            <Hint label={t('settings.vault.serverHelpLabel')}>{t('settings.vault.serverHelp')}</Hint>
+            <Field id="set-email" label={t('settings.vault.emailLabel')} error={emailError}>
               <Input
                 id="set-email"
                 type="email"
@@ -200,11 +222,11 @@ function SettingsForm({ initial }: { initial: SettingsResponse }) {
             </Field>
             {unlocked ? (
               <div className="flex flex-col gap-2">
-                <p className="text-sm text-muted-foreground">Чтобы сменить адрес или почту, сначала заблокируйте хранилище. Брокер забудет пароль: агенты не смогут пользоваться записями, пока вы не введёте его снова.</p>
+                <p className="text-sm text-muted-foreground">{t('settings.vault.lockFirst')}</p>
                 <div>
                   <Button variant="outline" onClick={() => void lockNow()} disabled={lock.busy}>
                     {lock.busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Lock className="size-4" aria-hidden />}
-                    Заблокировать сейчас
+                    {t('settings.vault.lockNow')}
                   </Button>
                 </div>
               </div>
@@ -212,7 +234,7 @@ function SettingsForm({ initial }: { initial: SettingsResponse }) {
               <div>
                 <Button onClick={() => void saveConnection()} disabled={save.busy || !dirty}>
                   {save.busy && <Loader2 className="size-4 animate-spin" aria-hidden />}
-                  Сохранить
+                  {t('settings.vault.save')}
                 </Button>
               </div>
             )}
@@ -221,11 +243,11 @@ function SettingsForm({ initial }: { initial: SettingsResponse }) {
 
         <Card>
           <CardHeader>
-            <CardTitle>Пароль и защита</CardTitle>
-            <CardDescription>Как долго не спрашивать пароль и когда агентам нужно ваше разрешение.</CardDescription>
+            <CardTitle>{t('settings.protection.title')}</CardTitle>
+            <CardDescription>{t('settings.protection.description')}</CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-5">
-            <Field id="set-retention" label="Срок хранения пароля по умолчанию" hint={`${RETENTION_HELP} ${RETENTION_RISK}`}>
+            <Field id="set-retention" label={t('settings.protection.retentionLabel')} hint={`${retentionHelp()} ${retentionRisk()}`}>
               <ChoiceSelect
                 id="set-retention"
                 value={String(s.retention_days)}
@@ -237,41 +259,84 @@ function SettingsForm({ initial }: { initial: SettingsResponse }) {
             </Field>
             <ToggleRow
               id="set-ask"
-              label="Спрашивать при первом использовании записи"
-              hint="Брокер спросит вас, прежде чем агент впервые воспользуется записью. Для сайта, адрес которого совпадает с адресом записи, вопрос не задаётся: пароль уходит только на этот адрес."
+              label={t('settings.protection.askLabel')}
+              hint={t('settings.protection.askHint')}
               checked={s.ask_on_first_use}
               disabled={toggle.busy || byAgent}
               onChange={(on) => (on ? void patch({ ask_on_first_use: true }) : setRisk('ask_on_first_use'))}
             />
             <ToggleRow
               id="set-bind"
-              label="Привязка к адресу записи"
-              hint="Пароль уходит в сеть только на сайт, указанный в записи."
+              label={t('settings.protection.bindLabel')}
+              hint={t('settings.protection.bindHint')}
               checked={s.bind_host}
               disabled={toggle.busy || byAgent}
               onChange={(on) => (on ? void patch({ bind_host: true }) : setRisk('bind_host'))}
             />
-            <Field id="set-idle" label="Автоблокировка при бездействии" hint="Хранилище заблокируется, если агенты не пользовались записями указанное время.">
+            <Field id="set-idle" label={t('settings.protection.idleLabel')} hint={t('settings.protection.idleHint')}>
               <ChoiceSelect id="set-idle" value={String(s.idle_lock_minutes)} options={idleOptions} disabled={toggle.busy} className="max-w-72" onChange={(v) => void patch({ idle_lock_minutes: Number(v) })} />
             </Field>
-            {resp.policy.invalid && <Notice tone="warning">Файл ограничений администратора повреждён, пока доступен только срок «Пока не перезагружу компьютер».</Notice>}
+            {resp.policy.invalid && <Notice tone="warning">{t('settings.protection.policyInvalid')}</Notice>}
+          </CardContent>
+        </Card>
+
+        <Card data-testid="unattended-card">
+          <CardHeader>
+            <CardTitle>{t('settings.unattended.title')}</CardTitle>
+            <CardDescription>{t('settings.unattended.description')}</CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-4">
+            <p className="text-sm font-medium" data-testid="unattended-state" data-mode={unattended ? 'allow_all' : 'ask'}>
+              {unattended ? t('settings.unattended.stateOn') : t('settings.unattended.stateOff')}
+            </p>
+            {unattended && (
+              <p className="text-sm text-muted-foreground" data-testid="unattended-ends">
+                {approval?.until ? t('settings.unattended.endsAt', { time: formatDateTime(approval.until) }) : t('settings.unattended.endsNever')}
+              </p>
+            )}
+            <Notice tone="warning">{t('settings.unattended.risk')}</Notice>
+            {unattended ? (
+              <div>
+                <Button
+                  id="set-unattended-off"
+                  variant="outline"
+                  disabled={toggle.busy}
+                  onClick={() => void patch({ approval_mode: 'ask' }, t('settings.unattended.turnedOff'))}
+                >
+                  {toggle.busy && <Loader2 className="size-4 animate-spin" aria-hidden />}
+                  {t('settings.unattended.turnOff')}
+                </Button>
+              </div>
+            ) : (
+              <>
+                <div className="flex flex-col gap-2">
+                  <span className="text-sm font-medium">{t('settings.unattended.durationLabel')}</span>
+                  <RadioGroup options={unattendedOptions} value={unattendedFor} onChange={setUnattendedFor} ariaLabel={t('settings.unattended.durationLabel')} disabled={toggle.busy || byAgent} />
+                </div>
+                <div>
+                  <Button id="set-unattended-on" variant="outline" className={DANGER_BUTTON} disabled={toggle.busy || byAgent} onClick={() => setRisk('approval_mode')}>
+                    {t('settings.unattended.turnOn')}
+                  </Button>
+                </div>
+              </>
+            )}
           </CardContent>
         </Card>
 
         <Card>
           <CardHeader>
-            <CardTitle>Сигнал о новых запросах</CardTitle>
-            <CardDescription>Если окно закрыто, брокер сам покажет уведомление Windows «Агент ждёт вашего ответа». Здесь настраивается сигнал, пока вкладка с окном открыта.</CardDescription>
+            <CardTitle>{t('settings.signal.title')}</CardTitle>
+            <CardDescription>{t('settings.signal.description')}</CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-4">
-            <ToggleRow id="set-sound" label="Звук при новом запросе" hint="Два коротких сигнала." checked={prefs.sound} onChange={(on) => setSignal({ ...prefs, sound: on })} />
+            <ToggleRow id="set-sound" label={t('settings.signal.soundLabel')} hint={t('settings.signal.soundHint')} checked={prefs.sound} onChange={(on) => setSignal({ ...prefs, sound: on })} />
             <ToggleRow
               id="set-notify"
-              label="Уведомление браузера"
+              label={t('settings.signal.notifyLabel')}
               hint={
                 notificationState() === 'denied'
-                  ? 'Браузер запретил уведомления для этой страницы. Разрешите их в настройках сайта.'
-                  : 'Показывается, когда вкладка не на виду. Браузер спросит разрешение.'
+                  ? t('settings.signal.notifyHintDenied')
+                  : t('settings.signal.notifyHint')
               }
               checked={prefs.notification && notificationState() === 'granted'}
               disabled={notificationState() === 'unsupported'}
@@ -283,8 +348,18 @@ function SettingsForm({ initial }: { initial: SettingsResponse }) {
 
         <Card>
           <CardHeader>
-            <CardTitle>Агенты</CardTitle>
-            <CardDescription>Какие агенты на этом компьютере подключены к брокеру.</CardDescription>
+            <CardTitle>{t('settings.language.title')}</CardTitle>
+            <CardDescription>{t('settings.language.description')}</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <LanguagePicker />
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>{t('settings.agents.title')}</CardTitle>
+            <CardDescription>{t('settings.agents.description')}</CardDescription>
           </CardHeader>
           <CardContent>
             <AgentsPanel />
@@ -294,9 +369,9 @@ function SettingsForm({ initial }: { initial: SettingsResponse }) {
         {status?.capabilities?.wrap && (
           <Card>
             <CardHeader>
-              <CardTitle>Защитить ввод паролей в браузере агента</CardTitle>
+              <CardTitle>{t('settings.wrap.title')}</CardTitle>
               <CardDescription>
-                Если агент управляет браузером, брокер может подставлять пароли в страницы сам, не показывая их агенту. Агент подхватит изменение после перезапуска.
+                {t('settings.wrap.description')}
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -305,36 +380,54 @@ function SettingsForm({ initial }: { initial: SettingsResponse }) {
           </Card>
         )}
 
+        {status?.capabilities?.updates && (
+          <Card>
+            <CardHeader>
+              <CardTitle>{t('settings.updates.title')}</CardTitle>
+              <CardDescription>{t('settings.updates.description')}</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <UpdatesPanel
+                policy={s.update_policy ?? 'notify'}
+                policyBusy={toggle.busy}
+                onPolicy={(p) => (p === 'auto' ? setRisk('update_policy') : void patch({ update_policy: p }, t('settings.updates.policySaved')))}
+              />
+            </CardContent>
+          </Card>
+        )}
+
         <Card>
           <CardHeader>
-            <CardTitle>О программе</CardTitle>
+            <CardTitle>{t('settings.about.title')}</CardTitle>
           </CardHeader>
           <CardContent className="flex flex-col gap-4">
             <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-2 text-sm" data-testid="about">
-              <dt className="text-muted-foreground">Версия</dt>
+              <dt className="text-muted-foreground">{t('settings.about.version')}</dt>
               <dd>{status?.version ?? '—'}</dd>
-              <dt className="text-muted-foreground">Агентов на связи</dt>
+              <dt className="text-muted-foreground">{t('settings.about.connected')}</dt>
               <dd>{status?.clients ?? 0}</dd>
-              <dt className="text-muted-foreground">Найдены на компьютере</dt>
+              <dt className="text-muted-foreground">{t('settings.about.found')}</dt>
               <dd>
                 {(status?.agents ?? [])
                   .filter((a) => a.found)
                   .map((a) => agentName(a.id))
-                  .join(', ') || 'не найдены'}
+                  .join(', ') || t('settings.about.foundNone')}
               </dd>
-              <dt className="text-muted-foreground">Ограничение администратора</dt>
+              <dt className="text-muted-foreground">{t('settings.about.limit')}</dt>
               <dd>
-                {resp.policy.max_retention_days > 0 ? `пароль можно запомнить не больше чем на ${resp.policy.max_retention_days} дн.` : 'пароль запоминается только до перезапуска брокера'}
+                {resp.policy.max_retention_days > 0 ? t('settings.about.limitDays', { count: resp.policy.max_retention_days }) : t('settings.about.limitSession')}
               </dd>
             </dl>
             <ExpertBlock>
+              <p>{rich(t('settings.expert.address', { address: '{address}' }), { address: <Cmd>127.0.0.1:{status?.window.port ?? '—'}</Cmd> })}</p>
               <p>
-                Адрес окна: <Cmd>127.0.0.1:{status?.window.port ?? '—'}</Cmd>. Окно доступно только с этого компьютера, а его сессия живёт в памяти вкладки.
+                {rich(t('settings.expert.commands', { open: '{open}', status: '{status}', lock: '{lock}' }), {
+                  open: <Cmd>vaultwarden-mcp-broker open</Cmd>,
+                  status: <Cmd>vaultwarden-mcp-broker status</Cmd>,
+                  lock: <Cmd>vaultwarden-mcp-broker lock</Cmd>,
+                })}
               </p>
-              <p>
-                Открыть окно из командной строки: <Cmd>vaultwarden-mcp-broker open</Cmd>. Состояние: <Cmd>vaultwarden-mcp-broker status</Cmd>. Заблокировать: <Cmd>vaultwarden-mcp-broker lock</Cmd>.
-              </p>
-              <p>Брокер хранит не пароль, а зашифрованный ключ доступа в защищённом хранилище Windows; срок его жизни задаётся выше.</p>
+              <p>{t('settings.expert.keyStore')}</p>
             </ExpertBlock>
           </CardContent>
         </Card>
@@ -343,18 +436,24 @@ function SettingsForm({ initial }: { initial: SettingsResponse }) {
       <RiskDialog
         kind={risk}
         onCancel={() => closeRisk()}
-        apply={async (code) => {
+        apply={async () => {
           if (!risk) return null;
-          const err = await patch({ [risk]: false, confirm_code: code } as Partial<Settings>);
+          const err =
+            risk === 'approval_mode'
+              ? await patch({ approval_mode: 'allow_all', allow_all_for: unattendedFor }, t('settings.unattended.turnedOn'))
+              : risk === 'update_policy'
+                ? await patch({ update_policy: 'auto' }, t('settings.updates.policySaved'))
+                : await patch({ [risk]: false } as Partial<Settings>);
           if (!err) closeRisk();
           return err;
         }}
       />
+      {verify.dialog}
 
       <ConfirmDialog
         open={serverConfirm !== null}
-        title="Пароль будет отправляться на другой адрес"
-        confirmLabel="Сменить адрес"
+        title={t('settings.vault.changeTitle')}
+        confirmLabel={t('settings.vault.changeConfirm')}
         danger
         busy={save.busy}
         onCancel={() => setServerConfirm(null)}
@@ -363,10 +462,18 @@ function SettingsForm({ initial }: { initial: SettingsResponse }) {
           await saveConnection(true);
         }}
       >
-        Вы меняете адрес хранилища: пароль от хранилища будет отправляться на «{serverConfirm}», а не на «{s.server}». Продолжайте, только если этот адрес вам дал администратор.
+        {t('settings.vault.changeBody', { newServer: serverConfirm ?? '', oldServer: s.server })}
       </ConfirmDialog>
     </PageContainer>
   );
+}
+
+/** Renders a translated sentence with `{name}` slots filled by elements (the commands of the expert block). */
+function rich(text: string, slots: Record<string, ReactNode>): ReactNode[] {
+  return text.split(/(\{\w+\})/).map((part, i) => {
+    const name = /^\{(\w+)\}$/.exec(part)?.[1];
+    return name && name in slots ? <Fragment key={i}>{slots[name]}</Fragment> : part;
+  });
 }
 
 function ToggleRow({

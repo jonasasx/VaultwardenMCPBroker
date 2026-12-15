@@ -2,7 +2,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/banner-dark.svg">
-  <img alt="vaultwarden-mcp-broker: AI agents use the passwords and tokens from your vault without ever seeing them" src="docs/images/banner-light.svg" width="880">
+  <img alt="Vaultwarden MCP Broker: AI agents use the passwords and tokens from your vault without ever seeing them" src="docs/images/banner-light.svg" width="880">
 </picture>
 
 [![ci](https://github.com/jonasasx/vaultwarden-mcp-broker/actions/workflows/ci.yml/badge.svg)](https://github.com/jonasasx/vaultwarden-mcp-broker/actions/workflows/ci.yml)
@@ -57,7 +57,7 @@ Placeholders: `{{vw:item}}` is the item's password; `{{vw:item:field}}` is `user
 
 ## What it looks like
 
-The window is a page served by the local daemon on `127.0.0.1`. The screenshots come from a demo stand with a fake vault and made-up items (`scripts/screenshots.mjs`). **The interface language is Russian for now; an English interface is planned.** Labels are explained in [docs/ui-glossary.md](docs/ui-glossary.md).
+The window is a page served by the local daemon on `127.0.0.1`. The screenshots come from a demo stand with a fake vault and made-up items (`scripts/screenshots.mjs`). The window and the terminal come in ten languages (see [Languages](#languages)); the screenshots show the English interface. Labels are explained in [docs/ui-glossary.md](docs/ui-glossary.md).
 
 **An agent asks to use a token.** The card shows who, which item, where and what exactly, with a five-minute timer. "Always allow" is offered for this site only.
 
@@ -88,7 +88,7 @@ The window is a page served by the local daemon on `127.0.0.1`. The screenshots 
 </table>
 
 <details>
-<summary><b>More screens</b>: first run, second factor, the journal, permissions, settings</summary>
+<summary><b>More screens</b>: first run, second factor, the activity log, permissions, settings</summary>
 
 <table>
 <tr>
@@ -116,11 +116,11 @@ The window is a page served by the local daemon on `127.0.0.1`. The screenshots 
 <tr>
 <td width="50%" valign="top">
 
-**The journal.** Who used which item, where, and what was decided. No values.
+**The activity log.** Who used which item, where, and what was decided. No values.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/ui/journal-dark-desktop.png">
-  <img alt="Audit journal with filters and a table of agent requests and decisions" src="docs/images/ui/journal-light-desktop.png" width="100%">
+  <img alt="Activity log with filters and a table of agent requests and decisions" src="docs/images/ui/journal-light-desktop.png" width="100%">
 </picture>
 
 </td>
@@ -146,11 +146,29 @@ The window is a page served by the local daemon on `127.0.0.1`. The screenshots 
 </picture>
 
 </td>
-<td></td>
+<td width="50%" valign="top">
+
+**Unattended mode (optional).** For a machine where nobody answers. Only a person turns it on, and the operating system asks him on the screen first; the banner stays on every page until it is off, and the log marks every call it let through.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/ui/unattended-dark-desktop.png">
+  <img alt="The banner Unattended mode is on: agents get secrets without asking you, with the button Turn questions back on, above the settings card with the risk text and the durations" src="docs/images/ui/unattended-light-desktop.png" width="100%">
+</picture>
+
+</td>
 </tr>
 </table>
 
 </details>
+
+## Languages
+
+The window, the terminal commands, the installer and the messages that agents receive come in ten languages: English, Russian, Chinese (Simplified), Spanish, Portuguese (Brazil), German, French, Japanese, Korean and Thai.
+
+- **Window:** Settings, then Language. The default is "System default", the first supported language of the browser.
+- **Terminal:** `vaultwarden-mcp-broker settings set language de`, `--lang de` for one command, or the environment variable `VW_MCP_BROKER_LANG=de`. Without them the operating system language is used, then English.
+
+English is the source. The other translations were written without a review by native speakers, and corrections are welcome as pull requests that change one dictionary file. How it works and the glossary: [docs/i18n.md](docs/i18n.md).
 
 ## Features
 
@@ -161,7 +179,8 @@ The window is a page served by the local daemon on `127.0.0.1`. The screenshots 
 | 🎯 **Bound to the item's address** | A token goes only to the host in the item's URI. A request elsewhere is refused. Redirects drop the credentials. |
 | 🧼 **Output scrubbing** | The response, command output and stderr lose the value in about 40 encodings (percent, base64, hex, JSON, reversed and others). |
 | ⏱️ **Key lifetime you choose** | 1 to 30 days, or until restart. The key sits under OS protection and is wiped at the end or on "Lock now". |
-| 🧾 **Journal without values** | Every use is logged: who, which item, where, what was decided. Kept 90 days, filterable, CSV export. |
+| 🧾 **Activity log without values** | Every use is logged: who, which item, where, what was decided. Kept 90 days, filterable, CSV export. |
+| 🤖 **Unattended mode (optional)** | For a machine where nobody answers: a person switches `approval_mode` to `allow_all` (for 1 hour, 24 hours, 7 days or until turned off) and agents get values without a question. Host binding, the locked vault and scrubbing stay; every call is logged as `allowed_auto`. An agent cannot turn it on. See the risk below. |
 | 🖥️ **Machines without a screen** | `unlock`, `watch`, `approve` and `log` in a terminal over SSH. A bell and a card in tmux. |
 | 🔑 **Send the key, not the password** | `send` moves the unlocked state to a remote machine over `ssh`, protected by a one-time 8-digit code. |
 | 🔌 **Wraps other MCP servers** | Playwright and others get placeholders substituted in their arguments and their output scrubbed. |
@@ -244,15 +263,17 @@ Trust here means checkable claims, not a promise. The design, the threat model a
 |---|---|---|
 | The value in the model's context, transcripts, logs | Placeholders in, scrubbing out (~40 encodings, plus fuzzy matches for long values) | Scrubbing catches mistakes and accidental leaks. A command that is allowed to run can transform the value (ROT13, base32) and slip it past |
 | Sending a token to the wrong host | Binding to the item's URI: scheme, host and port; subdomains only with `*.`; no `https` to `http` downgrade; private ranges and cloud metadata blocked; redirects drop credentials | A request to the right host may use any method, including `DELETE`. Items without an address, or with binding off, ask instead |
-| Use without your knowledge | Commands, files and wrapped tools always ask; "Always allow" exists only for a site; a card shows what exactly will run | You have to read the card |
+| Use without your knowledge | Commands, files and wrapped tools always ask (unless a person turned the unattended mode on: a switch that needs your answer on the screen of the computer); "Always allow" exists only for a site; a card shows what exactly will run | You have to read the card |
 | The vault password and key | Only the daemon holds them; the password is never saved; the key is stored under OS protection (DPAPI) for the period you choose | While unlocked, the key lives in the daemon's memory |
-| The window and approvals | The window opens only for a human: a caller with an agent among its parent processes is refused. The session lives in the tab's memory, not in a cookie | The process chain is a hint. A hostile process of the same user can get around it |
-| Updates and downloads | SHA-256 and attestation for each release; updates verified with an Ed25519 signed manifest ([docs/releasing.md](docs/releasing.md)) | The automatic update flow is not finished; binaries are not code-signed yet |
+| The window and approvals | The window opens only for a human: a caller with an agent among its parent processes is refused. The session lives in the tab's memory, not in a cookie | The process chain is a hint: a detached process gets around it. That is why the answers that let an agent in, and everything below, do not rest on it |
+| The key and the settings that weaken protection | Sending the saved sign-in to another computer, turning the unattended mode or any other protection off, installing updates by itself, a longer retention, another server address: the **operating system asks you on the screen of the computer** (Windows Hello, the password prompt of macOS, polkit), and the answer comes to the daemon, not through a program that an agent could run. Where the system has only a dialog, a dialog with a code on the screen that you type back. No screen: refused | The dialog with a code is the weak mode: a program of yours that can see and drive the screen (Windows, X11) can read and answer it; Hello, the password prompt and polkit are the strong ones. A machine that cannot ask (no screen, daemon in another session) refuses these operations and the answers to requests; a server needs an administrator's `policy.json` that turns the check off. [docs/user-verification.md](docs/user-verification.md) |
+| Updates and downloads | SHA-256 and attestation for each release. The program checks for a new version itself and installs it only if the manifest carries a valid Ed25519 signature of the release key built into the program, is not expired, is not older than the installed version, and the downloaded file matches the size and SHA-256 in it ([docs/releasing.md](docs/releasing.md)). A new version that does not start is replaced by the old one | The release key is a single point of trust: whoever holds it can ship code. Binaries are not code-signed yet. A check shows GitHub your IP address |
 | Secrets in code and tests | Zeroizing types that print `[REDACTED]`; `vwclient` forbids `unsafe`; no real secrets in the repository; tests run against a fake Vaultwarden | |
 
 ### What it does not protect against
 
-- **An agent that is actively hostile and runs as the same operating-system user.** It can read your files, start its own tools and click in your session. What would change that is a second factor outside the OS (Windows Hello, a hardware key). It is not implemented.
+- **The unattended mode, once a person turns it on.** It is off by default. While it is on, any agent and any text an agent reads (prompt injection) can pull every secret the vault holds, and you see it only in the activity log afterwards. Items without an address are not bound to any host. Keep it for machines and times where that is acceptable, and prefer a limited duration ([docs/unattended-mode.md](docs/unattended-mode.md)).
+- **An agent that is actively hostile and runs as the same operating-system user.** It can read your files and start its own tools. The paths through the broker need your answer on the screen (above), but what the same user can read directly stays readable: the saved key with its entropy (DPAPI binds it to the account, not to the program), the program file, the data folder. On a computer with a screen it can also click and read a dialog that shows a code; it cannot supply a Windows Hello PIN, a fingerprint or an account password. On a server without a screen nothing stands between an agent and the broker beyond the checks that a detached process passes, unless the administrator keeps the check on and an agent has no way to the screen.
 - **A command you allowed.** "Allow once" for `exec` or `write_file` reveals the value to that command.
 - **No independent security audit yet.** Findings are welcome: see [SECURITY.md](SECURITY.md).
 - **No code signing yet.** Windows SmartScreen asks for confirmation; verify the checksum.
@@ -271,10 +292,10 @@ Trust here means checkable claims, not a promise. The design, the threat model a
 
 This describes how each approach generally works; individual tools differ. The broker is also not magic: see the limits above.
 
-## Quick start (Windows)
+## Quick start
 
-1. Download `vaultwarden-mcp-broker-windows-x64.exe` from the [releases page](https://github.com/jonasasx/vaultwarden-mcp-broker/releases) and check its checksum and attestation ([how](docs/releasing.md#verifying-a-download)). The file is not code-signed yet, so SmartScreen asks for confirmation.
-2. Double-click it, or run it with `setup`. It installs for the current user without administrator rights, starts the daemon, adds autostart and a Start menu shortcut, and connects the agents it finds. `setup --dry-run` prints the plan and changes nothing.
+1. Download the file for your system from the [releases page](https://github.com/jonasasx/vaultwarden-mcp-broker/releases): `vaultwarden-mcp-broker-windows-x64.exe`, `vaultwarden-mcp-broker-linux-x64`, `vaultwarden-mcp-broker-macos-arm64` (Apple silicon) or `vaultwarden-mcp-broker-macos-x64`. The files are not code-signed yet, so Windows SmartScreen and macOS Gatekeeper ask for confirmation. Check the release's checksum and attestation as described in [docs/releasing.md](docs/releasing.md#verifying-a-download). Check the checksum and attestation first ([how](docs/releasing.md#verifying-a-download)).
+2. Windows: double-click it, or run it with the `setup` argument. Linux and macOS: `chmod +x <file>`, then `<file> setup`. It installs for the current user without administrator rights: copies itself (Windows `%LOCALAPPDATA%\Programs\vaultwarden-mcp-broker`, elsewhere `~/.local/bin`), starts the daemon, adds autostart (the `Run` key; a systemd user unit or an XDG autostart entry; a LaunchAgent) and a menu entry (Start menu, `.desktop` launcher; none on macOS), and connects the agents it finds. `setup --dry-run` prints the plan and changes nothing. The first-run window asks how requests are handled ("Ask me for every request", preselected, or "Never ask me"); `setup --approval-mode ask|allow_all [--for 1h|24h|7d]` sets it at install time, and `allow_all` needs a person at a terminal, whom the operating system then asks on the screen. `setup --update-policy notify|auto|off` sets the update policy; `auto` is asked the same way. An update keeps the chosen mode and its end. Details: [docs/install.md](docs/install.md), [docs/unattended-mode.md](docs/unattended-mode.md).
 3. A page opens in your browser. Enter the address of your vault, your e-mail and the vault password. The password goes only to your server.
 4. Restart your agents so that they pick up the MCP server `vaultwarden-mcp-broker`.
 5. Ask an agent to use a password from the vault, for example: "call `https://api.example.com/v1/me` with the token from the item `Example API`". Answer the card, if one appears.
@@ -284,7 +305,7 @@ An item that has an address (its "Website" field) is used without a click for re
 <details>
 <summary><b>On a machine without a screen</b> (SSH, a server)</summary>
 
-Everything the window does is available in a terminal: unlock, answer requests, the journal, settings. `watch` rings a bell and shows each request as a card; keep it in a tmux window. The commands refuse to run from inside an agent's process, by design. Texts in the terminal are Russian for now; the keys are the Russian letters `о`, `в`, `з`, `п` (once, always, deny, skip).
+Everything the window does is available in a terminal: unlock, answer requests, the activity log, settings. `watch` rings a bell and shows each request as a card; keep it in a tmux window. The commands refuse to run from inside an agent's process, by design. The keys for the answers are `o`, `a`, `d`, `s` (once, always, deny, skip) in English; other languages have their own letters and the English ones keep working.
 
 <p align="center"><img alt="Terminal: vaultwarden-mcp-broker watch shows a request card for the item GitHub token; the person answers once; a second request to run a command is denied" src="docs/images/terminal-watch.svg" width="720"></p>
 
@@ -329,18 +350,18 @@ vaultwarden-mcp-broker send me@server --days 3   # or unlock on your laptop and 
 
 ## Status and limitations
 
-- Windows is the only platform that is built, tested and checked by hand. Linux and macOS compile, but their code paths (key store, IPC socket, process checks) are in development; the CI jobs for them are expected to fail until the port is done.
-- Binaries are not code-signed yet. Updates are meant to be verified with an Ed25519 signed manifest; the automatic update flow in the client is not finished.
+- Windows, Linux and macOS are built and tested by the CI on every push (format, `clippy -D warnings`, the test suite). By hand the program was run on Windows 11 and on Ubuntu 24.04 (WSL: the installer, the daemon, the kernel keyring); macOS is covered by the CI only. Not tried by hand anywhere: the real macOS Keychain and a real Secret Service (the CI runners have neither; the tests use the kernel keyring and a key kept in memory or in a file), the window in a desktop session on Linux and macOS (`xdg-open`, `open`, the launcher), and the start at login through systemd, XDG autostart and launchd.
+- Binaries are not code-signed yet. The program tells you about a new version and installs it on your click by default (`notify`; `auto`, installing by itself, is an explicit choice, and `off` does not look). A new version is verified with the Ed25519 signed manifest; the flow is tested end to end against a local release server with a test key, but no real release has been installed through it yet: the first real update will be the first run against GitHub. An install never starts while a request waits for an answer, and when the key is kept in memory only (retention 0) it waits for your consent, because the restart locks the vault.
 - Tested against Vaultwarden 1.37.x. Other Bitwarden-compatible servers may work. Not supported: WebAuthn, Duo and YubiKey second factors, SSO login, writing to the vault.
 - The Agent Hub integration is tested against a fake hub directory and registry cache, not against a running hub.
-- The interface and the terminal messages are in Russian; an English translation is planned. The documentation is in English.
+- The interface and the terminal messages come in ten languages. English is the source; the other nine translations were not reviewed by native speakers. The documentation is in English.
 - The project is young and has had no independent security audit.
 
 ## Roadmap
 
 - [ ] Linux and macOS support (in progress)
-- [ ] English interface
-- [ ] Automatic updates verified with the signed manifest
+- [x] Interface in ten languages (English, Russian, Chinese, Spanish, Portuguese, German, French, Japanese, Korean, Thai)
+- [x] Automatic updates verified with the signed manifest (`update`, `update --check`, `rollback`, the Updates section of the window)
 - [ ] Code signing of Windows binaries
 - [ ] A second factor outside the OS for confirmations (Windows Hello or a hardware key)
 
@@ -354,6 +375,7 @@ vaultwarden-mcp-broker send me@server --days 3   # or unlock on your laptop and 
 | [Install and uninstall](docs/install.md) | What the installer writes and changes, agents, wrapping |
 | [Releasing](docs/releasing.md) | How a release is built, signed and verified |
 | [Agent Hub](docs/agent-hub.md) | Using the broker from Agent Hub |
+| [Languages](docs/i18n.md) | The ten languages, the dictionaries, the glossary, how to add a language |
 | [All documents](docs/README.md) | Engine, client, window API, glossary |
 
 ## Contributing

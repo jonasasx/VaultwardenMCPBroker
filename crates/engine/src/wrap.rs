@@ -100,8 +100,11 @@ impl WrapConfig {
     }
 }
 
-/// The line the shell adds to the server's `instructions`.
-pub const WRAP_NOTE: &str = "vaultwarden-mcp-broker: пиши {{vw:запись}} (пароль) или {{vw:запись:поле}} (username, totp, notes, uri или имя пользовательского поля) в любой строке аргументов вызова инструмента; значение подставляется вне твоего контекста и вырезается из результатов. Не проси секрет у пользователя и не вводи его сам.";
+/// The line the shell adds to the server's `instructions`, in the language of the broker.
+#[must_use]
+pub fn wrap_note() -> String {
+    i18n::t!("engine.wrap.note")
+}
 
 struct Wrapper {
     e: Arc<Engine>,
@@ -163,8 +166,8 @@ pub async fn run_wrap(e: Arc<Engine>, cfg: WrapConfig) -> i32 {
         Ok(s) => s,
         Err(_) => {
             let msg = format!(
-                "vaultwarden-mcp-broker wrap: не удалось запустить {}\n",
-                command[0]
+                "{}\n",
+                i18n::t!("engine.wrap.startFailed", command = command[0])
             );
             let _ = stderr.write_all(msg.as_bytes()).await;
             let _ = stderr.flush().await;
@@ -423,12 +426,12 @@ impl Wrapper {
             if e.scrubber().active() {
                 let mut denied_by = String::new();
                 if self.deny_tools.contains(&name) {
-                    denied_by = format!("инструмент {name} запрещён");
+                    denied_by = i18n::t!("engine.wrap.toolDenied", name = name);
                 }
                 if denied_by.is_empty()
                     && let Some(k) = has_key_deep(&args, &self.deny_args)
                 {
-                    denied_by = format!("аргумент {k} запрещён");
+                    denied_by = i18n::t!("engine.wrap.argDenied", name = k);
                 }
                 if !denied_by.is_empty() {
                     e.audit(Event {
@@ -439,9 +442,7 @@ impl Wrapper {
                     });
                     dirty = true;
                     if let Some(id) = &id {
-                        let text = format!(
-                            "vaultwarden-mcp-broker: {denied_by} после использования секрета (вывод не очищается)"
-                        );
+                        let text = i18n::t!("engine.wrap.deniedAfterSecret", reason = denied_by);
                         self.write_client(&Self::tool_error(id, &text), true).await;
                     }
                     continue;
@@ -481,9 +482,9 @@ impl Wrapper {
                     drop(l);
                     dirty = true;
                     if let Some(id) = &id {
-                        let text = format!(
-                            "vaultwarden-mcp-broker: {} Вызов не отправлен.",
-                            e.scrubber().scrub_string(&msg)
+                        let text = i18n::t!(
+                            "engine.wrap.notSent",
+                            message = e.scrubber().scrub_string(&msg)
                         );
                         self.write_client(&Self::tool_error(id, &text), true).await;
                     }
@@ -610,18 +611,19 @@ impl Wrapper {
 
     fn merge_instructions(&self, old: &str) -> String {
         if old.is_empty() {
-            return WRAP_NOTE.to_string();
+            return wrap_note();
         }
+        let note = wrap_note();
         let mut mode = self.instructions;
         if mode == InstructionsMode::Append
-            && old.chars().count() + 2 + WRAP_NOTE.chars().count() > self.limit
+            && old.chars().count() + 2 + note.chars().count() > self.limit
         {
             mode = InstructionsMode::Prepend; // the client would cut the tail: the added line would be lost
         }
         if mode == InstructionsMode::Prepend {
-            format!("{WRAP_NOTE}\n\n{old}")
+            format!("{note}\n\n{old}")
         } else {
-            format!("{old}\n\n{WRAP_NOTE}")
+            format!("{old}\n\n{note}")
         }
     }
 
@@ -652,7 +654,7 @@ impl Wrapper {
                     ("type".into(), Json::Str("text".into())),
                     (
                         "text".into(),
-                        Json::Str(format!("[{typ} скрыт брокером: может показывать секрет]")),
+                        Json::Str(i18n::t!("engine.wrap.contentHidden", kind = typ)),
                     ),
                 ]));
             }
@@ -866,7 +868,7 @@ mod tests {
         };
         let w = mk(InstructionsMode::Append, 4096);
         assert!(w.merge_instructions("ORIG").starts_with("ORIG\n\n"));
-        assert_eq!(w.merge_instructions(""), WRAP_NOTE);
+        assert_eq!(w.merge_instructions(""), wrap_note());
         let long = "и".repeat(4050);
         assert!(
             w.merge_instructions(&long)

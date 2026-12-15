@@ -79,7 +79,7 @@ impl SessionStore {
         plain.extend_from_slice(&exp.to_le_bytes());
         plain.extend_from_slice(&unix_secs(unlocked_at).to_le_bytes());
         plain.extend_from_slice(json);
-        let blob = self.protector.protect(&plain)?;
+        let blob = self.protector.protect_until(&plain, expires_at)?;
         let len = u32::try_from(blob.len()).map_err(|_| io::Error::other("blob too large"))?;
         let mut file = Vec::with_capacity(blob.len() + 17);
         file.extend_from_slice(MAGIC);
@@ -114,8 +114,15 @@ impl SessionStore {
         let Some((exp, blob)) = parsed else {
             return Err(self.tampered());
         };
-        let Ok(plain) = self.protector.unprotect(blob) else {
-            return Err(self.tampered());
+        let plain = match self.protector.unprotect(blob) {
+            Ok(p) => p,
+            // the key is gone (a restart with a store that lives in memory, a logout that emptied the kernel
+            // keyring, the end of its period): not a forgery, there is just nothing to restore
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                self.wipe();
+                return Err(LoadError::Missing);
+            }
+            Err(_) => return Err(self.tampered()),
         };
         if plain.len() < 20 || &plain[..4] != INNER || plain[4..12] != exp.to_le_bytes() {
             return Err(self.tampered());

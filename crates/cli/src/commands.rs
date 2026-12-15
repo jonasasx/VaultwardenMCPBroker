@@ -13,8 +13,13 @@ use crate::text::{
     Style, card, event_line, field, human_span, human_time, para, parse_since, styled,
 };
 use crate::{
-    EXIT_FAIL, EXIT_OK, EXIT_USAGE, Fail, Line, Term, call, confirm, report, require_terminal,
+    EXIT_FAIL, EXIT_OK, EXIT_USAGE, Fail, Line, Term, call, call_verified, confirm, report,
+    require_terminal,
 };
+
+/// How long a command waits for the person to answer the question of the operating system (the daemon gives up at
+/// 75 seconds).
+pub const VERIFY_WAIT: Duration = Duration::from_secs(100);
 
 fn s_of<'a>(v: &'a Value, k: &str) -> &'a str {
     v.get(k).and_then(Value::as_str).unwrap_or("")
@@ -24,20 +29,24 @@ fn b_of(v: &Value, k: &str) -> bool {
     v.get(k).and_then(Value::as_bool).unwrap_or(false)
 }
 
-/// Why the vault is locked, in words.
-fn lock_reason(r: &str) -> &'static str {
+/// Why the vault is locked, in words; `None` for a reason this version does not know.
+fn lock_reason(r: &str) -> Option<String> {
     match r {
-        "manual" => " (заблокировано вручную)",
-        "expired" => " (срок хранения ключа истёк)",
-        "auth_failed" => " (сервер отклонил сохранённый ключ)",
-        "idle" => " (автоблокировка по бездействию)",
-        "tampered" => " (сохранённый ключ повреждён)",
-        "server_unreachable" => " (сервер недоступен, брокер повторяет попытку)",
-        _ => "",
+        "manual" | "expired" | "auth_failed" | "idle" | "tampered" | "server_unreachable" => Some(
+            i18n::translate(i18n::language(), &format!("cli.lockReason.{r}"), &[]),
+        ),
+        _ => None,
     }
 }
 
 // ---------------------------------------------------------------- status
+
+/// Where the user finds the shortcut of the program.
+#[cfg(windows)]
+const SHORTCUT_KEY: &str = "cli.status.shortcutWindows";
+/// Where the user finds the shortcut of the program.
+#[cfg(not(windows))]
+const SHORTCUT_KEY: &str = "cli.status.shortcutOther";
 
 /// `vaultwarden-mcp-broker status`.
 pub async fn status(client: &Arc<DaemonClient>, term: &mut dyn Term) -> i32 {
@@ -49,103 +58,168 @@ pub async fn status(client: &Arc<DaemonClient>, term: &mut dyn Term) -> i32 {
     };
     let mut o = String::new();
     o.push_str(&format!(
-        "Брокер: запущен, версия {}\n",
-        s_of(&s, "version")
+        "{}\n",
+        i18n::t!("cli.status.running", version = s_of(&s, "version"))
     ));
     if s_of(&s, "state") == "unlocked" {
         match s.get("expires_at").and_then(Value::as_str) {
             Some(t) => {
-                o.push_str(&format!("Хранилище: разблокировано до {}\n", human_time(t)));
+                o.push_str(&format!(
+                    "{}\n",
+                    i18n::t!("cli.status.unlockedUntil", time = human_time(t))
+                ));
                 if let Some(left) = daemon::clock::parse_rfc3339(t)
                     .and_then(|e| e.duration_since(SystemTime::now()).ok())
                 {
-                    o.push_str(&format!("Ключ ещё действует: {}\n", human_span(left)));
+                    o.push_str(&format!(
+                        "{}\n",
+                        i18n::t!("cli.status.keyLeft", span = human_span(left))
+                    ));
                 }
             }
-            None => o.push_str("Хранилище: разблокировано до перезапуска брокера\n"),
+            None => o.push_str(&format!(
+                "{}\n",
+                i18n::t!("cli.status.unlockedUntilRestart")
+            )),
         }
     } else {
+        let reason = lock_reason(s.get("lock_reason").and_then(Value::as_str).unwrap_or(""));
         o.push_str(&format!(
-            "Хранилище: заблокировано{}\n",
-            lock_reason(s.get("lock_reason").and_then(Value::as_str).unwrap_or(""))
+            "{}\n",
+            match reason {
+                Some(reason) => i18n::t!("cli.status.lockedWithReason", reason = reason),
+                None => i18n::t!("cli.status.locked"),
+            }
         ));
         if s_of(&s, "state") == "locked" {
-            o.push_str("Чтобы разблокировать: vaultwarden-mcp-broker unlock\n");
+            o.push_str(&format!("{}\n", i18n::t!("cli.status.howToUnlock")));
         }
+    }
+    // the key of the saved session lives in the memory of the daemon: a restart of the daemon loses it
+    if s.get("key_store")
+        .and_then(|k| k.get("survives_restart"))
+        .and_then(Value::as_bool)
+        == Some(false)
+    {
+        o.push_str(&format!("{}\n", i18n::t!("cli.status.noKeyStore")));
     }
     if !s_of(&s, "server").is_empty() {
         o.push_str(&format!(
-            "Сервер: {}, почта: {}\n",
-            s_of(&s, "server"),
-            s_of(&s, "email")
+            "{}\n",
+            i18n::t!(
+                "cli.status.server",
+                server = s_of(&s, "server"),
+                email = s_of(&s, "email")
+            )
         ));
     }
     let n = s
         .get("pending_approvals")
         .and_then(Value::as_u64)
         .unwrap_or(0);
-    o.push_str(&format!("Ожидают подтверждения: {n}\n"));
+    o.push_str(&format!("{}\n", i18n::t!("cli.status.pending", count = n)));
     let mode = s.get("mode").cloned().unwrap_or(Value::Null);
     let headless = b_of(&mode, "headless");
+    let mode_key = if headless {
+        "cli.status.modeHeadless"
+    } else {
+        "cli.status.modeScreen"
+    };
     o.push_str(&format!(
-        "Режим: {} (настройка headless: {})\n",
-        if headless {
-            "без экрана"
-        } else {
-            "с экраном"
-        },
-        s_of(&mode, "setting")
+        "{}\n",
+        i18n::translate(
+            i18n::language(),
+            mode_key,
+            &[("setting", s_of(&mode, "setting").to_string())]
+        )
     ));
     // the daemon runs in a session other than the one of the user at the console: it opens nothing by itself
     if !headless && mode.get("shows_ui").and_then(Value::as_bool) == Some(false) {
-        o.push_str(
-            "Брокер работает не в сессии пользователя за экраном: окно и уведомления сам не показывает. Откройте окно ярлыком «Vaultwarden MCP Broker» в меню «Пуск»\n",
-        );
+        let hint = i18n::translate(i18n::language(), SHORTCUT_KEY, &[]);
+        o.push_str(&format!(
+            "{}\n",
+            i18n::t!("cli.status.notUserSession", hint = hint)
+        ));
+    }
+    // how the person is asked before the sign-in leaves or the protection is weakened
+    if let Some(v) = s
+        .get("verification")
+        .and_then(|v| v.get("mode"))
+        .and_then(Value::as_str)
+    {
+        let key = match v {
+            "system" => "cli.status.verifySystem",
+            "challenge" => "cli.status.verifyChallenge",
+            "off" => "cli.status.verifyOff",
+            _ => "cli.status.verifyUnavailable",
+        };
+        o.push_str(&format!(
+            "{}\n",
+            i18n::translate(i18n::language(), key, &[])
+        ));
     }
     let win = s.get("windows").cloned().unwrap_or(Value::Null);
     o.push_str(&format!(
-        "Окно в браузере: {}\n",
+        "{}\n",
         if b_of(&win, "browser_open") {
-            "открыто"
+            i18n::t!("cli.status.windowOpen")
         } else {
-            "не открыто"
+            i18n::t!("cli.status.windowClosed")
         }
     ));
     o.push_str(&format!(
-        "Терминал с `vaultwarden-mcp-broker watch`: {}\n",
+        "{}\n",
         if b_of(&win, "terminals_watching") {
-            "следит за запросами"
+            i18n::t!("cli.status.watching")
         } else {
-            "никто не следит"
+            i18n::t!("cli.status.notWatching")
         }
     ));
     o.push_str(&format!(
-        "Подключённых агентов: {}\n",
-        s.get("clients").and_then(Value::as_u64).unwrap_or(0)
+        "{}\n",
+        i18n::t!(
+            "cli.status.agents",
+            count = s.get("clients").and_then(Value::as_u64).unwrap_or(0)
+        )
     ));
-    let prot = s.get("protection").cloned().unwrap_or(Value::Null);
-    if !b_of(&prot, "ask_on_first_use") || !b_of(&prot, "bind_host") {
-        o.push_str(&styled("Защита ослаблена:", w, |l| {
+    let approval = s.get("approval").cloned().unwrap_or(Value::Null);
+    if s_of(&approval, "mode") == "allow_all" {
+        o.push_str(&styled(&i18n::t!("cli.status.unattendedOn"), w, |l| {
             st.alarm(l)
         }));
+        o.push_str(&match approval.get("until").and_then(Value::as_str) {
+            Some(t) => format!(
+                "{}\n",
+                i18n::t!("cli.status.unattendedUntil", time = human_time(t))
+            ),
+            None => format!("{}\n", i18n::t!("cli.status.unattendedForever")),
+        });
+    }
+    let prot = s.get("protection").cloned().unwrap_or(Value::Null);
+    if !b_of(&prot, "ask_on_first_use") || !b_of(&prot, "bind_host") {
+        o.push_str(&styled(
+            &i18n::t!("cli.status.protectionWeakened"),
+            w,
+            |l| st.alarm(l),
+        ));
         if !b_of(&prot, "ask_on_first_use") {
-            o.push_str("  подтверждения отключены\n");
+            o.push_str(&format!("{}\n", i18n::t!("cli.status.confirmationsOff")));
         }
         if !b_of(&prot, "bind_host") {
-            o.push_str("  привязка к адресу отключена\n");
+            o.push_str(&format!("{}\n", i18n::t!("cli.status.bindHostOff")));
         }
     }
     if let Some(t) = s.get("tamper_notice").and_then(Value::as_str) {
-        o.push_str(&styled(&format!("Внимание: {t}"), w, |l| {
-            st.alarm(l)
-        }));
+        o.push_str(&styled(
+            &i18n::t!("cli.status.attention", text = t),
+            w,
+            |l| st.alarm(l),
+        ));
     }
     if headless && n > 0 && !b_of(&win, "terminals_watching") {
-        o.push_str(&styled(
-            "Запросы ждут ответа: запустите `vaultwarden-mcp-broker watch`.",
-            w,
-            |l| st.warn(l),
-        ));
+        o.push_str(&styled(&i18n::t!("cli.status.requestsWaiting"), w, |l| {
+            st.warn(l)
+        }));
     }
     term.out(&o);
     EXIT_OK
@@ -166,15 +240,15 @@ pub async fn approvals(client: &Arc<DaemonClient>, term: &mut dyn Term) -> i32 {
         .cloned()
         .unwrap_or_default();
     if list.is_empty() {
-        term.out(&para("Запросов, которые ждут ответа, нет.", w));
+        term.out(&para(&i18n::t!("cli.approvals.none"), w));
         return EXIT_OK;
     }
     let st = Style::new(term.color());
     for p in &list {
         term.out(&card(p, w, st));
         term.out(&format!(
-            "Ответить: vaultwarden-mcp-broker approve {} once|always|deny\n\n",
-            s_of(p, "id")
+            "{}\n\n",
+            i18n::t!("cli.approvals.answerHint", id = s_of(p, "id"))
         ));
     }
     EXIT_OK
@@ -193,31 +267,28 @@ pub async fn approve(
         "always" => "allow_always",
         "deny" => "deny",
         _ => {
-            term.err(&para(
-                "Ответ: once (один раз), always (всегда) или deny (запретить).",
-                w,
-            ));
+            term.err(&para(&i18n::t!("cli.approve.invalidDecision"), w));
             return EXIT_USAGE;
         }
     };
     if let Err(f) = require_terminal(term) {
         return report(term, &f);
     }
-    match call(
-        client,
-        term,
-        "cli_approve",
-        json!({"id": id, "decision": d}),
-    )
-    .await
-    {
+    let params = json!({"id": id, "decision": d});
+    let res = if d == "deny" {
+        call(client, term, "cli_approve", params).await
+    } else {
+        // the operating system asks the person before an agent is let in (where the machine can ask)
+        call_verified(client, term, "cli_approve", params, VERIFY_WAIT).await
+    };
+    match res {
         Ok(_) => {
             let said = match d {
-                "allow_once" => "разрешено один раз",
-                "allow_always" => "разрешено всегда",
-                _ => "запрещено",
+                "allow_once" => i18n::t!("cli.approve.resultOnce"),
+                "allow_always" => i18n::t!("cli.approve.resultAlways"),
+                _ => i18n::t!("cli.approve.resultDeny"),
             };
-            term.out(&format!("Готово: {said}.\n"));
+            term.out(&format!("{said}\n"));
             EXIT_OK
         }
         Err(Fail::Refused {
@@ -294,7 +365,7 @@ pub async fn log(client: &Arc<DaemonClient>, term: &mut dyn Term, opts: &LogOpts
     let mut seen: HashSet<String> = HashSet::new();
     let mut last_t = since.clone();
     if events.is_empty() && !opts.follow {
-        term.out(&para("Записей в журнале за этот период нет.", w));
+        term.out(&para(&i18n::t!("cli.log.noEvents"), w));
     }
     for e in &events {
         if !term.out(&format!("{}\n", event_line(e))) {
@@ -385,25 +456,22 @@ pub async fn decisions(client: &Arc<DaemonClient>, term: &mut dyn Term, cmd: &De
                 .cloned()
                 .unwrap_or_default();
             if list.is_empty() {
-                term.out(&para("Решений «Разрешать всегда» нет.", w));
+                term.out(&para(&i18n::t!("cli.decisions.none"), w));
                 return EXIT_OK;
             }
-            term.out(&para(
-                "Решения «Разрешать всегда» (отозвать: vaultwarden-mcp-broker decisions revoke <номер>):",
-                w,
-            ));
+            term.out(&para(&i18n::t!("cli.decisions.header"), w));
             for d in list {
                 term.out(&format!(
                     "{}  {}",
                     s_of(&d, "id"),
                     field(
-                        "агент",
-                        &format!(
-                            "{}, запись «{}», область {}, с {}",
-                            s_of(&d, "client"),
-                            s_of(&d, "item"),
-                            s_of(&d, "scope"),
-                            human_time(s_of(&d, "created"))
+                        &i18n::t!("cli.decisions.agentLabel"),
+                        &i18n::t!(
+                            "cli.decisions.row",
+                            client = s_of(&d, "client"),
+                            item = s_of(&d, "item"),
+                            scope = s_of(&d, "scope"),
+                            time = human_time(s_of(&d, "created"))
                         ),
                         w.saturating_sub(14)
                     )
@@ -417,7 +485,7 @@ pub async fn decisions(client: &Arc<DaemonClient>, term: &mut dyn Term, cmd: &De
             }
             match call(client, term, "cli_decision_revoke", json!({"id": id})).await {
                 Ok(_) => {
-                    term.out("Решение отозвано: следующий вызов агента спросит снова.\n");
+                    term.out(&format!("{}\n", i18n::t!("cli.decisions.revoked")));
                     EXIT_OK
                 }
                 Err(f) => report(term, &f),
@@ -435,22 +503,25 @@ pub async fn decisions(client: &Arc<DaemonClient>, term: &mut dyn Term, cmd: &De
                 Err(f) => return report(term, &f),
             };
             if n == 0 {
-                term.out(&para("Решений «Разрешать всегда» нет.", w));
+                term.out(&para(&i18n::t!("cli.decisions.none"), w));
                 return EXIT_OK;
             }
             if !confirm(
                 term,
-                &format!("Отозвать все решения «Разрешать всегда» ({n})?"),
+                &i18n::t!("cli.decisions.confirmAll", count = n),
                 false,
             ) {
-                term.out("Ничего не изменено.\n");
+                term.out(&format!("{}\n", i18n::t!("cli.decisions.unchanged")));
                 return EXIT_FAIL;
             }
             match call(client, term, "cli_decision_revoke", json!({"all": true})).await {
                 Ok(r) => {
                     term.out(&format!(
-                        "Отозвано решений: {}.\n",
-                        r.get("revoked").and_then(Value::as_u64).unwrap_or(0)
+                        "{}\n",
+                        i18n::t!(
+                            "cli.decisions.revokedCount",
+                            count = r.get("revoked").and_then(Value::as_u64).unwrap_or(0)
+                        )
                     ));
                     EXIT_OK
                 }
@@ -462,46 +533,52 @@ pub async fn decisions(client: &Arc<DaemonClient>, term: &mut dyn Term, cmd: &De
 
 // ---------------------------------------------------------------- settings
 
-fn setting_rows(v: &Value) -> Vec<(&'static str, String, &'static str)> {
+fn setting_rows(v: &Value) -> Vec<(&'static str, String, String)> {
     let s = v.get("settings").cloned().unwrap_or(Value::Null);
     let onoff = |k: &str| if b_of(&s, k) { "true" } else { "false" }.to_string();
+    let num = |k: &str| s.get(k).and_then(Value::as_u64).unwrap_or(0).to_string();
+    let desc = |k: &str| {
+        let args = [("languages", crate::text::language_ids())];
+        i18n::translate(i18n::language(), &format!("cli.settings.desc.{k}"), &args)
+    };
     vec![
-        ("server", s_of(&s, "server").to_string(), "адрес хранилища"),
-        (
-            "email",
-            s_of(&s, "email").to_string(),
-            "почта учётной записи",
-        ),
+        ("server", s_of(&s, "server").to_string(), desc("server")),
+        ("email", s_of(&s, "email").to_string(), desc("email")),
         (
             "retention_days",
-            s.get("retention_days")
-                .and_then(Value::as_u64)
-                .unwrap_or(0)
-                .to_string(),
-            "срок хранения пароля по умолчанию, дней (0: до перезапуска брокера)",
+            num("retention_days"),
+            desc("retention_days"),
         ),
         (
             "ask_on_first_use",
             onoff("ask_on_first_use"),
-            "спрашивать при первом использовании",
+            desc("ask_on_first_use"),
         ),
-        (
-            "bind_host",
-            onoff("bind_host"),
-            "пароль уходит только на адрес из записи",
-        ),
+        ("bind_host", onoff("bind_host"), desc("bind_host")),
         (
             "idle_lock_minutes",
-            s.get("idle_lock_minutes")
-                .and_then(Value::as_u64)
-                .unwrap_or(0)
-                .to_string(),
-            "автоблокировка через N минут без использования (0: выключена)",
+            num("idle_lock_minutes"),
+            desc("idle_lock_minutes"),
+        ),
+        (
+            "approval_mode",
+            s_of(&s, "approval_mode").to_string(),
+            desc("approval_mode"),
         ),
         (
             "headless",
             s_of(&s, "headless").to_string(),
-            "машина без экрана: auto, true или false",
+            desc("headless"),
+        ),
+        (
+            "update_policy",
+            s_of(&s, "update_policy").to_string(),
+            desc("update_policy"),
+        ),
+        (
+            "language",
+            s_of(&s, "language").to_string(),
+            desc("language"),
         ),
     ]
 }
@@ -513,6 +590,19 @@ pub enum SettingsCmd {
     Get(Option<String>),
     /// Changes one.
     Set(String, String),
+    /// Changes one that takes a duration (`approval_mode allow_all --for 1h`).
+    SetFor(String, String, String),
+}
+
+impl SettingsCmd {
+    /// The key, the value and the duration of a `set`.
+    fn set_parts(&self) -> Option<(&str, &str, Option<&str>)> {
+        match self {
+            SettingsCmd::Get(_) => None,
+            SettingsCmd::Set(k, v) => Some((k, v, None)),
+            SettingsCmd::SetFor(k, v, d) => Some((k, v, Some(d))),
+        }
+    }
 }
 
 /// `vaultwarden-mcp-broker settings [get [<key>]|set <key> <value>]`.
@@ -533,7 +623,7 @@ pub async fn settings(client: &Arc<DaemonClient>, term: &mut dyn Term, cmd: &Set
                         EXIT_OK
                     }
                     None => {
-                        term.err(&para("Такой настройки нет.", w));
+                        term.err(&para(&i18n::t!("cli.settings.notFound"), w));
                         EXIT_USAGE
                     }
                 };
@@ -546,22 +636,54 @@ pub async fn settings(client: &Arc<DaemonClient>, term: &mut dyn Term, cmd: &Set
                 ));
             }
             if b_of(&r, "headless_now") {
-                term.out("Сейчас машина работает без экрана.\n");
+                term.out(&format!("{}\n", i18n::t!("cli.settings.headlessNow")));
+            }
+            if let Some(t) = r
+                .get("approval")
+                .and_then(|a| a.get("until"))
+                .and_then(Value::as_str)
+            {
+                term.out(&styled(
+                    &i18n::t!("cli.settings.allowAllUntil", time = human_time(t)),
+                    w,
+                    |l| st.alarm(l),
+                ));
             }
             EXIT_OK
         }
-        SettingsCmd::Set(key, value) => {
+        SettingsCmd::Set(..) | SettingsCmd::SetFor(..) => {
+            let Some((key, value, duration)) = cmd.set_parts() else {
+                return EXIT_USAGE;
+            };
             if let Err(f) = require_terminal(term) {
                 return report(term, &f);
             }
             let mut params = json!({"key": key, "value": value});
-            let mut phrase_sent = false;
+            if let (Some(d), Some(o)) = (duration, params.as_object_mut()) {
+                o.insert("for".into(), json!(d));
+            }
             loop {
-                match call(client, term, "cli_settings_set", params.clone()).await {
+                // a change that weakens the protection is asked of the person by the operating system (on the
+                // screen of this computer); the first answers only tell what it costs
+                let confirmed = params.get("confirm_risk").is_some();
+                let res = if confirmed {
+                    call_verified(
+                        client,
+                        term,
+                        "cli_settings_set",
+                        params.clone(),
+                        VERIFY_WAIT,
+                    )
+                    .await
+                } else {
+                    call(client, term, "cli_settings_set", params.clone()).await
+                };
+                match res {
                     Ok(_) => {
                         term.out(&format!(
-                            "{}\n",
-                            st.good(&format!("Настройка {key} изменена."))
+                            "{}
+",
+                            st.good(&i18n::t!("cli.settings.changed", key = key))
                         ));
                         return EXIT_OK;
                     }
@@ -569,35 +691,26 @@ pub async fn settings(client: &Arc<DaemonClient>, term: &mut dyn Term, cmd: &Set
                         code: c,
                         message,
                         data,
-                    }) if c == code::CONFIRMATION_REQUIRED || c == code::INVALID_CONFIRM_PHRASE => {
-                        if c == code::INVALID_CONFIRM_PHRASE || phrase_sent {
-                            term.err(&styled(&message, w, |l| st.alarm(l)));
-                            return EXIT_FAIL;
-                        }
+                    }) if c == code::CONFIRMATION_REQUIRED => {
                         match data.get("kind").and_then(Value::as_str) {
-                            Some("phrase") => {
-                                let phrase =
-                                    data.get("phrase").and_then(Value::as_str).unwrap_or("");
+                            Some("risk") if !confirmed => {
                                 let risk = data.get("risk").and_then(Value::as_str).unwrap_or("");
-                                term.out(&styled("Защита будет ослаблена.", w, |l| st.alarm(l)));
-                                term.out(&para(risk, w));
-                                term.out(&para(
-                                    &format!("Чтобы подтвердить, введите фразу: {phrase}"),
+                                term.out(&styled(
+                                    &i18n::t!("cli.settings.protectionWeakened"),
                                     w,
+                                    |l| st.alarm(l),
                                 ));
-                                term.out("> ");
-                                let typed = match term.read_line(None) {
-                                    Line::Text(t) => t,
-                                    _ => return EXIT_FAIL,
-                                };
-                                if let Some(o) = params.as_object_mut() {
-                                    o.insert("confirm_phrase".into(), json!(typed));
+                                term.out(&para(risk, w));
+                                if !confirm(term, &i18n::t!("cli.settings.weakenQuestion"), false) {
+                                    return EXIT_FAIL;
                                 }
-                                phrase_sent = true;
+                                if let Some(o) = params.as_object_mut() {
+                                    o.insert("confirm_risk".into(), json!(true));
+                                }
                             }
                             Some("server_change") => {
                                 term.out(&styled(&message, w, |l| st.warn(l)));
-                                if !confirm(term, "Сменить адрес?", false) {
+                                if !confirm(term, &i18n::t!("cli.settings.changeServer"), false) {
                                     return EXIT_FAIL;
                                 }
                                 if let Some(o) = params.as_object_mut() {
@@ -625,4 +738,226 @@ pub async fn settings(client: &Arc<DaemonClient>, term: &mut dyn Term, cmd: &Set
             }
         }
     }
+}
+
+// ---------------------------------------------------------------- install-time settings
+
+/// The person's answer to the question of the operating system, for a command that runs without a daemon (the
+/// installer): the same service as in the daemon, asked from this process. A code that a dialog shows is typed here.
+/// `Ok` or the exit code to return.
+async fn verify_here(
+    term: &mut dyn Term,
+    verifier: &daemon::verify::Verifier,
+    purpose: daemon::verify::Purpose,
+    detail: &str,
+) -> Result<(), i32> {
+    use daemon::verify::{Denied, Proof, reason_text};
+    let w = term.width();
+    let reason = reason_text(purpose, detail);
+    if verifier.state() == "system" {
+        term.out(&format!("{}\n", i18n::t!("cli.verify.system")));
+    }
+    let mut proof: Option<Proof> = None;
+    for _ in 0..4 {
+        match verifier
+            .require(purpose, &reason, proof.as_ref(), "installer")
+            .await
+        {
+            Ok(()) => return Ok(()),
+            Err(d @ (Denied::Required { .. } | Denied::WrongCode { .. })) => {
+                let (Denied::Required { id } | Denied::WrongCode { id, .. }) = &d else {
+                    return Err(EXIT_FAIL);
+                };
+                if matches!(d, Denied::WrongCode { .. }) {
+                    term.err(&para(&d.text(), w));
+                }
+                term.out(&format!("{}\n> ", i18n::t!("cli.verify.typeCode")));
+                let Line::Text(code) = term.read_line(None) else {
+                    return Err(EXIT_FAIL);
+                };
+                proof = Some(Proof {
+                    id: id.clone(),
+                    code,
+                });
+            }
+            Err(d) => {
+                term.err(&para(&d.text(), w));
+                return Err(EXIT_FAIL);
+            }
+        }
+    }
+    Err(EXIT_FAIL)
+}
+
+/// What a command that weakens the protection at install time does before it writes: it needs a terminal and a
+/// process that no agent is seen above (hints), then shows what is taken away and asks, then the operating system
+/// asks the person on the screen (the authority). `Ok` to go on, or the exit code.
+async fn confirm_weakening(
+    term: &mut dyn Term,
+    chain: &[daemon::sys::ProcInfo],
+    skip_agent_check: bool,
+    verifier: &daemon::verify::Verifier,
+    weakening: daemon::settings::Weakening,
+) -> Result<(), i32> {
+    let st = Style::new(term.color());
+    let w = term.width();
+    let agent = daemon::ipc_server::window_open_allowed(chain).is_err();
+    if require_terminal(term).is_err() || (agent && !skip_agent_check) {
+        return Err(report(term, &Fail::Human));
+    }
+    term.out(&styled(
+        &i18n::t!("cli.settings.protectionWeakened"),
+        w,
+        |l| st.alarm(l),
+    ));
+    term.out(&para(&daemon::cli_api::weakening_risk(weakening), w));
+    if !confirm(term, &i18n::t!("cli.settings.weakenQuestion"), false) {
+        return Err(EXIT_FAIL);
+    }
+    verify_here(
+        term,
+        verifier,
+        daemon::verify::Purpose::Settings,
+        &daemon::verify::weakening_detail(&[weakening], &daemon::settings::Settings::default()),
+    )
+    .await
+}
+
+/// `update --from <file> --sha256 <hash>`: a hash that the caller typed says nothing about who made the file, so the
+/// operating system asks the person on the screen before the program is replaced. A file whose hash a manifest signed
+/// with the release key lists needs none. `Ok` to go on, or the exit code.
+pub async fn confirm_program_change(
+    term: &mut dyn Term,
+    verifier: &daemon::verify::Verifier,
+) -> Result<(), i32> {
+    verify_here(term, verifier, daemon::verify::Purpose::Program, "").await
+}
+
+fn offline_result(
+    term: &mut dyn Term,
+    r: Result<(), daemon::daemon::OfflineError>,
+) -> Result<(), i32> {
+    let w = term.width();
+    match r {
+        Ok(()) => Ok(()),
+        Err(daemon::daemon::OfflineError::Running) => {
+            term.err(&para(&i18n::t!("cli.setup.daemonRunning"), w));
+            Err(EXIT_FAIL)
+        }
+        Err(daemon::daemon::OfflineError::Io(e)) => {
+            term.err(&para(
+                &format!("{}: {e}", i18n::t!("daemon.msg.saveFailed")),
+                w,
+            ));
+            Err(EXIT_FAIL)
+        }
+    }
+}
+
+/// `setup --approval-mode ask|allow_all [--for 1h|24h|7d]`: sets the mode in the data of a program that is not running
+/// yet. Turning the unattended mode on is a weakening of the protection and follows the rules of `settings set`: a
+/// terminal, no recognised agent among the parents of the process (`chain`; `skip_agent_check` is the debug switch of
+/// the tests), a question that names the risk, and the verification of the person by the operating system
+/// (`verifier`; docs/user-verification.md). `ask` needs none of that.
+#[allow(clippy::too_many_arguments)]
+pub async fn install_approval_mode(
+    term: &mut dyn Term,
+    chain: &[daemon::sys::ProcInfo],
+    skip_agent_check: bool,
+    verifier: &daemon::verify::Verifier,
+    paths: &daemon::Paths,
+    policy_file: &std::path::Path,
+    mode_text: &str,
+    for_text: &str,
+) -> i32 {
+    use daemon::settings::{ApprovalMode, Weakening, parse_allow_all_for};
+    let st = Style::new(term.color());
+    let w = term.width();
+    let Some(mode) = ApprovalMode::parse(mode_text) else {
+        term.err(&para(&i18n::t!("daemon.cli.approvalModeValues"), w));
+        return EXIT_USAGE;
+    };
+    let Ok(duration) = parse_allow_all_for(for_text) else {
+        term.err(&para(&i18n::t!("daemon.cli.allowAllForValues"), w));
+        return EXIT_USAGE;
+    };
+    if mode == ApprovalMode::AllowAll
+        && let Err(code) = confirm_weakening(
+            term,
+            chain,
+            skip_agent_check,
+            verifier,
+            Weakening::Unattended,
+        )
+        .await
+    {
+        return code;
+    }
+    let clock = daemon::clock::SystemClock;
+    let r = daemon::daemon::set_approval_mode_offline(paths, policy_file, &clock, mode, duration);
+    if let Err(code) = offline_result(term, r) {
+        return code;
+    }
+    match mode {
+        ApprovalMode::Ask => {
+            term.out(&format!("{}\n", i18n::t!("cli.setup.approvalAsk")));
+        }
+        ApprovalMode::AllowAll => {
+            term.out(&styled(&i18n::t!("cli.status.unattendedOn"), w, |l| {
+                st.alarm(l)
+            }));
+            term.out(&match duration {
+                Some(d) => format!(
+                    "{}\n",
+                    i18n::t!(
+                        "cli.status.unattendedUntil",
+                        time = human_time(&rfc3339(SystemTime::now() + d))
+                    )
+                ),
+                None => format!("{}\n", i18n::t!("cli.status.unattendedForever")),
+            });
+        }
+    }
+    EXIT_OK
+}
+
+/// `setup --update-policy auto|notify|off`: sets the policy in the data of a program that is not running yet.
+/// `auto` lets the program install new versions by itself, so it is a weakening and goes through the same steps as
+/// the unattended mode; `notify` and `off` need none.
+pub async fn install_update_policy(
+    term: &mut dyn Term,
+    chain: &[daemon::sys::ProcInfo],
+    skip_agent_check: bool,
+    verifier: &daemon::verify::Verifier,
+    paths: &daemon::Paths,
+    policy_file: &std::path::Path,
+    policy_text: &str,
+) -> i32 {
+    use daemon::settings::{UpdatePolicy, Weakening};
+    let w = term.width();
+    let Some(policy) = UpdatePolicy::parse(policy_text) else {
+        term.err(&para(&i18n::t!("daemon.cli.updatePolicyValues"), w));
+        return EXIT_USAGE;
+    };
+    if policy == UpdatePolicy::Auto
+        && let Err(code) = confirm_weakening(
+            term,
+            chain,
+            skip_agent_check,
+            verifier,
+            Weakening::AutoUpdate,
+        )
+        .await
+    {
+        return code;
+    }
+    let r = daemon::daemon::set_update_policy_offline(paths, policy_file, policy);
+    if let Err(code) = offline_result(term, r) {
+        return code;
+    }
+    term.out(&format!(
+        "{}\n",
+        i18n::t!("cli.setup.updatePolicySet", policy = policy.as_str())
+    ));
+    EXIT_OK
 }

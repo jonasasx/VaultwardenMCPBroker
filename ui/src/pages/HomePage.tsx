@@ -6,6 +6,7 @@ import { EmptyState, ErrorState, Notice } from '@/components/StateViews';
 import { StatusCard } from '@/components/StatusCard';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
+import { useT } from '@/i18n/runtime';
 import { api } from '@/lib/api';
 import { describeEvent } from '@/lib/format';
 import { useAsync, useNow } from '@/lib/hooks';
@@ -13,10 +14,11 @@ import type { InitialView } from '@/lib/session';
 import { useStatus } from '@/lib/StatusContext';
 
 /**
- * Главная (U-10): сначала то, что ждёт ответа, затем статус одной строкой и последние действия. Пока хранилище
- * заблокировано, первым идёт карточка с вводом пароля: без него агентам отвечать нечем.
+ * Home (U-10): first what waits for an answer, then the status in one line and the recent actions. While the vault
+ * is locked, the card with the password field goes first: without it there is nothing to answer agents with.
  */
 export default function HomePage({ view }: { view: InitialView }) {
+  const t = useT();
   const { status, approvals, approvalsAt, refresh } = useStatus();
   const now = useNow(approvals.length > 0);
   const pendingRef = useRef<HTMLElement>(null);
@@ -35,7 +37,7 @@ export default function HomePage({ view }: { view: InitialView }) {
   if (status && !status.configured && status.state === 'locked') return <Navigate to="/setup" replace />;
   const locked = status?.state === 'locked';
 
-  /** После ответа фокус не теряется: следующий запрос или заголовок списка. */
+  /** After an answer the focus is kept: the next request or the list heading. */
   async function answered(message?: string) {
     if (message) setNotice(message);
     await refresh();
@@ -49,7 +51,7 @@ export default function HomePage({ view }: { view: InitialView }) {
     <section key="pending" ref={pendingRef} aria-labelledby="pending-h" className="flex min-w-0 flex-col gap-3">
       <div className="flex items-center gap-2">
         <h2 id="pending-h" ref={headingRef} tabIndex={-1} className="text-lg font-semibold outline-none">
-          Ждут вашего решения
+          {t('home.pending.title')}
         </h2>
         {approvals.length > 0 && <Badge variant="warning">{approvals.length}</Badge>}
       </div>
@@ -57,7 +59,7 @@ export default function HomePage({ view }: { view: InitialView }) {
       {approvals.length === 0 ? (
         <Card>
           <CardContent>
-            <EmptyState title="Сейчас ничего не ждёт ответа">Когда агенту понадобится запись из хранилища, запрос появится здесь, а окно откроется само.</EmptyState>
+            <EmptyState title={t('home.pending.emptyTitle')}>{t('home.pending.emptyText')}</EmptyState>
           </CardContent>
         </Card>
       ) : (
@@ -71,7 +73,7 @@ export default function HomePage({ view }: { view: InitialView }) {
 
   return (
     <main className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6">
-      <h1 className="sr-only">Главная</h1>
+      <h1 className="sr-only">{t('home.title')}</h1>
       <div className="flex flex-col gap-6">
         {locked ? (
           <>
@@ -91,15 +93,16 @@ export default function HomePage({ view }: { view: InitialView }) {
 }
 
 function RecentActions() {
+  const t = useT();
   const { data, error, loading, reload } = useAsync(() => api.audit({ limit: 8 }), [], 5000);
   return (
     <section aria-labelledby="recent-h" className="flex min-w-0 flex-col gap-3">
       <div className="flex items-center justify-between gap-2">
         <h2 id="recent-h" className="text-lg font-semibold">
-          Последние действия
+          {t('home.recent.title')}
         </h2>
         <Link to="/log" className="touch-target inline-flex items-center text-sm text-foreground underline underline-offset-4 outline-none hover:no-underline">
-          Весь журнал
+          {t('home.recent.viewAll')}
         </Link>
       </div>
       <Card>
@@ -109,7 +112,7 @@ function RecentActions() {
           ) : error && !data ? (
             <ErrorState message={error.message} onRetry={reload} />
           ) : !data || data.length === 0 ? (
-            <EmptyState title="Пока ничего не происходило">Здесь появятся обращения агентов к записям и ваши ответы.</EmptyState>
+            <EmptyState title={t('home.recent.emptyTitle')}>{t('home.recent.emptyText')}</EmptyState>
           ) : (
             <ul className="flex flex-col divide-y divide-border" data-testid="recent-list">
               {data.map((e, i) => {

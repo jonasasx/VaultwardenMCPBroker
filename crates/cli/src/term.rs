@@ -231,12 +231,20 @@ mod console {
     }
 
     #[cfg(not(windows))]
+    #[allow(unsafe_code)]
     mod imp {
+        /// Terminals of Unix take escape sequences.
         pub fn enable_vt() -> bool {
             true
         }
+
+        /// Width of the terminal on standard output (`TIOCGWINSZ`); `None` when it is not a terminal.
         pub fn width() -> Option<usize> {
-            None
+            // SAFETY: an all-zero `winsize` is a valid value of this plain C structure.
+            let mut ws: libc::winsize = unsafe { std::mem::zeroed() };
+            // SAFETY: `TIOCGWINSZ` writes one `winsize` through the pointer, which is valid for the call.
+            let rc = unsafe { libc::ioctl(libc::STDOUT_FILENO, libc::TIOCGWINSZ, &raw mut ws) };
+            (rc == 0 && ws.ws_col > 0).then(|| usize::from(ws.ws_col))
         }
     }
 

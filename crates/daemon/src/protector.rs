@@ -1,12 +1,13 @@
 //! Protection of the stored key by the operating system.
 //!
 //! Windows: DPAPI (`CryptProtectData`), bound to the user account, with 32 random bytes of extra entropy kept in
-//! a file next to the blob. macOS and Linux: a random 32-byte key in the system keychain (Keychain, Secret
-//! Service) through the `keyring` crate, AES-256-CBC plus HMAC-SHA256 (encrypt-then-MAC) over the data. The
-//! cipher part is portable and tested everywhere; only the keychain glue is platform code.
+//! a file next to the blob. macOS and Linux: a random 32-byte key in the system key store (Keychain, Secret
+//! Service, kernel keyring, see [`crate::keystore`]), AES-256-CBC plus HMAC-SHA256 (encrypt-then-MAC) over the
+//! data. The cipher part is portable and tested everywhere; only the key store glue is platform code.
 
 use std::io;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
 
 use aes::Aes256;
 use cbc::cipher::block_padding::Pkcs7;
@@ -24,6 +25,15 @@ pub trait Protector: Send + Sync {
     /// # Errors
     /// When the OS refuses.
     fn protect(&self, plain: &[u8]) -> io::Result<Vec<u8>>;
+    /// Encrypts data that stops being needed at `expires`: a protector whose key lives in the system may let the
+    /// key go at that moment. The default is [`Protector::protect`].
+    ///
+    /// # Errors
+    /// When the OS refuses.
+    fn protect_until(&self, plain: &[u8], expires: SystemTime) -> io::Result<Vec<u8>> {
+        let _ = expires;
+        self.protect(plain)
+    }
     /// Decrypts; the plaintext is wiped when dropped.
     ///
     /// # Errors
@@ -96,8 +106,27 @@ pub trait KeyStore: Send + Sync {
     /// # Errors
     /// When the store refuses.
     fn set(&self, key: &[u8]) -> io::Result<()>;
+    /// The key may go after `ttl` (a store with a lifetime of its own; the others keep it until `delete`).
+    fn expire_after(&self, ttl: Duration) {
+        let _ = ttl;
+    }
     /// Deletes the key.
     fn delete(&self);
+}
+
+impl<T: KeyStore + ?Sized> KeyStore for Arc<T> {
+    fn get(&self) -> io::Result<Option<Zeroizing<Vec<u8>>>> {
+        (**self).get()
+    }
+    fn set(&self, key: &[u8]) -> io::Result<()> {
+        (**self).set(key)
+    }
+    fn expire_after(&self, ttl: Duration) {
+        (**self).expire_after(ttl);
+    }
+    fn delete(&self) {
+        (**self).delete();
+    }
 }
 
 /// Key kept in memory: tests.
@@ -125,37 +154,6 @@ impl KeyStore for MemKeyStore {
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-    }
-}
-
-/// The system keychain through `keyring` (macOS Keychain, Linux Secret Service). Compiled on Unix only and not
-/// exercised by the Windows test run.
-#[cfg(unix)]
-pub struct OsKeyStore;
-
-#[cfg(unix)]
-impl OsKeyStore {
-    fn entry() -> io::Result<keyring::Entry> {
-        keyring::Entry::new("vaultwarden-mcp-broker", "session-key").map_err(io::Error::other)
-    }
-}
-
-#[cfg(unix)]
-impl KeyStore for OsKeyStore {
-    fn get(&self) -> io::Result<Option<Zeroizing<Vec<u8>>>> {
-        match Self::entry()?.get_secret() {
-            Ok(v) => Ok(Some(Zeroizing::new(v))),
-            Err(keyring::Error::NoEntry) => Ok(None),
-            Err(e) => Err(io::Error::other(e)),
-        }
-    }
-    fn set(&self, key: &[u8]) -> io::Result<()> {
-        Self::entry()?.set_secret(key).map_err(io::Error::other)
-    }
-    fn delete(&self) {
-        if let Ok(e) = Self::entry() {
-            let _ = e.delete_credential();
-        }
     }
 }
 
@@ -198,6 +196,17 @@ impl<K: KeyStore> KeyStoreProtector<K> {
 }
 
 impl<K: KeyStore> Protector for KeyStoreProtector<K> {
+    fn protect_until(&self, plain: &[u8], expires: SystemTime) -> io::Result<Vec<u8>> {
+        let blob = self.protect(plain)?;
+        // the key of a store with a lifetime of its own goes when the data stops being needed
+        self.store.expire_after(
+            expires
+                .duration_since(SystemTime::now())
+                .unwrap_or(Duration::from_secs(1)),
+        );
+        Ok(blob)
+    }
+
     fn protect(&self, plain: &[u8]) -> io::Result<Vec<u8>> {
         let (enc, mac) = self.keys(true)?;
         let iv = fsutil::random_bytes(16)?;
@@ -247,17 +256,84 @@ impl<K: KeyStore> Protector for KeyStoreProtector<K> {
     }
 }
 
-/// The protector of this platform.
+/// No protection beyond the file's own permissions: the key of the checksums when the system has no store that
+/// outlives the daemon. The checksums then detect a stray edit, not an attacker who can read the user's files.
+#[cfg(unix)]
+struct OwnerOnly;
+
+#[cfg(unix)]
+impl Protector for OwnerOnly {
+    fn protect(&self, plain: &[u8]) -> io::Result<Vec<u8>> {
+        Ok(plain.to_vec())
+    }
+    fn unprotect(&self, blob: &[u8]) -> io::Result<Zeroizing<Vec<u8>>> {
+        Ok(Zeroizing::new(blob.to_vec()))
+    }
+}
+
+/// Which key a store holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Purpose {
+    /// The key that seals the stored session.
+    Session,
+    /// The key of the checksums of the state files.
+    Integrity,
+}
+
+/// Where the key of the stored session lives on this machine and whether it outlives the daemon: the text for the
+/// status and the audit trail (`dpapi`, `keychain`, `secret-service`, `kernel-keyring`, `memory`).
 #[must_use]
-pub fn platform_protector(entropy_path: &std::path::Path) -> Box<dyn Protector> {
+pub fn key_store_info() -> (&'static str, bool) {
     #[cfg(windows)]
     {
+        ("dpapi", true)
+    }
+    #[cfg(unix)]
+    {
+        let b = crate::keystore::backend();
+        (b.label(), b.survives_restart())
+    }
+}
+
+/// Removes the keys that this platform keeps outside the data directory (Keychain, Secret Service, kernel keyring)
+/// for the data directory `dir`: `uninstall --purge`. On Windows the entropy files in `dir` are the whole story.
+pub fn forget_platform_keys(dir: &std::path::Path) {
+    #[cfg(unix)]
+    crate::keystore::forget_all(
+        dir.join("session.entropy").with_extension("devkey"),
+        dir.join("integrity.entropy").with_extension("devkey"),
+    );
+    #[cfg(windows)]
+    let _ = dir;
+}
+
+/// [`key_store_info`] as the `key_store` object of the status.
+#[must_use]
+pub fn key_store_json() -> serde_json::Value {
+    let (kind, survives_restart) = key_store_info();
+    serde_json::json!({"kind": kind, "survives_restart": survives_restart})
+}
+
+/// The protector of this platform. `entropy_path` names the file next to the data that Windows keeps its entropy
+/// in; elsewhere it only locates the store of a development build.
+#[must_use]
+pub fn platform_protector(entropy_path: &std::path::Path, purpose: Purpose) -> Box<dyn Protector> {
+    #[cfg(windows)]
+    {
+        let _ = purpose;
         Box::new(DpapiProtector::new(entropy_path))
     }
     #[cfg(unix)]
     {
-        let _ = entropy_path;
-        Box::new(KeyStoreProtector::new(OsKeyStore))
+        use crate::keystore::{Backend, OsKeyStore};
+        // an integrity key that would be lost at every restart would reset the settings at every start
+        if purpose == Purpose::Integrity && crate::keystore::backend() == Backend::Memory {
+            return Box::new(OwnerOnly);
+        }
+        Box::new(KeyStoreProtector::new(OsKeyStore::new(
+            purpose,
+            entropy_path.with_extension("devkey"),
+        )))
     }
 }
 

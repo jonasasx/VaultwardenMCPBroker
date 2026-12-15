@@ -28,14 +28,14 @@ export default async function globalSetup() {
   }
   const sbTmp = process.env.VW_MCP_BROKER_TMP ?? path.join(os.tmpdir(), 'sb-ui-e2e');
   fs.mkdirSync(sbTmp, { recursive: true });
-  const env: NodeJS.ProcessEnv = { ...process.env, VW_MCP_BROKER_TMP: sbTmp, VW_MCP_BROKER_NO_BROWSER: '1' };
-  delete env.VW_MCP_BROKER_UI_DIR; // проверяется встроенная сборка, а не каталог на диске
+  const env: NodeJS.ProcessEnv = { ...process.env, VW_MCP_BROKER_TMP: sbTmp, VW_MCP_BROKER_NO_BROWSER: '1', VW_MCP_BROKER_LANG: 'en', VW_MCP_BROKER_VERIFIER: 'approve', VW_MCP_BROKER_SESSION: 'screen' }; // daemon texts (errors, notices) are English, not the OS language; the person at the screen says yes to every question of the system (the real dialogs do not run here)
+  delete env.VW_MCP_BROKER_UI_DIR; // the embedded build is tested, not a directory on disk
   const args = ['--approval-timeout', process.env.DEV_STACK_APPROVAL_TIMEOUT ?? '15'];
   const child = spawn(exePath(), args, { env, stdio: ['pipe', 'pipe', 'inherit'] });
 
   const line = await new Promise<string>((resolve, reject) => {
     let buf = '';
-    const timer = setTimeout(() => reject(new Error('dev_stack не напечатал адреса за 60 с')), 60_000);
+    const timer = setTimeout(() => reject(new Error('dev_stack did not print the addresses within 60 s')), 60_000);
     child.stdout.on('data', (d: Buffer) => {
       buf += d.toString('utf8');
       const nl = buf.indexOf('\n');
@@ -44,13 +44,13 @@ export default async function globalSetup() {
         resolve(buf.slice(0, nl));
       }
     });
-    child.on('exit', (code) => reject(new Error(`dev_stack завершился: ${code}`)));
+    child.on('exit', (code) => reject(new Error(`dev_stack exited: ${code}`)));
   });
   const stack = JSON.parse(line) as Stack;
   process.env.DEV_STACK = line;
   child.stdout.resume();
 
-  // teardown: «quit» на stdin, демон останавливается и стирает временные данные
+  // teardown: "quit" on stdin, the daemon stops and erases the temporary data
   return async () => {
     child.stdin.write('quit\n');
     child.stdin.end();

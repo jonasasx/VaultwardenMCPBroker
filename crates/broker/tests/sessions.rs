@@ -21,9 +21,11 @@ fn status_of(exe: &Path, data: &Path) -> Output {
     Command::new(exe)
         .args(["status", "--data-dir"])
         .arg(data)
+        .env("VW_MCP_BROKER_LANG", "en")
         .env("VW_MCP_BROKER_NO_BROWSER", "1")
         .env("VW_MCP_BROKER_SKIP_AGENT_CHECK", "1")
         .env("VW_MCP_BROKER_SESSION", "screen")
+        .env("VW_MCP_BROKER_KEY_STORE", "file")
         .stdin(Stdio::null())
         .output()
         .expect("the client starts")
@@ -61,7 +63,7 @@ async fn a_client_renamed_by_an_update_is_served_and_journalled_as_outdated() {
         let o = status_of(exe, &data);
         let so = text(&o.stdout);
         assert!(
-            o.status.success() && so.contains("Брокер: запущен"),
+            o.status.success() && so.contains("Broker: running"),
             "{}: {so} {}",
             exe.display(),
             text(&o.stderr)
@@ -76,7 +78,7 @@ async fn a_client_renamed_by_an_update_is_served_and_journalled_as_outdated() {
             exe.display(),
             text(&o.stdout)
         );
-        assert!(!text(&o.stdout).contains("Брокер: запущен"));
+        assert!(!text(&o.stdout).contains("Broker: running"));
     }
 
     let ev = d.app.audit.read(None, 1000);

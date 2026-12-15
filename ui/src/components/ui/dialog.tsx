@@ -3,6 +3,8 @@ import * as React from "react"
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog"
 import { X } from "lucide-react"
 
+import { useT } from "@/i18n/runtime"
+
 import { cn } from "@/lib/utils"
 
 function Dialog({ ...props }: DialogPrimitive.Root.Props) {
@@ -35,6 +37,7 @@ function DialogPopup({
   children,
   ...props
 }: DialogPrimitive.Popup.Props) {
+  const t = useT()
   return (
     <DialogPrimitive.Portal data-slot="dialog-portal">
       <DialogBackdrop />
@@ -49,7 +52,7 @@ function DialogPopup({
         {children}
         <DialogClose className="absolute top-3 right-3 inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50">
           <X className="size-4" />
-          <span className="sr-only">Закрыть</span>
+          <span className="sr-only">{t("common.close")}</span>
         </DialogClose>
       </DialogPrimitive.Popup>
     </DialogPrimitive.Portal>

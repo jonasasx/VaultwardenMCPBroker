@@ -4,9 +4,9 @@ import * as React from "react"
 import { cn } from "@/lib/utils"
 import { CONTROL_BASE } from "@/components/ui/control"
 
-// Многострочное поле из общего контракта контрола (CONTROL_BASE) — бордер/фокус/шрифт/
-// тема едины с Input/Select by construction. Своё: авто-высота (`min-h-16`) и
-// вертикальные отступы.
+// A multi-line field from the shared control contract (CONTROL_BASE): border/focus/font/
+// theme are the same as in Input/Select by construction. Its own: the auto height (`min-h-16`) and
+// the vertical paddings.
 function Textarea({ className, ...props }: React.ComponentProps<"textarea">) {
   return (
     <textarea

@@ -1,7 +1,8 @@
 import { defineConfig } from '@playwright/test';
 
-// E2E против мок-демона (mock/server.mjs), который повторяет docs/daemon-api.md и раздаёт dist.
-// Запуск: `npm run e2e` (сначала собирает dist). Тесты идут по одному: мок держит одно состояние.
+// E2E against the mock daemon (mock/server.mjs), which follows docs/daemon-api.md and serves dist.
+// Run: `npm run e2e` (it builds dist first). Tests run one at a time: the mock keeps a single state.
+// The locale is en-US: the window picks its language from navigator.languages, so the specs see the English interface.
 const PORT = 4781;
 
 export default defineConfig({
@@ -14,7 +15,7 @@ export default defineConfig({
   reporter: [['list']],
   use: {
     baseURL: `http://127.0.0.1:${PORT}`,
-    locale: 'ru-RU',
+    locale: 'en-US',
     timezoneId: 'UTC',
     trace: 'off',
   },

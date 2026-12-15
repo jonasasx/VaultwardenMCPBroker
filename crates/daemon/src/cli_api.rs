@@ -8,9 +8,12 @@
 //! `tool: cli` with the initiator. Reading methods (`cli_status`, `cli_log`, `cli_decisions`, `cli_settings_get`,
 //! `cli_approvals` without `watch`) have no such condition: they return what the window shows without a login.
 //!
-//! The terminal flag comes from the client and the daemon cannot check it: it keeps an agent that runs the command
-//! with its pipes out; an agent that speaks the IPC itself is stopped by the check of the image of the process
-//! and by the chain of parents, not by this flag (docs/daemon.md, "Окно и агент").
+//! The terminal flag comes from the client and the daemon cannot check it, and the chain of parents is a list of
+//! process names: both are hints that a detached process (`nohup`, `setsid`, a pty from `script`) passes. They are
+//! never the authority. What hands out key material (`cli_export`) or weakens the protection (`cli_settings_set`)
+//! also needs the verification of [`crate::verify`]: the operating system asks the person on the screen, and the
+//! answer comes to the daemon, not through the client (docs/user-verification.md). The answers to requests
+//! (`cli_approve`) need it as well wherever the machine can ask.
 
 use std::sync::Arc;
 
@@ -24,9 +27,13 @@ use crate::app::App;
 use crate::clock::{parse_rfc3339, rfc3339};
 use crate::ipc::PeerInfo;
 use crate::ipc_server::window_open_allowed;
-use crate::proto::{HUMAN_REQUIRED_TEXT, code, message};
-use crate::settings::{HeadlessMode, RETENTION_CHOICES};
+use crate::proto::{code, human_required_text, message};
+use crate::settings::{
+    ApprovalMode, HeadlessMode, RETENTION_CHOICES, Settings, UpdatePolicy, Weakening,
+    parse_allow_all_for, weakenings,
+};
 use crate::vault::{Factor, UnlockOutcome, UnlockRequest, VaultError};
+use crate::verify::{Proof, Purpose, require_user, weakening_detail};
 
 /// A refused call: the code, the text for the person and data for the client (always an object, so that the
 /// client gets all of it).
@@ -34,9 +41,9 @@ use crate::vault::{Factor, UnlockOutcome, UnlockRequest, VaultError};
 pub struct CliFail {
     /// Error code (see [`crate::proto::code`]).
     pub code: &'static str,
-    /// Text in Russian.
+    /// Text for the person, in the language of the daemon.
     pub message: String,
-    /// Further fields (`field`, `phrase`, ...).
+    /// Further fields (`field`, `verify`, ...).
     pub data: Value,
 }
 
@@ -68,27 +75,61 @@ impl CliFail {
 
 type Reply = Result<Value, CliFail>;
 
-/// The phrase that confirms switching a protection off, and what the person is told about it.
+/// What the person is told about the protection that a change takes away, in the language of the daemon.
 #[must_use]
-pub fn weaken_phrase(key: &str) -> Option<(&'static str, &'static str)> {
-    match key {
-        "ask_on_first_use" => Some((
-            "отключить подтверждения",
-            "Агенты смогут использовать пароли из хранилища без вашего вопроса: запросы перестанут появляться, и решать, что можно, будет сам агент.",
-        )),
-        "bind_host" => Some((
-            "отключить привязку к адресу",
-            "Пароль из записи можно будет отправить на любой адрес, а не только на адрес из этой записи. Агент, получивший вредоносную инструкцию, отправит пароль чужому серверу.",
-        )),
-        _ => None,
+pub fn weakening_risk(w: Weakening) -> String {
+    match w {
+        Weakening::AskOnFirstUse => i18n::t!("daemon.cli.riskAskOnFirstUse"),
+        Weakening::BindHost => i18n::t!("daemon.cli.riskBindHost"),
+        Weakening::Unattended => i18n::t!("daemon.cli.riskAllowAll"),
+        Weakening::AutoUpdate => i18n::t!("daemon.verify.riskAutoUpdate"),
+        Weakening::UpdatesOff => i18n::t!("daemon.verify.riskUpdatesOff"),
+        Weakening::Retention => i18n::t!("daemon.verify.riskRetention"),
+        Weakening::IdleLock => i18n::t!("daemon.verify.riskIdleLock"),
+        Weakening::ServerAddress => i18n::t!("daemon.verify.riskServerAddress"),
+        Weakening::Headless => i18n::t!("daemon.verify.riskHeadless"),
     }
 }
 
-fn norm_phrase(s: &str) -> String {
-    s.split_whitespace()
+/// The risks of all the weakenings of one change, one paragraph each.
+#[must_use]
+pub fn weakening_risks(ws: &[Weakening]) -> String {
+    ws.iter()
+        .map(|w| weakening_risk(*w))
         .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase()
+        .join("\n")
+}
+
+/// Verifies the person for `purpose` and turns a refusal into the answer of the terminal methods. A challenge belongs
+/// to the process that started it (its pid): another process can neither answer it nor burn its tries.
+async fn verified(
+    app: &App,
+    peer: &PeerInfo,
+    purpose: Purpose,
+    detail: &str,
+    params: &Value,
+) -> Result<(), CliFail> {
+    let proof = Proof::from_json(params);
+    let owner = format!(
+        "pid:{}",
+        peer.pid.map_or_else(|| "?".to_string(), |p| p.to_string())
+    );
+    require_user(app, purpose, detail, proof.as_ref(), "cli", &owner)
+        .await
+        .map_err(|d| CliFail::with(d.code(), d.text(), d.data()))
+}
+
+/// What a request of an agent says in the question that the system asks: the agent and the item.
+fn approval_detail(app: &App, id: &str) -> String {
+    app.approvals
+        .list()
+        .into_iter()
+        .find(|a| a.id == id)
+        .map(|a| {
+            let who = a.agent.clone().unwrap_or_else(|| a.client.clone());
+            format!("{who} → {} ({})", a.item, a.action)
+        })
+        .unwrap_or_default()
 }
 
 fn parse_bool(v: &str) -> Option<bool> {
@@ -113,18 +154,14 @@ fn vault_fail(e: &VaultError) -> CliFail {
     match e {
         VaultError::Locked => CliFail::of(code::LOCKED),
         VaultError::AuthFailed => CliFail::of(code::INVALID_CREDENTIALS),
-        VaultError::Unavailable => CliFail::new(
-            code::UNAVAILABLE,
-            "Сервер хранилища недоступен. Проверьте адрес сервера и сеть",
-        ),
+        VaultError::Unavailable => {
+            CliFail::new(code::UNAVAILABLE, i18n::t!("daemon.msg.serverUnreachable"))
+        }
         VaultError::TwoFactorUnsupported(_) => CliFail::new(
             code::TWOFACTOR_UNSUPPORTED,
-            "На учётной записи включён способ подтверждения, который брокер не поддерживает. Включите код из приложения-аутентификатора или код по почте",
+            i18n::t!("daemon.msg.twofactorUnsupported"),
         ),
-        VaultError::NewDevice => CliFail::new(
-            code::NEW_DEVICE,
-            "Сервер просит подтвердить новое устройство. Подтвердите вход по почте и повторите",
-        ),
+        VaultError::NewDevice => CliFail::new(code::NEW_DEVICE, i18n::t!("daemon.msg.newDevice")),
         VaultError::NoPending => CliFail::of(code::NO_PENDING_UNLOCK),
         VaultError::Invalid(i) if i.field == "blob" => {
             CliFail::new(code::BAD_TRANSFER, i.message.clone())
@@ -133,10 +170,9 @@ fn vault_fail(e: &VaultError) -> CliFail {
         VaultError::NotFound
         | VaultError::Ambiguous
         | VaultError::BadResponse
-        | VaultError::Internal(_) => CliFail::new(
-            code::INTERNAL,
-            "Внутренняя ошибка брокера. Повторите действие",
-        ),
+        | VaultError::Internal(_) => {
+            CliFail::new(code::INTERNAL, i18n::t!("daemon.msg.internalRetry"))
+        }
     }
 }
 
@@ -194,14 +230,14 @@ fn human(
                 ("pid", json!(peer.pid)),
             ],
         );
-        return Err(CliFail::new(code::HUMAN_REQUIRED, HUMAN_REQUIRED_TEXT));
+        return Err(CliFail::new(code::HUMAN_REQUIRED, human_required_text()));
     }
     if gate.limited
         && let Err(wait) = app.cli_limiter.hit(app.clock.now())
     {
         return Err(CliFail::new(
             code::RATE_LIMITED,
-            format!("Слишком много команд подряд. Подождите {wait} с и повторите"),
+            i18n::t!("daemon.cli.tooManyCommands", wait = wait),
         ));
     }
     if gate.audit_ok {
@@ -222,6 +258,7 @@ fn human(
 /// The state shown by `vaultwarden-mcp-broker status` and the first screen of the other commands.
 #[must_use]
 pub fn status_json(app: &App) -> Value {
+    let _ = app.allow_all.is_on();
     let v = app.vault.status();
     let s = app.settings.get();
     json!({
@@ -231,6 +268,7 @@ pub fn status_json(app: &App) -> Value {
         "expires_at": v.expires_at,
         "retention_days": v.retention_days,
         "memory_only": v.memory_only,
+        "key_store": crate::protector::key_store_json(),
         "restore_pending": v.restore_pending,
         "server": v.server,
         "email": v.email,
@@ -247,6 +285,9 @@ pub fn status_json(app: &App) -> Value {
             "shows_ui": app.window.shows_ui(),
         },
         "protection": {"ask_on_first_use": s.ask_on_first_use, "bind_host": s.bind_host},
+        "verification": app.verifier.status_json(),
+        "approval": app.allow_all.state_json(),
+        "approval_default": crate::settings::DEFAULT_APPROVAL_MODE.as_str(),
         "default_retention_days": s.retention_days,
         "policy": {
             "max_retention_days": app.policy.max_retention_days,
@@ -255,10 +296,13 @@ pub fn status_json(app: &App) -> Value {
             "default_server": app.policy.default_server,
         },
         "tamper_notice": app.tamper_notice(),
+        "language": s.language,
+        "language_effective": crate::lang::effective(),
     })
 }
 
 fn settings_view(app: &App) -> Value {
+    let _ = app.allow_all.is_on();
     let s = app.settings.get();
     json!({
         "settings": {
@@ -269,7 +313,12 @@ fn settings_view(app: &App) -> Value {
             "bind_host": s.bind_host,
             "idle_lock_minutes": s.idle_lock_minutes,
             "headless": s.headless.as_str(),
+            "update_policy": s.update_policy.as_str(),
+            "language": s.language,
+            "approval_mode": s.approval_mode.as_str(),
+            "allow_all_until": s.allow_all_until,
         },
+        "approval": app.allow_all.state_json(),
         "headless_now": app.window.is_headless(),
         "policy": {
             "max_retention_days": app.policy.max_retention_days,
@@ -300,13 +349,13 @@ pub async fn handle(
         "cli_decisions" => Ok(json!({"decisions": app.decisions.list()})),
         "cli_log" => log(app, &params),
         "cli_approvals" => approvals(app, peer, &params),
-        "cli_approve" => approve(app, peer, &params),
+        "cli_approve" => approve(app, peer, &params).await,
         "cli_decision_revoke" => revoke(app, peer, &params),
-        "cli_settings_set" => settings_set(app, peer, &params),
+        "cli_settings_set" => settings_set(app, peer, &params).await,
         "cli_server_check" => server_check(app, peer, &params).await,
         "cli_unlock" => unlock(app, peer, &mut params).await,
         "cli_unlock_email" => unlock_email(app, peer, &params).await,
-        "cli_export" => export(app, peer, &params),
+        "cli_export" => export(app, peer, &params).await,
         "cli_import" => import(app, peer, &params).await,
         "cli_receive_begin" => receive_begin(app, peer, &params),
         "cli_send_begin" => send_begin(app, peer, &params),
@@ -324,22 +373,25 @@ fn log(app: &App, params: &Value) -> Reply {
     let since = match params.get("since").and_then(Value::as_str) {
         Some(s) if !s.is_empty() => Some(
             parse_rfc3339(s)
-                .ok_or_else(|| CliFail::field("since", "Время в формате 2026-12-12T10:00:00Z"))?,
+                .ok_or_else(|| CliFail::field("since", i18n::t!("daemon.msg.sinceFormat")))?,
         ),
         _ => None,
     };
     let limit = match params.get("limit") {
         None | Some(Value::Null) => 200,
-        Some(v) => {
-            v.as_u64()
-                .filter(|n| (1..=1000).contains(n))
-                .ok_or_else(|| CliFail::field("limit", "Число от 1 до 1000"))? as usize
-        }
+        Some(v) => v
+            .as_u64()
+            .filter(|n| (1..=1000).contains(n))
+            .ok_or_else(|| CliFail::field("limit", i18n::t!("daemon.msg.limitRange")))?
+            as usize,
     };
     let agent = str_of(params, "agent").to_lowercase();
     let result = str_of(params, "result").to_lowercase();
     if !matches!(result.as_str(), "" | "ok" | "denied" | "error") {
-        return Err(CliFail::field("result", "Результат: ok, denied или error"));
+        return Err(CliFail::field(
+            "result",
+            i18n::t!("daemon.cli.resultValues"),
+        ));
     }
     let events: Vec<Value> = app
         .audit
@@ -393,7 +445,7 @@ fn approvals(app: &App, peer: &PeerInfo, params: &Value) -> Reply {
 
 // ---------------------------------------------------------------- answers
 
-fn approve(app: &App, peer: &PeerInfo, params: &Value) -> Reply {
+async fn approve(app: &App, peer: &PeerInfo, params: &Value) -> Reply {
     human(app, peer, params, "approve", HUMAN)?;
     let id = str_of(params, "id");
     let d = match str_of(params, "decision").as_str() {
@@ -407,7 +459,7 @@ fn approve(app: &App, peer: &PeerInfo, params: &Value) -> Reply {
             {
                 return Err(CliFail::field(
                     "decision",
-                    "Для команды, записи файла и вызова инструмента «Всегда» недоступно: разрешите «Один раз» или запретите",
+                    i18n::t!("daemon.msg.alwaysUnavailable"),
                 ));
             }
             Decision::AllowAlways
@@ -416,16 +468,30 @@ fn approve(app: &App, peer: &PeerInfo, params: &Value) -> Reply {
         _ => {
             return Err(CliFail::field(
                 "decision",
-                "Решение: once (один раз), always (всегда) или deny (запретить)",
+                i18n::t!("daemon.cli.decisionValues"),
             ));
         }
     };
+    // an answer that lets an agent in needs the person on the screen. A machine that cannot ask refuses it as well
+    // (the administrator's `policy.json` is the way out for a server): otherwise an agent could make the machine
+    // unable to ask, by starting the daemon in another session, and answer its own requests
+    // (docs/user-verification.md)
+    if d != Decision::Deny {
+        verified(
+            app,
+            peer,
+            Purpose::Approve,
+            &approval_detail(app, &id),
+            params,
+        )
+        .await?;
+    }
     if app.approvals.decide(&id, d) {
         Ok(json!({"result": "ok"}))
     } else {
         Err(CliFail::new(
             code::NOT_FOUND,
-            "Запрос уже обработан или истёк",
+            i18n::t!("daemon.msg.requestHandled"),
         ))
     }
 }
@@ -453,33 +519,35 @@ fn revoke(app: &App, peer: &PeerInfo, params: &Value) -> Reply {
     if id.is_empty() {
         return Err(CliFail::field(
             "id",
-            "Назовите решение: номер из `vaultwarden-mcp-broker decisions`",
+            i18n::t!("daemon.cli.decisionIdNeeded"),
         ));
     }
     if app.decisions.revoke(&id) {
         journal(&id);
         Ok(json!({"result": "ok", "revoked": 1}))
     } else {
-        Err(CliFail::new(code::NOT_FOUND, "Такого решения нет"))
+        Err(CliFail::new(
+            code::NOT_FOUND,
+            i18n::t!("daemon.msg.noSuchDecision"),
+        ))
     }
 }
 
 // ---------------------------------------------------------------- settings
 
-fn settings_set(app: &App, peer: &PeerInfo, params: &Value) -> Reply {
-    human(app, peer, params, "settings_set", HUMAN)?;
+/// The settings that the request asks for, on top of `old`; the key and the value are checked.
+fn settings_apply(app: &App, params: &Value, old: &Settings) -> Result<Settings, CliFail> {
     let key = str_of(params, "key");
     let value = str_of(params, "value");
-    let mut s = app.settings.get();
-    let old = s.clone();
+    let mut s = old.clone();
     let bool_of = |what: &str| {
-        parse_bool(&value).ok_or_else(|| CliFail::field(what, "Значение: true или false"))
+        parse_bool(&value).ok_or_else(|| CliFail::field(what, i18n::t!("daemon.cli.boolValues")))
     };
     let number = |what: &str| {
         value
             .trim()
             .parse::<u32>()
-            .map_err(|_| CliFail::field(what, "Нужно целое число"))
+            .map_err(|_| CliFail::field(what, i18n::t!("daemon.cli.integerNeeded")))
     };
     match key.as_str() {
         "server" => s.server = value.trim().trim_end_matches('/').to_string(),
@@ -488,24 +556,67 @@ fn settings_set(app: &App, peer: &PeerInfo, params: &Value) -> Reply {
         "ask_on_first_use" => s.ask_on_first_use = bool_of("ask_on_first_use")?,
         "bind_host" => s.bind_host = bool_of("bind_host")?,
         "idle_lock_minutes" => s.idle_lock_minutes = number("idle_lock_minutes")?,
+        "approval_mode" => match ApprovalMode::parse(&value) {
+            Some(ApprovalMode::AllowAll) => {
+                let dur = parse_allow_all_for(&str_of(params, "for")).map_err(|()| {
+                    CliFail::field("for", i18n::t!("daemon.cli.allowAllForValues"))
+                })?;
+                s.approval_mode = ApprovalMode::AllowAll;
+                s.allow_all_until = dur.map(|d| app.allow_all.end_after(d));
+            }
+            Some(ApprovalMode::Ask) => {
+                s.approval_mode = ApprovalMode::Ask;
+                s.allow_all_until = None;
+            }
+            None => {
+                return Err(CliFail::field(
+                    "approval_mode",
+                    i18n::t!("daemon.cli.approvalModeValues"),
+                ));
+            }
+        },
         "headless" => {
             s.headless = HeadlessMode::parse(&value)
-                .ok_or_else(|| CliFail::field("headless", "Значение: auto, true или false"))?;
+                .ok_or_else(|| CliFail::field("headless", i18n::t!("daemon.cli.headlessValues")))?;
+        }
+        "update_policy" => {
+            s.update_policy = UpdatePolicy::parse(&value).ok_or_else(|| {
+                CliFail::field("update_policy", i18n::t!("daemon.cli.updatePolicyValues"))
+            })?;
+        }
+        "language" => {
+            let v = value.trim();
+            s.language = if v.eq_ignore_ascii_case(i18n::AUTO) {
+                i18n::AUTO.to_string()
+            } else if let Some(l) = i18n::Lang::from_id(v) {
+                l.id().to_string()
+            } else {
+                return Err(CliFail::field(
+                    "language",
+                    crate::settings::language_invalid_text(),
+                ));
+            };
         }
         _ => {
-            return Err(CliFail::field(
-                "key",
-                "Такой настройки нет: server, email, retention_days, ask_on_first_use, bind_host, idle_lock_minutes, headless",
-            ));
+            return Err(CliFail::field("key", i18n::t!("daemon.cli.unknownSetting")));
         }
     }
     if let Err(i) = s.validate(&app.policy) {
         return Err(CliFail::field(i.field, i.message));
     }
+    Ok(s)
+}
+
+async fn settings_set(app: &App, peer: &PeerInfo, params: &Value) -> Reply {
+    human(app, peer, params, "settings_set", HUMAN)?;
+    // a timed unattended mode that has run out is closed first, so that `old` is what is in force
+    let _ = app.allow_all.is_on();
+    let old = app.settings.get();
+    let s = settings_apply(app, params, &old)?;
     if (s.server != old.server || s.email != old.email) && app.vault.status().unlocked {
         return Err(CliFail::new(
             code::LOCKED_REQUIRED,
-            "Чтобы сменить сервер или почту, сначала заблокируйте хранилище: vaultwarden-mcp-broker lock",
+            i18n::t!("daemon.cli.lockFirst"),
         ));
     }
     // a changed server address: the password from the vault goes there from now on
@@ -515,48 +626,54 @@ fn settings_set(app: &App, peer: &PeerInfo, params: &Value) -> Reply {
     {
         return Err(CliFail::with(
             code::CONFIRMATION_REQUIRED,
-            format!(
-                "Вы меняете адрес сервера: пароль от хранилища будет отправляться на «{}», а не на «{}». Подтвердите смену адреса",
-                s.server, old.server
-            ),
+            i18n::t!("daemon.msg.serverChange", new = s.server, old = old.server),
             json!({"kind": "server_change", "field": "server", "old": old.server, "new": s.server}),
         ));
     }
-    // a change that takes protection away: a phrase typed in the terminal that names the risk
-    let weakens = (old.ask_on_first_use && !s.ask_on_first_use) || (old.bind_host && !s.bind_host);
-    if weakens {
-        let which = if old.ask_on_first_use && !s.ask_on_first_use {
-            "ask_on_first_use"
-        } else {
-            "bind_host"
-        };
-        let Some((phrase, risk)) = weaken_phrase(which) else {
-            return Err(CliFail::of(code::INTERNAL));
-        };
-        let given = params.get("confirm_phrase").and_then(Value::as_str);
-        match given {
-            None => {
-                return Err(CliFail::with(
-                    code::CONFIRMATION_REQUIRED,
-                    "Это изменение ослабляет защиту. Введите ключевую фразу, чтобы подтвердить",
-                    json!({"kind": "phrase", "field": which, "phrase": phrase, "risk": risk}),
-                ));
-            }
-            Some(g) if norm_phrase(g) != phrase => {
-                return Err(CliFail::with(
-                    code::INVALID_CONFIRM_PHRASE,
-                    "Фраза не совпала, настройка не изменена",
-                    json!({"kind": "phrase", "field": which, "phrase": phrase, "risk": risk}),
-                ));
-            }
-            Some(_) => {}
+    // a change that takes protection away: the person reads what it costs, then the operating system asks him
+    // on the screen. Nothing the client sends stands in for that answer.
+    let weak = weakenings(&old, &s);
+    if !weak.is_empty() {
+        if params.get("confirm_risk").and_then(Value::as_bool) != Some(true) {
+            return Err(CliFail::with(
+                code::CONFIRMATION_REQUIRED,
+                i18n::t!("daemon.cli.weakenConfirm"),
+                json!({"kind": "risk", "field": weak[0].key(), "risk": weakening_risks(&weak)}),
+            ));
         }
+        verified(
+            app,
+            peer,
+            Purpose::Settings,
+            &weakening_detail(&weak, &s),
+            params,
+        )
+        .await?;
     }
+    // read, change, save: one writer at a time (no `await` below)
+    let txn = app.settings.txn();
+    let cur = app.settings.get();
+    let s = if cur == old {
+        s
+    } else {
+        settings_apply(app, params, &cur)?
+    };
+    // the settings moved while the person was asked: what was verified must cover what is saved
+    if !weakenings(&cur, &s).iter().all(|w| weak.contains(w)) {
+        return Err(CliFail::new(
+            code::CONFLICT,
+            i18n::t!("daemon.msg.settingsChangedRetry"),
+        ));
+    }
+    let old = cur;
     if app.settings.set(s.clone()).is_err() {
         return Err(CliFail::new(
             code::INTERNAL,
-            "Не удалось сохранить настройки",
+            i18n::t!("daemon.msg.saveFailed"),
         ));
+    }
+    if s.language != old.language {
+        crate::lang::apply_setting(&s.language);
     }
     if s.ask_on_first_use != old.ask_on_first_use || s.bind_host != old.bind_host {
         app.audit.daemon_event(
@@ -570,10 +687,31 @@ fn settings_set(app: &App, peer: &PeerInfo, params: &Value) -> Reply {
             )],
         );
     }
+    drop(txn);
+    let initiator = window_open_allowed(&app.parent_chain_of(peer.pid)).err();
+    app.settings_changed(&old, &s, "cli", initiator.as_deref());
     if s.headless != old.headless {
         app.audit.daemon_event(
             "settings",
             &[("note", json!(format!("headless={}", s.headless.as_str())))],
+        );
+    }
+    if s.update_policy != old.update_policy {
+        app.audit.daemon_event(
+            "settings",
+            &[(
+                "note",
+                json!(format!("update_policy={}", s.update_policy.as_str())),
+            )],
+        );
+    }
+    if s.retention_days != old.retention_days {
+        app.audit.daemon_event(
+            "settings",
+            &[(
+                "note",
+                json!(format!("retention_days={}", s.retention_days)),
+            )],
         );
     }
     Ok(settings_view(app))
@@ -596,7 +734,7 @@ async fn server_check(app: &App, peer: &PeerInfo, params: &Value) -> Reply {
     if let Err(wait) = app.check_limiter.hit(app.clock.now()) {
         return Err(CliFail::new(
             code::RATE_LIMITED,
-            format!("Слишком много проверок адреса. Подождите {wait} с и повторите"),
+            i18n::t!("daemon.msg.tooManyChecks", wait = wait),
         ));
     }
     let server = str_of(params, "server")
@@ -606,24 +744,19 @@ async fn server_check(app: &App, peer: &PeerInfo, params: &Value) -> Reply {
     match app.vault.probe_server(&server).await {
         Ok(p) => {
             let (kind, text) = match p.kind {
-                vwclient::ServerKind::Vaultwarden => (
-                    "vaultwarden",
-                    "Сервер найден: это хранилище паролей Vaultwarden",
-                ),
-                vwclient::ServerKind::Bitwarden => (
-                    "bitwarden",
-                    "Сервер найден и похож на хранилище паролей Bitwarden",
-                ),
-                vwclient::ServerKind::Unknown => (
-                    "unknown",
-                    "Сервер отвечает, но не похож на хранилище паролей. Проверьте адрес",
-                ),
+                vwclient::ServerKind::Vaultwarden => {
+                    ("vaultwarden", i18n::t!("daemon.msg.probeVaultwarden"))
+                }
+                vwclient::ServerKind::Bitwarden => {
+                    ("bitwarden", i18n::t!("daemon.msg.probeBitwarden"))
+                }
+                vwclient::ServerKind::Unknown => ("unknown", i18n::t!("daemon.msg.probeUnknown")),
             };
             Ok(json!({"reachable": true, "kind": kind, "version": p.version, "message": text}))
         }
         Err(VaultError::Unavailable) => Ok(json!({
             "reachable": false, "kind": null, "version": null,
-            "message": "Сервер не отвечает. Проверьте адрес и подключение к сети (для сервера в закрытой сети нужен VPN)"
+            "message": i18n::t!("daemon.msg.probeUnreachable")
         })),
         Err(e) => Err(vault_fail(&e)),
     }
@@ -685,7 +818,7 @@ async fn unlock(app: &App, peer: &PeerInfo, params: &mut Value) -> Reply {
         Some(p) => Some(Factor::parse(p).ok_or_else(|| {
             CliFail::field(
                 "twofactor.provider",
-                "Способ подтверждения: authenticator или email",
+                i18n::t!("daemon.msg.twofactorProvider"),
             )
         })?),
         None => None,
@@ -703,9 +836,10 @@ async fn unlock(app: &App, peer: &PeerInfo, params: &mut Value) -> Reply {
     {
         return Err(CliFail::with(
             code::CONFIRMATION_REQUIRED,
-            format!(
-                "Пароль от хранилища будет отправлен на «{given_server}», а сохранённый адрес сервера — «{}». Подтвердите смену адреса",
-                saved.server
+            i18n::t!(
+                "daemon.msg.unlockServerChange",
+                given = given_server,
+                saved = saved.server
             ),
             json!({"kind": "server_change", "field": "server", "old": saved.server, "new": given_server}),
         ));
@@ -719,7 +853,7 @@ async fn unlock(app: &App, peer: &PeerInfo, params: &mut Value) -> Reply {
             if let Err(wait) = app.unlock_limiter.hit(app.clock.now()) {
                 return Err(CliFail::new(
                     code::RATE_LIMITED,
-                    format!("Слишком много попыток ввода пароля. Подождите {wait} с и повторите"),
+                    i18n::t!("daemon.msg.tooManyUnlocks", wait = wait),
                 ));
             }
             let email_given = str_of(params, "email");
@@ -752,7 +886,12 @@ async fn unlock(app: &App, peer: &PeerInfo, params: &mut Value) -> Reply {
         }
         None => match tf {
             Some((f, c)) => app.vault.continue_unlock(f, c).await,
-            None => return Err(CliFail::field("password", "Введите пароль от хранилища")),
+            None => {
+                return Err(CliFail::field(
+                    "password",
+                    i18n::t!("daemon.msg.passwordRequired"),
+                ));
+            }
         },
     };
     match result {
@@ -768,7 +907,7 @@ async fn unlock(app: &App, peer: &PeerInfo, params: &mut Value) -> Reply {
             "providers": providers,
             "attempt": attempt,
             "retry": retry,
-            "message": if retry { "Код не подошёл. Введите код ещё раз" } else { "Введите код подтверждения" },
+            "message": if retry { i18n::t!("daemon.msg.codeRetry") } else { i18n::t!("daemon.msg.codeNeeded") },
         })),
         Err(VaultError::AuthFailed) => {
             app.audit.daemon_event(
@@ -783,8 +922,10 @@ async fn unlock(app: &App, peer: &PeerInfo, params: &mut Value) -> Reply {
 
 // ---------------------------------------------------------------- the key to another machine
 
-fn export(app: &App, peer: &PeerInfo, params: &Value) -> Reply {
+async fn export(app: &App, peer: &PeerInfo, params: &Value) -> Reply {
     human(app, peer, params, "send", HUMAN)?;
+    // the saved sign-in is the whole vault of the person: only after the operating system has asked him
+    verified(app, peer, Purpose::Export, "", params).await?;
     let blob = app
         .vault
         .export_transfer(opt_u32(params, "days"))
@@ -841,11 +982,14 @@ async fn import(app: &App, peer: &PeerInfo, params: &Value) -> Reply {
             limited: true,
         },
     )?;
-    let blob = Zeroizing::new(
-        STANDARD
-            .decode(str_of(params, "blob").as_bytes())
-            .map_err(|_| CliFail::new(code::BAD_TRANSFER, "Переданный вход не распознан"))?,
-    );
+    let blob = Zeroizing::new(STANDARD.decode(str_of(params, "blob").as_bytes()).map_err(
+        |_| {
+            CliFail::new(
+                code::BAD_TRANSFER,
+                i18n::t!("daemon.vault.transferUnrecognized"),
+            )
+        },
+    )?);
     let out = app
         .vault
         .import_transfer(&blob, opt_u32(params, "days"))

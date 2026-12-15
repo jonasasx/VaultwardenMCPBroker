@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useT } from '@/i18n/runtime';
 import { api } from '@/lib/api';
 import { useAction, useAsync } from '@/lib/hooks';
 import { ExpertBlock } from './ExpertBlock';
@@ -7,17 +8,18 @@ import { EmptyState, ErrorState, Notice } from './StateViews';
 import { Switch } from './ui/switch';
 
 /**
- * «Защитить ввод паролей в браузере агента»: флажки по инструментам агентов, по умолчанию всё выключено.
- * Команды запуска инструментов (технические названия) вынесены в «Для опытных».
+ * "Protect password entry in the agent's browser": a switch per agent tool, everything is off by default.
+ * The launch commands of the tools (technical names) are in "For advanced users".
  */
 export function WrapPanel() {
+  const t = useT();
   const { data, error, loading, reload } = useAsync(() => api.wrapList(), []);
   const { run, busy } = useAction();
   const [note, setNote] = useState<{ tone: 'info' | 'error'; text: string } | null>(null);
 
   if (loading && !data) return <ListSkeleton rows={2} />;
   if (error && !data) return <ErrorState message={error.message} onRetry={reload} />;
-  if (!data || data.length === 0) return <EmptyState title="Подходящих инструментов нет" />;
+  if (!data || data.length === 0) return <EmptyState title={t('home.wrap.emptyTitle')} />;
 
   async function toggle(id: string, enabled: boolean) {
     setNote(null);
@@ -45,7 +47,7 @@ export function WrapPanel() {
         ))}
       </ul>
       <ExpertBlock>
-        <p>Команды, которые брокер оборачивает:</p>
+        <p>{t('home.wrap.expertIntro')}</p>
         <ul className="flex flex-col gap-1">
           {data.map((s) => (
             <li key={s.id} className="break-all">

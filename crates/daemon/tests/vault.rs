@@ -118,7 +118,7 @@ async fn wrong_password_and_unreachable_server() {
     );
     assert_eq!(
         v["error"]["message"],
-        "Неверный пароль от хранилища или код подтверждения"
+        "Wrong vault password or verification code"
     );
     assert!(!v.to_string().contains("not-it"));
     let (st, v, _) = w
@@ -171,7 +171,7 @@ async fn restart_restores_without_password() {
         if how == "graceful" {
             e.stop().await;
         } else {
-            e.crash();
+            e.crash().await;
         }
         assert!(session_file(&e).exists(), "{how}: the stored key survives");
         e.start().await;
@@ -190,7 +190,7 @@ async fn restart_restores_without_password() {
         );
         assert!(e.fake.calls("/identity/connect/token") > tokens, "{how}");
         // and the value is really reachable
-        let item = e.app().vault.find_item("spike-broker-test").await.unwrap();
+        let item = e.app().vault.find_item("test-item").await.unwrap();
         let s = e.app().vault.field(&item, "password").unwrap();
         assert_eq!(s.expose(), b"pw-VALUE-1");
     }
@@ -216,7 +216,7 @@ async fn expiry_wipes_memory_and_disk() {
     assert!(!session_file(&e).exists(), "the stored key is gone");
     assert!(!e.data_dir().join("session.entropy").exists());
     assert!(matches!(
-        e.app().vault.find_item("spike-broker-test").await,
+        e.app().vault.find_item("test-item").await,
         Err(daemon::vault::VaultError::Locked)
     ));
 
@@ -243,7 +243,7 @@ async fn expiry_applies_even_without_the_timer() {
     e.clock.advance(Duration::from_secs(25 * 3600));
     // no tick: the first use notices
     assert!(matches!(
-        e.app().vault.find_item("spike-broker-test").await,
+        e.app().vault.find_item("test-item").await,
         Err(daemon::vault::VaultError::Locked)
     ));
     assert!(!session_file(&e).exists());
@@ -355,7 +355,17 @@ async fn damaged_or_foreign_stored_data_is_refused_and_wiped() {
     let w = e.web_login().await;
     e.unlock(&w, 7).await;
     e.stop().await;
+    #[cfg(windows)]
     std::fs::write(e.data_dir().join("session.entropy"), [9u8; 32]).unwrap();
+    // elsewhere the key is in the key store, not in a file: another key is put there
+    #[cfg(unix)]
+    {
+        use daemon::keystore::OsKeyStore;
+        use daemon::protector::{KeyStore, Purpose};
+        OsKeyStore::new(Purpose::Session, e.data_dir().join("session.devkey"))
+            .set(&[9u8; 32])
+            .unwrap();
+    }
     e.start().await;
     let w = e.web_login().await;
     assert_eq!(w.status().await["lock_reason"], "tampered");
@@ -510,6 +520,60 @@ async fn second_daemon_is_refused() {
     );
 }
 
+/// The installer writes the approval mode while no daemon runs, and the daemon starts right after it. The data
+/// directory must be free the moment the writer returns, also while other threads of the process spawn processes
+/// (a child forked at that moment holds a copy of the lock's descriptor until its `exec`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_daemon_starts_right_after_the_offline_writer_while_processes_are_spawned() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let mut e = Env::new(Opts::default()).await;
+    e.stop().await;
+    let paths = daemon::Paths::new(e.data_dir());
+    let policy = e.dir.join("policy.json");
+    let done = Arc::new(AtomicBool::new(false));
+    let spawners: Vec<_> = (0..3)
+        .map(|_| {
+            let done = Arc::clone(&done);
+            std::thread::spawn(move || {
+                while !done.load(Ordering::Relaxed) {
+                    #[cfg(unix)]
+                    let mut c = std::process::Command::new("true");
+                    #[cfg(windows)]
+                    let mut c = {
+                        let mut c = std::process::Command::new("cmd");
+                        c.args(["/C", "exit"]);
+                        c
+                    };
+                    let _ = c.status();
+                }
+            })
+        })
+        .collect();
+    for i in 0..150 {
+        let mode = if i % 2 == 0 {
+            daemon::settings::ApprovalMode::Ask
+        } else {
+            daemon::settings::ApprovalMode::AllowAll
+        };
+        let r = daemon::daemon::set_approval_mode_offline(
+            &paths,
+            &policy,
+            &daemon::clock::SystemClock,
+            mode,
+            None,
+        );
+        assert!(r.is_ok(), "round {i}: {r:?}");
+        e.start().await;
+        e.stop().await;
+    }
+    done.store(true, Ordering::Relaxed);
+    for t in spawners {
+        t.join().unwrap();
+    }
+}
+
 #[cfg(windows)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn stored_files_are_for_the_owner_only() {
@@ -542,4 +606,28 @@ async fn stored_files_are_for_the_owner_only() {
             assert!(!out.contains(&format!("{bad}:")), "{f}: {out}");
         }
     }
+}
+
+/// The key is gone from the store (a restart of a daemon whose keys live in memory, a logout that emptied the
+/// kernel keyring): the saved session cannot be opened, which is not a forgery. The vault stays locked, quietly,
+/// and the file is removed.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_lost_key_leaves_the_vault_locked_without_a_tamper_warning() {
+    use daemon::keystore::OsKeyStore;
+    use daemon::protector::{KeyStore, Purpose};
+    let mut e = Env::new(Opts::default()).await;
+    let w = e.web_login().await;
+    e.unlock(&w, 7).await;
+    e.stop().await;
+    assert!(session_file(&e).exists());
+    OsKeyStore::new(Purpose::Session, e.data_dir().join("session.devkey")).delete();
+    e.start().await;
+    let w = e.web_login().await;
+    let st = w.status().await;
+    assert_eq!(st["state"], "locked", "{st}");
+    assert_ne!(st["lock_reason"], "tampered", "{st}");
+    assert!(st["tamper_notice"].is_null(), "{st}");
+    assert!(!session_file(&e).exists());
+    e.stop().await;
 }

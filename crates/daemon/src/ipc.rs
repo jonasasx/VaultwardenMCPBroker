@@ -99,6 +99,9 @@ impl Listener {
         #[cfg(unix)]
         {
             let path = std::path::Path::new(endpoint);
+            if let Some(dir) = path.parent() {
+                prepare_socket_dir(dir)?;
+            }
             if path.exists() {
                 if std::os::unix::net::UnixStream::connect(path).is_ok() {
                     return Err(io::Error::new(
@@ -159,6 +162,43 @@ impl Listener {
             ))
         }
     }
+}
+
+/// Returns when the endpoint of a listener that is gone is free again for a new one.
+///
+/// Dropping a Windows pipe server only asks the system to cancel its pending connect: the handle is closed when
+/// the event loop has taken the completion, so the pipe outlives the drop by a moment that depends on the load,
+/// and a daemon bound right after still finds the name taken. This waits for the fact that matters, the name
+/// having no instance, and gives up after `LIMIT` so that a stop never hangs. A Unix socket is closed with the
+/// drop and removed with its file: nothing to wait for.
+pub async fn wait_endpoint_free(endpoint: &str) {
+    #[cfg(windows)]
+    {
+        const LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+        let end = tokio::time::Instant::now() + LIMIT;
+        while sys::pipe_exists(endpoint) && tokio::time::Instant::now() < end {
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+    }
+    #[cfg(unix)]
+    let _ = endpoint;
+}
+
+/// The directory of the socket: created for the user alone when it is missing, and when it exists it must belong
+/// to the user (a directory of another user could be used to put a socket in the place of ours).
+#[cfg(unix)]
+fn prepare_socket_dir(dir: &std::path::Path) -> io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    if !dir.exists() {
+        crate::fsutil::ensure_private_dir(dir)?;
+    }
+    let owner = std::fs::metadata(dir)?.uid().to_string();
+    if owner != sys::current_user_sid()? {
+        return Err(io::Error::other(
+            "the directory of the socket belongs to another user",
+        ));
+    }
+    Ok(())
 }
 
 /// Connects to the daemon's endpoint.

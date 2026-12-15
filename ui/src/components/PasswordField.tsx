@@ -1,24 +1,26 @@
 import { forwardRef, useImperativeHandle, useRef, useState } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
+import { useT } from '@/i18n/runtime';
 import { Input } from '@/components/ui/input';
 
 export interface PasswordFieldHandle {
-  /** Читает значение в момент отправки; в состоянии React пароль не хранится. */
+  /** Reads the value at the moment of sending; the password is not kept in React state. */
   read: () => string;
-  /** Стирает поле и снова прячет пароль. */
+  /** Clears the field and hides the password again. */
   clear: () => void;
   focus: () => void;
 }
 
 /**
- * Поле мастер-пароля. Значение живёт только в самом поле (неуправляемый ввод), поэтому не попадает
- * в состояние React, адрес и консоль. Менеджеры паролей браузера не должны подставлять сюда чужой пароль:
- * `autocomplete=new-password` и пометки для расширений.
+ * The vault password field. The value lives only in the field itself (an uncontrolled input), so it does not reach
+ * React state, the address or the console. Browser password managers must not fill in someone else's password here:
+ * `autocomplete=new-password` and the marks for extensions.
  */
 export const PasswordField = forwardRef<
   PasswordFieldHandle,
   { id: string; invalid?: boolean; describedBy?: string; disabled?: boolean; autoFocus?: boolean }
 >(function PasswordField({ id, invalid, describedBy, disabled, autoFocus }, ref) {
+  const t = useT();
   const input = useRef<HTMLInputElement>(null);
   const [shown, setShown] = useState(false);
   useImperativeHandle(
@@ -57,7 +59,7 @@ export const PasswordField = forwardRef<
       <button
         type="button"
         onClick={() => setShown((v) => !v)}
-        aria-label={shown ? 'Скрыть пароль' : 'Показать пароль'}
+        aria-label={shown ? t('common.password.hide') : t('common.password.show')}
         aria-pressed={shown}
         disabled={disabled}
         className="absolute inset-y-0 right-0 flex w-10 items-center justify-center rounded-r-lg text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"

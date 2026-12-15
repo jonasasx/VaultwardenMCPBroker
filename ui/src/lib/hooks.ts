@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { asApiError, type ApiError } from './api';
 
 /**
- * Действие по кнопке: пока оно выполняется, повторный запуск игнорируется (защита от двойного нажатия),
- * а `busy` блокирует кнопки. Ошибка возвращается как `ApiError`, а не выбрасывается.
+ * An action behind a button: while it runs, a second start is ignored (protection against a double click),
+ * and `busy` disables the buttons. An error is returned as an `ApiError`, not thrown.
  */
 export function useAction() {
   const lock = useRef(false);
@@ -38,7 +38,7 @@ export interface AsyncState<T> {
   reload: () => void;
 }
 
-/** Загрузка данных экрана: загрузка → данные или ошибка с повтором. `intervalMs` — фоновое обновление без скелетонов. */
+/** Loading the data of a screen: loading, then data or an error with a retry. `intervalMs` is a background refresh without skeletons. */
 export function useAsync<T>(load: () => Promise<T>, deps: unknown[], intervalMs?: number): AsyncState<T> {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
@@ -77,7 +77,7 @@ export function useAsync<T>(load: () => Promise<T>, deps: unknown[], intervalMs?
   return { data, error, loading, reload };
 }
 
-/** Текущее время, обновляется раз в секунду (обратный отсчёт). */
+/** The current time, updated once a second (countdown). */
 export function useNow(active = true): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {

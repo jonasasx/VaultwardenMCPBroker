@@ -19,6 +19,7 @@ const UNLOCK_FLAGS: [Spec; 5] = [
     ("data-dir", false),
 ];
 const DATA_ONLY: [Spec; 1] = [("data-dir", false)];
+const SETTINGS_FLAGS: [Spec; 2] = [("for", false), ("data-dir", false)];
 const LOG_FLAGS: [Spec; 7] = [
     ("since", false),
     ("follow", true),
@@ -31,18 +32,10 @@ const LOG_FLAGS: [Spec; 7] = [
 const SEND_FLAGS: [Spec; 3] = [("days", false), ("remote-bin", false), ("data-dir", false)];
 const RECEIVE_FLAGS: [Spec; 2] = [("days", false), ("data-dir", false)];
 
-/// The usage of the terminal commands.
-pub const USAGE: &str = "терминал (docs/cli.md):
-  vaultwarden-mcp-broker unlock [--server URL] [--email E] [--days N] [--password-stdin]
-  vaultwarden-mcp-broker watch                            запросы агентов в терминале
-  vaultwarden-mcp-broker approvals                        список ожидающих запросов
-  vaultwarden-mcp-broker approve <номер> once|always|deny
-  vaultwarden-mcp-broker log [--since 1h] [--follow] [--agent X] [--result ok|denied|error] [--limit N]
-  vaultwarden-mcp-broker decisions [list | revoke <номер> | revoke-all]
-  vaultwarden-mcp-broker settings [get [ключ] | set <ключ> <значение>]
-  vaultwarden-mcp-broker status | lock
-  vaultwarden-mcp-broker send <ssh-цель> [--days N] [--remote-bin путь] [-- аргументы ssh]
-  vaultwarden-mcp-broker receive [--days N]               (запускает send по ssh)";
+/// The usage of the terminal commands, in the language of the process.
+pub fn usage_text() -> String {
+    i18n::t!("cli.usage.text", languages = cli::text::language_ids())
+}
 
 /// Flags with their values, the words that are not flags, and the tail after `--`.
 type Split = (HashMap<String, String>, Vec<String>, Vec<String>);
@@ -77,7 +70,7 @@ fn split(args: &[String], specs: &[&[Spec]]) -> Result<Split, String> {
             .iter()
             .flat_map(|s| s.iter())
             .find(|(n, _)| *n == name)
-            .ok_or_else(|| format!("неизвестный флаг --{name}"))?;
+            .ok_or_else(|| i18n::t!("cli.args.unknownFlag", name = name))?;
         let value = match (inline, spec.1) {
             (Some(v), _) => v,
             (None, true) => "true".to_string(),
@@ -85,7 +78,7 @@ fn split(args: &[String], specs: &[&[Spec]]) -> Result<Split, String> {
                 i += 1;
                 args.get(i)
                     .cloned()
-                    .ok_or_else(|| format!("флагу --{name} нужно значение"))?
+                    .ok_or_else(|| i18n::t!("cli.args.flagNeedsValue", name = name))?
             }
         };
         flags.insert(name.to_string(), value);
@@ -95,7 +88,11 @@ fn split(args: &[String], specs: &[&[Spec]]) -> Result<Split, String> {
 }
 
 fn usage(term: &mut StdTerm, why: &str) -> i32 {
-    term.err(&format!("vaultwarden-mcp-broker: {why}\n{USAGE}\n"));
+    term.err(&format!(
+        "{}\n{}\n",
+        i18n::t!("cli.usage.error", why = why),
+        usage_text()
+    ));
     EXIT_USAGE
 }
 
@@ -106,7 +103,7 @@ fn number(flags: &HashMap<String, String>, name: &str) -> Result<Option<u32>, St
             .trim()
             .parse::<u32>()
             .map(Some)
-            .map_err(|_| format!("--{name}: нужно целое число")),
+            .map_err(|_| i18n::t!("cli.args.needInteger", name = name)),
     }
 }
 
@@ -135,7 +132,7 @@ async fn approvals(args: &[String], term: &mut StdTerm) -> i32 {
         Err(e) => return usage(term, &e),
     };
     if !words.is_empty() {
-        return usage(term, "лишние аргументы");
+        return usage(term, &i18n::t!("cli.args.extra"));
     }
     let c = daemon_client(&flags, &data_paths(&flags), true);
     cli::commands::approvals(&c, term).await
@@ -147,7 +144,7 @@ async fn status(args: &[String], term: &mut StdTerm) -> i32 {
         Err(e) => return usage(term, &e),
     };
     if !words.is_empty() {
-        return usage(term, "лишние аргументы");
+        return usage(term, &i18n::t!("cli.args.extra"));
     }
     // `status` does not start a daemon that is not running
     let c = daemon_client(&flags, &data_paths(&flags), false);
@@ -160,17 +157,14 @@ async fn unlock(args: &[String], term: &mut StdTerm) -> i32 {
         Err(e) => return usage(term, &e),
     };
     if !words.is_empty() {
-        return usage(
-            term,
-            "лишние аргументы: пароль не передаётся в командной строке, его спросит сама команда",
-        );
+        return usage(term, &i18n::t!("cli.args.extraUnlock"));
     }
     let days = match number(&flags, "days") {
         Ok(d) => d,
         Err(e) => return usage(term, &e),
     };
     let Ok(password_stdin) = flag_bool(&flags, "password-stdin", false) else {
-        return usage(term, "--password-stdin: true или false");
+        return usage(term, &i18n::t!("cli.args.passwordStdinBool"));
     };
     let c = daemon_client(&flags, &data_paths(&flags), true);
     let opts = UnlockOpts {
@@ -188,14 +182,14 @@ async fn watch(args: &[String], term: &mut StdTerm) -> i32 {
         Err(e) => return usage(term, &e),
     };
     if !words.is_empty() {
-        return usage(term, "лишние аргументы");
+        return usage(term, &i18n::t!("cli.args.extra"));
     }
     let c = daemon_client(&flags, &data_paths(&flags), true);
     let opts = WatchOpts::default();
     tokio::select! {
         code = cli::watch::run(&c, term, &opts) => code,
         _ = tokio::signal::ctrl_c() => {
-            println!("\nСлежение остановлено.");
+            println!("\n{}", i18n::t!("cli.watch.stopped"));
             cli::EXIT_OK
         }
     }
@@ -207,7 +201,7 @@ async fn approve(args: &[String], term: &mut StdTerm) -> i32 {
         Err(e) => return usage(term, &e),
     };
     let [id, decision] = words.as_slice() else {
-        return usage(term, "approve <номер> once|always|deny");
+        return usage(term, &i18n::t!("cli.args.approve"));
     };
     let c = daemon_client(&flags, &data_paths(&flags), true);
     cli::commands::approve(&c, term, id, decision).await
@@ -219,7 +213,7 @@ async fn log(args: &[String], term: &mut StdTerm) -> i32 {
         Err(e) => return usage(term, &e),
     };
     if !words.is_empty() {
-        return usage(term, "лишние аргументы");
+        return usage(term, &i18n::t!("cli.args.extra"));
     }
     let limit = match number(&flags, "limit") {
         Ok(l) => l,
@@ -256,14 +250,14 @@ async fn decisions(args: &[String], term: &mut StdTerm) -> i32 {
         [] | ["list"] => DecisionsCmd::List,
         ["revoke", id] => DecisionsCmd::Revoke((*id).to_string()),
         ["revoke-all"] => DecisionsCmd::RevokeAll,
-        _ => return usage(term, "decisions [list | revoke <номер> | revoke-all]"),
+        _ => return usage(term, &i18n::t!("cli.args.decisions")),
     };
     let c = daemon_client(&flags, &data_paths(&flags), true);
     cli::commands::decisions(&c, term, &cmd).await
 }
 
 async fn settings(args: &[String], term: &mut StdTerm) -> i32 {
-    let (flags, words, _) = match split(args, &[&DATA_ONLY]) {
+    let (flags, words, _) = match split(args, &[&SETTINGS_FLAGS]) {
         Ok(x) => x,
         Err(e) => return usage(term, &e),
     };
@@ -275,8 +269,11 @@ async fn settings(args: &[String], term: &mut StdTerm) -> i32 {
     {
         [] | ["get"] => SettingsCmd::Get(None),
         ["get", k] => SettingsCmd::Get(Some((*k).to_string())),
-        ["set", k, v] => SettingsCmd::Set((*k).to_string(), (*v).to_string()),
-        _ => return usage(term, "settings [get [ключ] | set <ключ> <значение>]"),
+        ["set", k, v] => match flags.get("for") {
+            Some(d) => SettingsCmd::SetFor((*k).to_string(), (*v).to_string(), d.clone()),
+            None => SettingsCmd::Set((*k).to_string(), (*v).to_string()),
+        },
+        _ => return usage(term, &i18n::t!("cli.args.settings")),
     };
     let c = daemon_client(&flags, &data_paths(&flags), true);
     cli::commands::settings(&c, term, &cmd).await
@@ -288,10 +285,10 @@ async fn send(args: &[String], term: &mut StdTerm) -> i32 {
         Err(e) => return usage(term, &e),
     };
     let [target] = words.as_slice() else {
-        return usage(term, "send <ssh-цель> [--days N] [-- аргументы ssh]");
+        return usage(term, &i18n::t!("cli.args.send"));
     };
     if target.starts_with('-') {
-        return usage(term, "цель ssh не может начинаться с «-»");
+        return usage(term, &i18n::t!("cli.args.sshTarget"));
     }
     let days = match number(&flags, "days") {
         Ok(d) => d,
@@ -323,7 +320,7 @@ async fn receive(args: &[String], term: &mut StdTerm) -> i32 {
         Err(e) => return usage(term, &e),
     };
     if !words.is_empty() {
-        return usage(term, "лишние аргументы");
+        return usage(term, &i18n::t!("cli.args.extra"));
     }
     let days = match number(&flags, "days") {
         Ok(d) => d,

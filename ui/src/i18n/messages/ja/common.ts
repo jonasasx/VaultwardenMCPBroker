@@ -1,0 +1,43 @@
+import type { Dict } from '../../index';
+
+export default {
+  'common.close': '閉じる',
+  'common.cancel': 'キャンセル',
+  'common.retry': '再試行',
+  'common.loading': '読み込み中…',
+  'common.expertTitle': '上級者向け',
+  'common.password.show': 'パスワードを表示',
+  'common.password.hide': 'パスワードを非表示',
+  'common.support.copy': 'サポート用の詳細をコピー',
+  'common.support.copied': '詳細をコピーしました',
+  'common.support.copyFailed': 'コピーできませんでした。管理者に「{code}」をお伝えください。',
+  'common.risk.askOnFirstUse.title': 'アイテムを初めて使うときの確認をオフにしますか？',
+  'common.risk.askOnFirstUse.text':
+    '現在は、許可しない限りエージェントはアイテムを使えません。確認をオフにすると、このコンピューター上のどのエージェントも、あなたに知られることなく保管庫のあらゆるアイテムを使えるようになります。ここで動作しているすべてのエージェントを信頼できる場合にのみ、オフにしてください。',
+  'common.risk.askOnFirstUse.confirm': 'それでもオフにする',
+  'common.risk.bindHost.title': 'アイテムのアドレスへの紐付けをオフにしますか？',
+  'common.risk.bindHost.text':
+    '現在、ブローカーはアイテムに登録されているサイトへのネットワークリクエストにのみパスワードを渡します。紐付けをオフにすると、エージェントはアイテムのパスワードを、第三者のものを含むどのアドレスにも送信できるようになります。必要な理由を理解している場合にのみ、オフにしてください。',
+  'common.risk.bindHost.confirm': 'それでもオフにする',
+  'common.risk.unattended.title': '無人モードをオンにしますか？',
+  'common.risk.unattended.text':
+    'エージェントは、確認なしで保管庫内のあらゆるパスワード、トークン、鍵を取得できるようになり、リクエストは表示されなくなります。エージェント、またはエージェントにテキストを読ませることができる第三者（Webページ、ファイル、メッセージ経由のプロンプトインジェクション）は、保管庫にあるすべてのシークレットを引き出せます。後からアクティビティログで確認できるだけです。アドレスを持つアイテムのアドレス確認は引き続き有効です。リクエストに答える人が画面の前にいないコンピューターでのみオンにしてください。',
+  'common.risk.unattended.confirm': '無人モードをオンにする',
+  'common.risk.unattended.keep': '確認を続ける',
+  'common.risk.keep': 'オンのままにする',
+  'common.risk.updateAuto.title': 'アップデートを自動でインストールしますか？',
+  'common.risk.updateAuto.text': '新しいバージョンは確認なしでインストールされます。バージョンに署名する人が、保管庫のそばで何を実行するかを決めることになります。オフのままなら、ブローカーは新しいバージョンが出たことを知らせるだけです。',
+  'common.risk.verifySystem': 'ここで確認すると、システムがこのコンピューターの画面でもう一度確認します（PIN、指紋、またはパスワード）。',
+  'common.risk.verifyChallenge': 'ここで確認すると、このコンピューターの画面にコード付きのダイアログが開きます。そのコードをここに入力します。',
+  'common.risk.verifyUnavailable': 'このコンピューターは画面であなたに確認できないため、ブローカーはこの変更を拒否します。',
+  'common.verify.waitingTitle': 'このコンピューターで確認してください',
+  'common.verify.waitingText': 'システムが確認を求めています。このコンピューターの画面をご覧ください。PIN、指紋、またはパスワードを求められることがあります。',
+  'common.verify.codeTitle': 'ダイアログのコードを入力してください',
+  'common.verify.codeText': 'このコンピューターの画面にコード付きのダイアログが開いています。確認するには、そのコードをここに入力してください。操作した覚えがない場合は、ダイアログを閉じて何もしないでください。',
+  'common.verify.codeLabel': 'ダイアログのコード',
+  'common.verify.triesLeft': '残り回数: {count}。',
+  'common.verify.submit': '確認',
+  'common.verify.cancelled': '確認されませんでした。何も変更されていません。',
+  'common.risk.updateAuto.confirm': '自動でインストール',
+  'common.risk.updateAuto.keep': '通知のみ',
+} satisfies Dict;

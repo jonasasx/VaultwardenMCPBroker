@@ -3,6 +3,7 @@
 //! Used by `crates/broker` (the commands) and plugged into the daemon (the window).
 
 pub mod agents;
+pub mod autostart;
 pub mod cli;
 pub mod config;
 pub mod console;
@@ -12,6 +13,7 @@ pub mod manager;
 pub mod registry;
 pub mod release;
 pub mod shortcut;
+pub mod update;
 pub mod wrap;
 
 pub use config::Config;

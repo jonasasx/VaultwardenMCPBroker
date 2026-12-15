@@ -1,15 +1,17 @@
 import { useState } from 'react';
 import { Check, Copy } from 'lucide-react';
+import { useT } from '@/i18n/runtime';
 import type { ApiError } from '@/lib/api';
 import { needsSupport, supportDetails } from '@/lib/support';
 import { useMaybeStatus } from '@/lib/StatusContext';
 import { Button } from './ui/button';
 
 /**
- * Ошибка действия. Если пользователю самому не помочь (внутренняя ошибка, нет связи), под текстом есть кнопка
- * «Скопировать сведения для поддержки» (U-34): версия, время, код и запрос, без секретов.
+ * An action error. If the user cannot fix it alone (an internal error, no connection), there is a button under the text:
+ * "Copy details for support" (U-34): the version, the time, the code and the request, no secrets.
  */
 export function ErrorNotice({ error, compact }: { error: Pick<ApiError, 'code' | 'status' | 'message' | 'request'>; compact?: boolean }) {
+  const t = useT();
   const status = useMaybeStatus()?.status;
   const [copied, setCopied] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -33,9 +35,9 @@ export function ErrorNotice({ error, compact }: { error: Pick<ApiError, 'code' |
         <div className="flex flex-wrap items-center gap-2">
           <Button type="button" size="sm" variant="outline" onClick={() => void copy()}>
             {copied ? <Check className="size-3.5" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
-            {copied ? 'Сведения скопированы' : 'Скопировать сведения для поддержки'}
+            {copied ? t('common.support.copied') : t('common.support.copy')}
           </Button>
-          {failed && <span className="text-sm text-muted-foreground">Не получилось скопировать. Сообщите администратору: «{error.code}».</span>}
+          {failed && <span className="text-sm text-muted-foreground">{t('common.support.copyFailed', { code: error.code })}</span>}
         </div>
       )}
     </div>

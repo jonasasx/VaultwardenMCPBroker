@@ -18,9 +18,11 @@ unsafe_code = "forbid"
 [dependencies]
 engine = { path = "../engine" }
 daemon = { path = "../daemon" }
+i18n = { path = "../i18n" }
 installer = { path = "../installer" }
 cli = { path = "../cli" }
 tracing = "0.1"
+serde_json = "1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-util", "io-std", "signal", "time", "net"] }
 

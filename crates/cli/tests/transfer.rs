@@ -74,7 +74,7 @@ fn start_receive(
 async fn shown_code(io: &FakeIo) -> String {
     for _ in 0..400 {
         let e = io.errors();
-        if let Some(rest) = e.split("Код подтверждения: ").nth(1) {
+        if let Some(rest) = e.split("Confirmation code: ").nth(1) {
             return rest.chars().take(9).collect();
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
@@ -146,15 +146,11 @@ async fn the_key_goes_with_the_code_and_the_remote_machine_unlocks_without_the_p
         rio.screen()
     );
     assert!(
-        sio.screen().contains("Хранилище разблокировано до"),
+        sio.screen().contains("Vault unlocked until"),
         "{}",
         sio.screen()
     );
-    assert!(
-        rio.errors().contains("Разблокировано до"),
-        "{}",
-        rio.errors()
-    );
+    assert!(rio.errors().contains("Unlocked until"), "{}", rio.errors());
     assert!(n.app().vault.status().unlocked);
     let d = expiry_days(&n, e.clock_now());
     assert!((6.9..=7.1).contains(&d), "{d}");
@@ -190,8 +186,12 @@ async fn a_wrong_code_ends_the_exchange_and_nothing_is_unlocked() {
     let sent = send_with(&e.client(), &mut st, a_pipe, None).await;
     let got = rx.await.unwrap();
     assert_eq!((sent, got), (EXIT_FAIL, EXIT_FAIL));
-    assert!(rio.errors().contains("Код не подошёл"), "{}", rio.errors());
-    assert!(sio.errors().contains("не приняла"), "{}", sio.errors());
+    assert!(
+        rio.errors().contains("The code was wrong"),
+        "{}",
+        rio.errors()
+    );
+    assert!(sio.errors().contains("did not accept"), "{}", sio.errors());
     assert!(!n.app().vault.status().unlocked);
     assert!(!n.app().vault.session_on_disk());
     // the code is typed with 8 digits only: letters and short codes are asked again, three times at most
@@ -316,9 +316,9 @@ async fn an_agent_cannot_send_or_receive_and_a_pipe_cannot_send() {
     let sent =
         cli::transfer::send_over_ssh(&e.client(), &mut st, &spec, &SendOpts { days: None }).await;
     assert_eq!(sent, EXIT_HUMAN, "{}", sio.screen());
-    assert!(!sio.errors().contains("не найдена"), "ssh was not started");
+    assert!(!sio.errors().contains("not found"), "ssh was not started");
     assert!(
-        sio.errors().contains("Это действие выполняет человек"),
+        sio.errors().contains("This action is for a person"),
         "{}",
         sio.errors()
     );
@@ -339,7 +339,7 @@ async fn an_agent_cannot_send_or_receive_and_a_pipe_cannot_send() {
     let rx = start_receive(client_of(n.endpoint.clone()), rt, b_pipe, recv_opts(None));
     assert_eq!(rx.await.unwrap(), EXIT_HUMAN);
     assert!(
-        !rio.screen().contains("Код подтверждения"),
+        !rio.screen().contains("Confirmation code"),
         "{}",
         rio.screen()
     );
@@ -360,7 +360,7 @@ async fn an_agent_cannot_send_or_receive_and_a_pipe_cannot_send() {
                 .await;
         assert_eq!(code, EXIT_HUMAN, "stdin {i} stdout {o}");
         assert!(
-            !io.errors().contains("не найдена"),
+            !io.errors().contains("not found"),
             "ssh was not started: {}",
             io.errors()
         );
@@ -383,7 +383,7 @@ async fn a_locked_laptop_has_nothing_to_send_and_a_remote_that_hangs_up_is_repor
     let code =
         cli::transfer::send_over_ssh(&e.client(), &mut t, &spec, &SendOpts { days: None }).await;
     assert_eq!(code, EXIT_FAIL);
-    assert!(io.errors().contains("заблокировано"), "{}", io.errors());
+    assert!(io.errors().contains("locked"), "{}", io.errors());
     // a remote that hangs up after the hello leaves the sender with a plain message
     let e = laptop(Opts::default(), 7).await;
     let (a_pipe, b_pipe) = tokio::io::duplex(1 << 20);
@@ -391,5 +391,5 @@ async fn a_locked_laptop_has_nothing_to_send_and_a_remote_that_hangs_up_is_repor
     let (mut st, sio) = FakeTerm::new();
     let sent = send_with(&e.client(), &mut st, a_pipe, None).await;
     assert_eq!(sent, EXIT_FAIL);
-    assert!(sio.errors().contains("не ответила"), "{}", sio.errors());
+    assert!(sio.errors().contains("did not answer"), "{}", sio.errors());
 }

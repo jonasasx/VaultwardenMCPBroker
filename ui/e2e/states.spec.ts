@@ -2,49 +2,49 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 import { addApproval, expectVocabulary, MOCK_SESSION, noHorizontalScroll, openWindow, scenario, visibleText, watchConsole, spaGo } from './helpers';
 
-test('сессия окна истекла (401): «Окно устарело», следующий шаг без терминала, команда только в «Для опытных» (U-33)', async ({ page, request }) => {
+test('window session expired (401): "The window is out of date", the next step needs no terminal, the command only under "For advanced users" (U-33)', async ({ page, request }) => {
   await scenario(request, {});
   await openWindow(page);
-  await expect(page.getByRole('heading', { name: /Хранилище разблокировано/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /Vault unlocked/ })).toBeVisible();
   await request.post('/__mock/expire');
-  await expect(page.getByRole('heading', { name: 'Окно устарело' })).toBeVisible({ timeout: 8000 });
+  await expect(page.getByRole('heading', { name: 'The window is out of date' })).toBeVisible({ timeout: 8000 });
   const problem = page.getByTestId('session-problem');
-  await expect(problem).toContainText('Закройте окно и откройте «Vaultwarden MCP Broker» из меню «Пуск»');
-  expect(await visibleText(page)).not.toMatch(/терминал|vaultwarden-mcp-broker/i);
-  await expectVocabulary(page, 'окно устарело');
+  await expect(problem).toContainText('Close the window and open "Vaultwarden MCP Broker" from the Start menu');
+  expect(await visibleText(page)).not.toMatch(/terminal|vaultwarden-mcp-broker/i);
+  await expectVocabulary(page, 'window out of date');
   await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
-  // команда — в раскрывающемся блоке
+  // the command is in the collapsible block
   const expert = problem.locator('[data-expert]');
-  await expect(expert.locator('summary')).toHaveText('Для опытных');
+  await expect(expert.locator('summary')).toHaveText('For advanced users');
   await expert.locator('summary').click();
   await expect(expert).toContainText('vaultwarden-mcp-broker open');
 });
 
-test('без токена и сессии: окно просит открыть его заново из меню «Пуск»', async ({ page, request }) => {
+test('no token and no session: the window asks to open it again from the Start menu', async ({ page, request }) => {
   await scenario(request, { expired: true });
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Окно устарело' })).toBeVisible();
-  await expect(page.getByTestId('session-problem')).toContainText('Закройте окно и откройте «Vaultwarden MCP Broker» из меню «Пуск»');
+  await expect(page.getByRole('heading', { name: 'The window is out of date' })).toBeVisible();
+  await expect(page.getByTestId('session-problem')).toContainText('Close the window and open "Vaultwarden MCP Broker" from the Start menu');
 });
 
-test('токен недействителен или уже использован: понятный текст, токен убран из адреса сразу', async ({ page, request }) => {
+test('token invalid or already used: a clear text, the token is removed from the address right away', async ({ page, request }) => {
   await scenario(request, {});
   await page.goto('/#token=bad');
-  await expect(page.getByRole('heading', { name: 'Окно не открылось' })).toBeVisible();
-  await expect(page.getByTestId('session-problem')).toContainText('Ссылка для входа устарела: она действует полминуты и только один раз');
-  expect(await visibleText(page)).not.toMatch(/терминал|vaultwarden-mcp-broker/i);
+  await expect(page.getByRole('heading', { name: 'The window did not open' })).toBeVisible();
+  await expect(page.getByTestId('session-problem')).toContainText('The sign-in link has expired: it works for half a minute and only once');
+  expect(await visibleText(page)).not.toMatch(/terminal|vaultwarden-mcp-broker/i);
   expect(await page.evaluate(() => location.hash)).toBe('');
 });
 
-test('сессия живёт только в памяти вкладки: заголовок X-Broker-Session, не cookie, не хранилище, не адрес (SB-07)', async ({ page, request }) => {
+test('the session lives only in the tab memory: the X-Broker-Session header, not a cookie, not storage, not the address', async ({ page, request }) => {
   const seen: { url: string; session: string | undefined; cookie: string | undefined }[] = [];
   page.on('request', (r) => {
     if (r.url().includes('/api/')) seen.push({ url: new URL(r.url()).pathname, session: r.headers()['x-broker-session'], cookie: r.headers().cookie });
   });
   await scenario(request, {});
   await openWindow(page);
-  await expect(page.getByRole('heading', { name: /Хранилище разблокировано/ })).toBeVisible();
-  // обмен токена ушёл без заголовка, всё остальное — с ним и без cookie
+  await expect(page.getByRole('heading', { name: /Vault unlocked/ })).toBeVisible();
+  // the token exchange went without the header, everything else with it and without a cookie
   expect(seen.find((x) => x.url === '/api/session')?.session).toBeUndefined();
   const api = seen.filter((x) => x.url !== '/api/session');
   expect(api.length).toBeGreaterThan(1);
@@ -56,110 +56,110 @@ test('сессия живёт только в памяти вкладки: за�
   expect(await page.context().cookies()).toHaveLength(0);
   const stored = await page.evaluate(() => JSON.stringify({ l: { ...localStorage }, s: { ...sessionStorage }, u: location.href }));
   expect(stored).not.toContain(MOCK_SESSION);
-  // тот же идентификатор в cookie мок не принимает: страница без своей сессии, но с cookie, остаётся без входа
+  // the mock does not accept the same id in a cookie: a page without its own session but with a cookie stays signed out
   await page.context().addCookies([{ name: 'sb_session', value: MOCK_SESSION, url: 'http://127.0.0.1:4781' }]);
   await page.reload();
-  await expect(page.getByRole('heading', { name: 'Окно устарело' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'The window is out of date' })).toBeVisible();
 });
 
-test('токен одноразовый: обновление страницы теряет сессию вкладки, окно просит открыть его заново', async ({ page, request }) => {
+test('the token is single-use: refreshing the page loses the tab session, the window asks to open it again', async ({ page, request }) => {
   await scenario(request, {});
   await openWindow(page);
-  await expect(page.getByRole('heading', { name: /Хранилище разблокировано/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /Vault unlocked/ })).toBeVisible();
   expect(await page.evaluate(() => location.hash)).toBe('');
   await page.reload();
-  await expect(page.getByRole('heading', { name: 'Окно устарело' })).toBeVisible();
-  // повторный вход тем же токеном не проходит (другой адрес, чтобы страница загрузилась заново)
+  await expect(page.getByRole('heading', { name: 'The window is out of date' })).toBeVisible();
+  // signing in again with the same token fails (another address, so that the page loads anew)
   await page.goto('/?again=1#token=good-token');
-  await expect(page.getByRole('heading', { name: 'Окно не открылось' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'The window did not open' })).toBeVisible();
 });
 
-test('загрузка: скелетоны, затем содержимое', async ({ page, request }) => {
+test('loading: skeletons, then the content', async ({ page, request }) => {
   await scenario(request, { delays: { '/api/status': 1200 } });
   await openWindow(page);
   await expect(page.getByTestId('skeleton').first()).toBeVisible();
-  await expect(page.getByRole('heading', { name: /Хранилище разблокировано/ })).toBeVisible({ timeout: 8000 });
+  await expect(page.getByRole('heading', { name: /Vault unlocked/ })).toBeVisible({ timeout: 8000 });
 });
 
-test('демон недоступен при первой загрузке: ошибка и повтор', async ({ page, request }) => {
+test('daemon unavailable on the first load: an error and a retry', async ({ page, request }) => {
   await scenario(request, {});
   let refused = 0;
   await page.route('**/api/status', (r) => (refused++ < 2 ? r.abort('connectionrefused') : r.continue()));
   await openWindow(page);
-  await expect(page.getByRole('alert').filter({ hasText: 'Нет связи с брокером' })).toBeVisible({ timeout: 10000 });
-  await page.getByRole('button', { name: 'Повторить' }).click();
-  await expect(page.getByRole('heading', { name: /Хранилище разблокировано/ })).toBeVisible({ timeout: 8000 });
+  await expect(page.getByRole('alert').filter({ hasText: 'No connection to the broker' })).toBeVisible({ timeout: 10000 });
+  await page.getByRole('button', { name: 'Retry' }).click();
+  await expect(page.getByRole('heading', { name: /Vault unlocked/ })).toBeVisible({ timeout: 8000 });
 });
 
-test('связь пропала посреди работы: баннер, последние данные остаются, потом связь возвращается', async ({ page, request }) => {
+test('connection lost mid-work: a banner, the last data stays, then the connection returns', async ({ page, request }) => {
   await scenario(request, {});
   await openWindow(page);
-  await expect(page.getByRole('heading', { name: /Хранилище разблокировано/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /Vault unlocked/ })).toBeVisible();
   await page.route('**/api/status', (r) => r.abort('connectionrefused'));
-  await expect(page.getByTestId('offline-banner')).toContainText('Нет связи с брокером', { timeout: 10000 });
-  await expect(page.getByTestId('offline-banner')).toContainText('откройте «Vaultwarden MCP Broker» из меню «Пуск»');
-  expect(await visibleText(page)).not.toMatch(/терминал|vaultwarden-mcp-broker/i);
-  await expect(page.getByRole('heading', { name: /Хранилище разблокировано/ })).toBeVisible();
+  await expect(page.getByTestId('offline-banner')).toContainText('No connection to the broker', { timeout: 10000 });
+  await expect(page.getByTestId('offline-banner')).toContainText('open "Vaultwarden MCP Broker" from the Start menu');
+  expect(await visibleText(page)).not.toMatch(/terminal|vaultwarden-mcp-broker/i);
+  await expect(page.getByRole('heading', { name: /Vault unlocked/ })).toBeVisible();
   await page.unroute('**/api/status');
   await expect(page.getByTestId('offline-banner')).toHaveCount(0, { timeout: 10000 });
 });
 
-test('нет связи с сервером хранилища: сообщение демона и повтор', async ({ page, request }) => {
+test('no connection to the vault server: the daemon message and a retry', async ({ page, request }) => {
   await scenario(request, {
     locked: true,
-    failNext: [{ path: '/api/unlock', status: 502, code: 'server_unreachable', message: 'Сервер хранилища недоступен. Проверьте адрес сервера и сеть' }],
+    failNext: [{ path: '/api/unlock', status: 502, code: 'server_unreachable', message: 'The vault server is unavailable. Check the server address and the network' }],
   });
   await openWindow(page);
-  await page.getByLabel('Пароль от хранилища').fill('correct-horse');
+  await page.getByLabel('Vault password').fill('correct-horse');
   await page.keyboard.press('Enter');
-  await expect(page.getByText('Сервер хранилища недоступен. Проверьте адрес сервера и сеть')).toBeVisible();
-  await page.getByLabel('Пароль от хранилища').fill('correct-horse');
+  await expect(page.getByText('The vault server is unavailable. Check the server address and the network')).toBeVisible();
+  await page.getByLabel('Vault password').fill('correct-horse');
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('heading', { name: /Хранилище разблокировано/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /Vault unlocked/ })).toBeVisible();
 });
 
-test('ограничение администратора: допустимые сроки берутся из политики', async ({ page, request }) => {
+test('administrator limit: the allowed periods come from the policy', async ({ page, request }) => {
   await scenario(request, { locked: true, policy: { max_retention_days: 3, choices: [0, 1, 3], invalid: false }, settings: { retention_days: 7, ask_on_first_use: true, bind_host: true, idle_lock_minutes: 0 } });
   await openWindow(page);
-  await page.getByLabel('Как долго не спрашивать пароль на этом компьютере').click();
+  await page.getByLabel('How long not to ask for the password on this computer').click();
   await expect(page.getByRole('option')).toHaveCount(3);
-  await expect(page.getByRole('option', { name: '14 дней' })).toHaveCount(0);
-  // 7 в политике нет: предложено ближайшее допустимое
+  await expect(page.getByRole('option', { name: '14 days' })).toHaveCount(0);
+  // 7 is not in the policy: the nearest allowed value is suggested
   await page.keyboard.press('Escape');
-  await expect(page.getByLabel('Как долго не спрашивать пароль на этом компьютере')).toContainText('3 дня');
+  await expect(page.getByLabel('How long not to ask for the password on this computer')).toContainText('3 days');
 });
 
-test('длинные имена не ломают вёрстку', async ({ page, request }) => {
+test('long names do not break the layout', async ({ page, request }) => {
   await page.setViewportSize({ width: 360, height: 740 });
   await scenario(request, { server: `https://${'a'.repeat(70)}.example.com`, email: `${'b'.repeat(60)}@example.com` });
-  await addApproval(request, { client: 'очень-длинное-имя-агента-без-пробелов-для-проверки-переноса', item: 'Запись '.repeat(12) + 'х'.repeat(60), host: `${'x'.repeat(60)}.example.com`, timeoutSec: 90 });
+  await addApproval(request, { client: 'very-long-agent-name-without-spaces-for-wrap-check', item: 'Entry '.repeat(12) + 'x'.repeat(60), host: `${'x'.repeat(60)}.example.com`, timeoutSec: 90 });
   await openWindow(page);
   await expect(page.getByTestId('approval-card')).toBeVisible({ timeout: 8000 });
   await noHorizontalScroll(page);
 });
 
-test('клавиатура: пробел на переключателе открывает диалог, безопасный ответ в фокусе, Esc возвращает фокус на переключатель', async ({ page, request }) => {
+test('keyboard: space on a switch opens a dialog, the safe answer is focused, Esc returns the focus to the switch', async ({ page, request }) => {
   await scenario(request, {});
   await openWindow(page, '', '/settings');
-  const sw = page.getByRole('switch', { name: 'Привязка к адресу записи' });
+  const sw = page.getByRole('switch', { name: 'Bind to the address of the item' });
   await sw.focus();
   await page.keyboard.press('Space');
   await expect(page.getByRole('dialog')).toBeVisible();
-  // фокус внутри окна, безопасный ответ в фокусе, опасная кнопка недоступна, пока не введён код
-  await expect(page.getByRole('button', { name: 'Оставить включённым' })).toBeFocused();
-  await expect(page.getByRole('button', { name: 'Всё равно отключить' })).toBeDisabled();
+  // focus is inside the dialog, the safe answer is focused, the dangerous button is there, but the person is asked on the screen of the computer afterwards
+  await expect(page.getByRole('button', { name: 'Keep it on' })).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Turn off anyway' })).toBeEnabled();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(sw).toBeChecked();
   await expect(sw).toBeFocused();
 });
 
-test('Tab проходит страницу по порядку, фокус виден сплошной рамкой без прозрачности (U-37)', async ({ page, request }) => {
+test('Tab walks the page in order, the focus is a solid outline without transparency (U-37)', async ({ page, request }) => {
   await scenario(request, {});
   await addApproval(request, { timeoutSec: 290 });
   await openWindow(page);
   await expect(page.getByTestId('approval-card')).toBeVisible({ timeout: 8000 });
-  await page.getByRole('button', { name: 'Разрешить один раз' }).focus();
+  await page.getByRole('button', { name: 'Allow once' }).focus();
   const ring = await page.evaluate(() => {
     const el = document.activeElement as HTMLElement;
     const s = getComputedStyle(el);
@@ -167,55 +167,55 @@ test('Tab проходит страницу по порядку, фокус ви
   });
   expect(ring.style).toBe('solid');
   expect(ring.width).toBe('2px');
-  // цвет рамки без альфа-канала
+  // the outline color has no alpha channel
   expect(ring.color).toMatch(/^(rgb\(|color\()/);
   expect(ring.color).not.toMatch(/rgba|\/ ?0?\.\d/);
-  // порядок Tab: «Разрешить один раз» -> «Запретить» -> «Разрешать всегда»
+  // Tab order: "Allow once" -> "Deny" -> "Always allow"
   await page.keyboard.press('Tab');
-  await expect(page.getByRole('button', { name: 'Запретить' })).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Deny' })).toBeFocused();
   await page.keyboard.press('Tab');
-  await expect(page.getByRole('button', { name: /Разрешать всегда/ })).toBeFocused();
+  await expect(page.getByRole('button', { name: /Always allow/ })).toBeFocused();
 });
 
-test('навигация по разделам клавиатурой и ссылки в шапке', async ({ page, request }) => {
+test('keyboard navigation between sections and the links in the header', async ({ page, request }) => {
   await scenario(request, {});
   await openWindow(page);
-  for (const [name, h] of [['Журнал', 'Журнал'], ['Разрешения', 'Разрешения'], ['Настройки', 'Настройки'], ['Главная', 'Главная']] as const) {
-    await page.getByRole('navigation', { name: 'Разделы' }).getByRole('link', { name }).click();
+  for (const [name, h] of [['Activity log', 'Activity log'], ['Permissions', 'Permissions'], ['Settings', 'Settings'], ['Home', 'Home']] as const) {
+    await page.getByRole('navigation', { name: 'Sections' }).getByRole('link', { name }).click();
     await expect(page.getByRole('heading', { name: h, level: 1 })).toBeVisible();
   }
 });
 
-test('прямой переход на клиентский маршрут (SPA-fallback): сервер отдаёт страницу, вход — по токену в адресе', async ({ page, request }) => {
+test('direct navigation to a client route (SPA fallback): the server returns the page, sign-in is by the token in the address', async ({ page, request }) => {
   await scenario(request, {});
   await page.goto('/settings#token=good-token');
-  await expect(page.getByRole('heading', { name: 'Настройки', level: 1 })).toBeVisible();
-  // тот же маршрут без токена: страница та же, но входа нет
+  await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible();
+  // the same route without a token: the same page, but no sign-in
   await page.goto('/settings');
-  await expect(page.getByRole('heading', { name: 'Окно устарело' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'The window is out of date' })).toBeVisible();
 });
 
-test('нет нарушений CSP и ошибок консоли на всех экранах', async ({ page, request }) => {
+test('no CSP violations or console errors on all screens', async ({ page, request }) => {
   test.setTimeout(90_000);
   const bad = watchConsole(page);
   await scenario(request, { auditCount: 30, decisions: [{ id: 'a1', client: 'codex', item: 'X', scope: 'exec', decision: 'allow_always', created: '2026-12-12T18:10:07Z' }] });
   await addApproval(request, {});
   await openWindow(page);
-  await expect(page.getByRole('heading', { name: /Хранилище разблокировано/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /Vault unlocked/ })).toBeVisible();
   for (const p of ['/', '/log', '/permissions', '/settings', '/kit']) {
     await spaGo(page, p);
     await page.waitForLoadState('networkidle');
   }
   await spaGo(page, '/settings');
-  await page.getByRole('switch', { name: 'Привязка к адресу записи' }).click();
+  await page.getByRole('switch', { name: 'Bind to the address of the item' }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
   await page.keyboard.press('Escape');
-  await page.getByLabel('Автоблокировка при бездействии').click();
+  await page.getByLabel('Lock when idle').click();
   await page.keyboard.press('Escape');
   expect(bad).toEqual([]);
 });
 
-test('доступность и контраст AA на всех экранах (axe)', async ({ page, request }) => {
+test('accessibility and AA contrast on all screens (axe)', async ({ page, request }) => {
   test.setTimeout(90_000);
   await scenario(request, {
     auditCount: 12,
@@ -233,12 +233,12 @@ test('доступность и контраст AA на всех экранах
   }
   await scenario(request, { locked: true });
   await spaGo(page, '/');
-  await expect(page.getByLabel('Пароль от хранилища')).toBeVisible();
+  await expect(page.getByLabel('Vault password')).toBeVisible();
   const res = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze();
   expect(res.violations.map((v) => `locked: ${v.id} ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`)).toEqual([]);
 });
 
-test('на 360 px нет горизонтальной прокрутки на всех экранах', async ({ page, request }) => {
+test('no horizontal scroll at 360 px on all screens', async ({ page, request }) => {
   await page.setViewportSize({ width: 360, height: 740 });
   await scenario(request, { auditCount: 15, decisions: [{ id: 'a1', client: 'codex', item: 'Deploy key', scope: 'exec', decision: 'allow_always', created: '2026-12-12T18:10:07Z' }] });
   await addApproval(request, { timeoutSec: 300 });

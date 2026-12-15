@@ -211,7 +211,10 @@ pub fn entry(exe: &Path) -> String {
 }
 
 /// What to do by hand, in words of the window (no technical terms: see `docs/ui-glossary.md`).
-pub const MANUAL_STEP: &str = "Agent Hub добавляет подключения только после подтверждения человеком: скопируйте запись ниже, попросите агента в Agent Hub добавить её и подтвердите добавление в самом Agent Hub";
+#[must_use]
+pub fn manual_step() -> String {
+    i18n::t!("installer.hub.manualStep")
+}
 
 /// The state for the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -244,61 +247,56 @@ impl HubStatus {
     }
 
     /// A sentence about the state for the window (`None`: everything is in order). The words follow the glossary of
-    /// the window: no technical terms. The terminal gets [`HubStatus::line`] and [`TERMINAL_STEP`].
+    /// the window: no technical terms. The terminal gets [`HubStatus::line`] and [`terminal_step`].
     #[must_use]
     pub fn reason(&self) -> Option<String> {
         if !self.installed {
-            return Some("Agent Hub не найден на этом компьютере".into());
+            return Some(i18n::t!("installer.hub.notFound"));
         }
         let step = match self.link {
             HubLink::Connected => return None,
-            HubLink::NotListed => MANUAL_STEP,
-            HubLink::Stale(Stale::Command) => {
-                "Запись брокера в Agent Hub указывает на другой файл или на другие параметры запуска. Обновите её в Agent Hub значениями ниже и подтвердите изменение"
-            }
-            HubLink::Stale(Stale::Mode) => {
-                "Запись брокера в Agent Hub настроена иначе, чем нужно: брокер должен запускаться отдельно для каждой сессии агента. Обновите её в Agent Hub значениями ниже и подтвердите изменение"
-            }
-            HubLink::Disabled => "Запись брокера в Agent Hub выключена. Включите её в Agent Hub",
-            HubLink::Foreign => {
-                "Имя брокера в Agent Hub занято другим сервером. Брокер его не трогает: удалите или переименуйте его в Agent Hub"
-            }
+            HubLink::NotListed => manual_step(),
+            HubLink::Stale(Stale::Command) => i18n::t!("installer.hub.staleCommand"),
+            HubLink::Stale(Stale::Mode) => i18n::t!("installer.hub.staleMode"),
+            HubLink::Disabled => i18n::t!("installer.hub.disabled"),
+            HubLink::Foreign => i18n::t!("installer.hub.foreign"),
         };
         let note = match self.cache {
-            Cache::Missing => {
-                " Список подключений Agent Hub на этом компьютере ещё не получен, поэтому подключение подтвердится после первой синхронизации."
-            }
-            Cache::Unreadable => {
-                " Список подключений Agent Hub на этом компьютере не прочитан, поэтому состояние неизвестно."
-            }
+            Cache::Missing => i18n::t!("installer.hub.cacheMissing"),
+            Cache::Unreadable => i18n::t!("installer.hub.cacheUnreadable"),
             Cache::Read {
                 registry_enabled: false,
-            } => {
-                " Подключения Agent Hub на этом компьютере ещё не включены: пока сессии Agent Hub используют настройки самих агентов, и брокер подключается к ним кнопками выше."
-            }
+            } => i18n::t!("installer.hub.registryOff"),
             Cache::Read {
                 registry_enabled: true,
-            } => "",
+            } => String::new(),
         };
-        Some(format!("{step}.{note}"))
+        Some(if note.is_empty() {
+            step
+        } else {
+            format!("{step} {note}")
+        })
     }
 
     /// One line for `agents status` (a terminal: technical terms are fine).
     #[must_use]
     pub fn line(&self) -> String {
         match (self.installed, self.link) {
-            (false, _) => "не установлен".into(),
-            (true, HubLink::Connected) => "подключён (по кэшу реестра хаба)".into(),
-            (true, HubLink::NotListed) => "установлен; брокера в реестре нет, нужен ручной шаг (mcp_add с подтверждением в хабе; запись — «agents connect agent-hub»)".into(),
-            (true, HubLink::Stale(_)) => "запись брокера в реестре устарела; обновите её в хабе («agents connect agent-hub» покажет значения)".into(),
-            (true, HubLink::Disabled) => "запись брокера в реестре хаба выключена".into(),
-            (true, HubLink::Foreign) => "имя vaultwarden-mcp-broker в реестре хаба занято чужим сервером".into(),
+            (false, _) => i18n::t!("installer.hub.line.notInstalled"),
+            (true, HubLink::Connected) => i18n::t!("installer.hub.line.connected"),
+            (true, HubLink::NotListed) => i18n::t!("installer.hub.line.notListed"),
+            (true, HubLink::Stale(_)) => i18n::t!("installer.hub.line.stale"),
+            (true, HubLink::Disabled) => i18n::t!("installer.hub.line.disabled"),
+            (true, HubLink::Foreign) => i18n::t!("installer.hub.line.foreign"),
         }
     }
 }
 
 /// What to do by hand, for a terminal.
-pub const TERMINAL_STEP: &str = "Agent Hub добавляет серверы в реестр только после подтверждения человеком в хабе: передайте запись инструменту mcp_add агента в сессии Agent Hub (или добавьте сервер на странице MCP хаба с теми же значениями) и подтвердите добавление в хабе";
+#[must_use]
+pub fn terminal_step() -> String {
+    i18n::t!("installer.hub.terminalStep")
+}
 
 #[cfg(test)]
 mod tests {

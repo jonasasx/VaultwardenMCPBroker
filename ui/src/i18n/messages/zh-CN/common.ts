@@ -1,0 +1,43 @@
+import type { Dict } from '../../index';
+
+export default {
+  'common.close': '关闭',
+  'common.cancel': '取消',
+  'common.retry': '重试',
+  'common.loading': '加载中…',
+  'common.expertTitle': '高级用户',
+  'common.password.show': '显示密码',
+  'common.password.hide': '隐藏密码',
+  'common.support.copy': '复制详情以便联系支持',
+  'common.support.copied': '详情已复制',
+  'common.support.copyFailed': '复制失败。请告知管理员：“{code}”。',
+  'common.risk.askOnFirstUse.title': '关闭首次使用条目时的询问？',
+  'common.risk.askOnFirstUse.text':
+    '目前，在您允许之前，代理无法使用条目。关闭询问后，这台电脑上的任何代理都可以在您不知情的情况下使用密码库中的任何条目。只有在您信任此处运行的所有代理时才可关闭。',
+  'common.risk.askOnFirstUse.confirm': '仍然关闭',
+  'common.risk.bindHost.title': '关闭与条目地址的绑定？',
+  'common.risk.bindHost.text':
+    '目前，Broker 只会把密码提供给发往条目中所列网站的网络请求。关闭绑定后，代理可以把条目中的密码发送到任何地址，包括不属于您的地址。只有在您明白为何需要时才可关闭。',
+  'common.risk.bindHost.confirm': '仍然关闭',
+  'common.risk.unattended.title': '开启无人值守模式？',
+  'common.risk.unattended.text':
+    '代理将不经询问获取密码库中的任何密码、令牌或密钥，请求不再出现。代理，或任何能把文本送到代理面前的人（网页、文件、消息：提示词注入），都可以取走密码库中的全部机密。你只能事后在活动日志中看到。带有地址的条目的地址检查仍然有效。仅在屏幕前没有人回答请求的计算机上开启。',
+  'common.risk.unattended.confirm': '开启无人值守模式',
+  'common.risk.unattended.keep': '继续询问',
+  'common.risk.keep': '保持开启',
+  'common.risk.updateAuto.title': '要自动安装更新吗？',
+  'common.risk.updateAuto.text': '新版本将不经询问直接安装。这样，谁来签署版本，谁就决定在您的密码库旁边运行什么。不开启时，Broker 只会告诉您有新版本发布。',
+  'common.risk.verifySystem': '您在此确认后，系统会在这台电脑的屏幕上再次询问您（PIN、指纹或密码）。',
+  'common.risk.verifyChallenge': '您在此确认后，这台电脑的屏幕上会弹出带有验证码的对话框。您需要在此处输入该验证码。',
+  'common.risk.verifyUnavailable': '这台电脑无法在其屏幕上询问您，因此 Broker 会拒绝此更改。',
+  'common.verify.waitingTitle': '请在这台电脑上确认',
+  'common.verify.waitingText': '系统正在请您确认。请查看这台电脑的屏幕：它可能会要求输入 PIN、指纹或密码。',
+  'common.verify.codeTitle': '输入对话框中的验证码',
+  'common.verify.codeText': '这台电脑的屏幕上已弹出带有验证码的对话框。请在此处输入验证码以确认。如果不是您发起的，请关闭对话框，不要做任何操作。',
+  'common.verify.codeLabel': '对话框中的验证码',
+  'common.verify.triesLeft': '剩余尝试次数：{count}。',
+  'common.verify.submit': '确认',
+  'common.verify.cancelled': '未确认，未做任何更改。',
+  'common.risk.updateAuto.confirm': '自动安装',
+  'common.risk.updateAuto.keep': '仅通知',
+} satisfies Dict;

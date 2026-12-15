@@ -59,7 +59,7 @@ fn bench_engine_tools() {
         .build()
         .unwrap();
     let x = TEnv::new();
-    let http = json!({"method": "GET", "url": format!("{}/bearer", x.srv.a_url), "headers": {"Authorization": "Bearer {{vw:spike:token}}"}}).to_string();
+    let http = json!({"method": "GET", "url": format!("{}/bearer", x.srv.a_url), "headers": {"Authorization": "Bearer {{vw:sample-item:token}}"}}).to_string();
     let n = 500;
     rt.block_on(async {
         for _ in 0..20 {
@@ -74,8 +74,8 @@ fn bench_engine_tools() {
             .find_bash()
             .is_ok_and(|b| !cfg!(windows) || std::path::Path::new(&b).exists())
         {
-            let exec =
-                json!({"shell": "bash", "command": r#"true "{{vw:spike:token}}""#}).to_string();
+            let exec = json!({"shell": "bash", "command": r#"true "{{vw:sample-item:token}}""#})
+                .to_string();
             for _ in 0..3 {
                 x.engine.call_tool("exec", exec.as_bytes()).await;
             }
@@ -116,7 +116,7 @@ fn bench_mcp(wrapped: bool) {
         .collect();
         (
             RpcClient::start(&broker, &args, &[], true),
-            "{{vw:spike:token}}",
+            "{{vw:sample-item:token}}",
         )
     } else {
         (RpcClient::start(&fake, &[], &[], true), "plain")

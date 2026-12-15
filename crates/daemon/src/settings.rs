@@ -33,6 +33,13 @@ pub struct Policy {
     /// The server the connection form offers when none is saved yet (`policy.json`: `default_server`); empty
     /// when the administrator gave none or the value is not a valid address.
     pub default_server: String,
+    /// The administrator turned the user verification off (`policy.json`: `"user_verification": "off"`): a machine
+    /// without a screen, where nothing can ask a person (docs/user-verification.md). Only the word `off` does it,
+    /// and only in a file that an administrator owns (the user account cannot have written it); anything else, and a
+    /// damaged file, leave the check on.
+    pub user_verification_off: bool,
+    /// The file asks for `off`, but it is not owned by an administrator: the request is ignored (and journalled).
+    pub user_verification_untrusted: bool,
 }
 
 impl Default for Policy {
@@ -42,6 +49,8 @@ impl Default for Policy {
             invalid: false,
             allow_weak_kdf: false,
             default_server: String::new(),
+            user_verification_off: false,
+            user_verification_untrusted: false,
         }
     }
 }
@@ -51,6 +60,19 @@ struct PolicyFile {
     max_retention_days: Option<u32>,
     allow_weak_kdf: Option<bool>,
     default_server: Option<String>,
+    user_verification: Option<String>,
+}
+
+fn wants_off(p: &PolicyFile) -> bool {
+    p.user_verification
+        .as_ref()
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("off"))
+}
+
+/// Whether a policy file may turn the verification off: an administrator owns it (a development build, which runs in
+/// folders of the user, believes any file).
+fn trusted(path: &Path) -> bool {
+    crate::DEV_ENV || crate::sys::owned_by_administrator(path)
 }
 
 impl Policy {
@@ -59,29 +81,34 @@ impl Policy {
     pub fn load(path: &Path) -> Policy {
         match std::fs::read(path) {
             Ok(b) => match serde_json::from_slice::<PolicyFile>(&b) {
-                Ok(p) => Policy {
-                    max_retention_days: p.max_retention_days.unwrap_or(DEFAULT_MAX_RETENTION_DAYS),
-                    invalid: false,
-                    allow_weak_kdf: p.allow_weak_kdf.unwrap_or(false),
-                    default_server: p
-                        .default_server
-                        .map(|u| u.trim().trim_end_matches('/').to_string())
-                        .filter(|u| check_server(u).is_ok())
-                        .unwrap_or_default(),
-                },
+                Ok(p) => {
+                    let off = wants_off(&p);
+                    Policy {
+                        max_retention_days: p
+                            .max_retention_days
+                            .unwrap_or(DEFAULT_MAX_RETENTION_DAYS),
+                        invalid: false,
+                        allow_weak_kdf: p.allow_weak_kdf.unwrap_or(false),
+                        default_server: p
+                            .default_server
+                            .map(|u| u.trim().trim_end_matches('/').to_string())
+                            .filter(|u| check_server(u).is_ok())
+                            .unwrap_or_default(),
+                        user_verification_off: off && trusted(path),
+                        user_verification_untrusted: off && !trusted(path),
+                    }
+                }
                 Err(_) => Policy {
                     max_retention_days: 0,
                     invalid: true,
-                    allow_weak_kdf: false,
-                    default_server: String::new(),
+                    ..Policy::default()
                 },
             },
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Policy::default(),
             Err(_) => Policy {
                 max_retention_days: 0,
                 invalid: true,
-                allow_weak_kdf: false,
-                default_server: String::new(),
+                ..Policy::default()
             },
         }
     }
@@ -168,6 +195,192 @@ impl HeadlessMode {
     }
 }
 
+/// What the daemon does about a new release.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UpdatePolicy {
+    /// Check, download, verify and install by itself when nothing is waiting for an answer. An explicit choice:
+    /// code arrives without a question, so it is never the default.
+    #[serde(rename = "auto")]
+    Auto,
+    /// Check and tell (the default); installing is the user's click or command, a forced update too.
+    #[default]
+    #[serde(rename = "notify")]
+    Notify,
+    /// No checks.
+    #[serde(rename = "off")]
+    Off,
+}
+
+impl UpdatePolicy {
+    /// Parses `auto`, `notify` or `off`.
+    #[must_use]
+    pub fn parse(s: &str) -> Option<UpdatePolicy> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "auto" => Some(UpdatePolicy::Auto),
+            "notify" => Some(UpdatePolicy::Notify),
+            "off" => Some(UpdatePolicy::Off),
+            _ => None,
+        }
+    }
+
+    /// The name used in `settings.json`, the API and the CLI.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            UpdatePolicy::Auto => "auto",
+            UpdatePolicy::Notify => "notify",
+            UpdatePolicy::Off => "off",
+        }
+    }
+}
+
+/// Whether a person answers the approval questions of the agents.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ApprovalMode {
+    /// A person answers (the default): once, always for a site, or deny.
+    #[default]
+    #[serde(rename = "ask")]
+    Ask,
+    /// Unattended: every call is allowed without a question (the audit trail marks it `allowed_auto`). Host binding,
+    /// the locked vault and the scrubbing of the output stay as they are.
+    #[serde(rename = "allow_all")]
+    AllowAll,
+}
+
+impl ApprovalMode {
+    /// Parses `ask` or `allow_all`.
+    #[must_use]
+    pub fn parse(s: &str) -> Option<ApprovalMode> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "ask" => Some(ApprovalMode::Ask),
+            "allow_all" => Some(ApprovalMode::AllowAll),
+            _ => None,
+        }
+    }
+
+    /// The name used in `settings.json`, the API and the CLI.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ApprovalMode::Ask => "ask",
+            ApprovalMode::AllowAll => "allow_all",
+        }
+    }
+}
+
+/// The approval mode a fresh installation starts with. One line to change it; the first-run step of the window
+/// preselects it (`approval_default` in the status) and shows the notice `wizard.requests.defaultNotice` when it is
+/// not `ask`.
+pub const DEFAULT_APPROVAL_MODE: ApprovalMode = ApprovalMode::Ask;
+
+/// The durations of the timed unattended mode, as the window and `--for` name them.
+pub const ALLOW_ALL_DURATIONS: [(&str, u64); 3] = [("1h", 3_600), ("24h", 86_400), ("7d", 604_800)];
+
+/// Parses an unattended duration: `1h`, `24h`, `7d`; `forever` and the empty string mean until it is turned off
+/// (`Ok(None)`).
+///
+/// # Errors
+/// `Err(())` for anything else.
+#[allow(clippy::result_unit_err)]
+pub fn parse_allow_all_for(s: &str) -> Result<Option<std::time::Duration>, ()> {
+    let s = s.trim().to_ascii_lowercase();
+    if s.is_empty() || s == "forever" {
+        return Ok(None);
+    }
+    ALLOW_ALL_DURATIONS
+        .iter()
+        .find(|(n, _)| *n == s)
+        .map(|(_, secs)| Some(std::time::Duration::from_secs(*secs)))
+        .ok_or(())
+}
+
+/// The longest end of the unattended mode that the daemon itself sets (7 days); a later one in the file was
+/// not written by it.
+pub const ALLOW_ALL_MAX: std::time::Duration = std::time::Duration::from_secs(604_800);
+
+/// A change of the settings that takes protection away. Each needs the verification of the person
+/// (docs/user-verification.md) from every way in: the window, the terminal and the installer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Weakening {
+    /// Questions on the first use are turned off.
+    AskOnFirstUse,
+    /// The binding of a value to the host of the item is turned off.
+    BindHost,
+    /// The unattended mode comes on, or its end moves away.
+    Unattended,
+    /// Updates install themselves.
+    AutoUpdate,
+    /// The program stops looking for updates: a fixed version stays, security fixes and a required update included.
+    UpdatesOff,
+    /// The saved sign-in is kept longer than the default.
+    Retention,
+    /// The vault locks after a longer idle time, or never.
+    IdleLock,
+    /// The vault password goes to another server from now on.
+    ServerAddress,
+    /// The machine is declared to have no screen: the verification itself would no longer find one.
+    Headless,
+}
+
+impl Weakening {
+    /// The key of the sentence in the dictionary (`daemon.verify.weaken.<key>`).
+    #[must_use]
+    pub fn key(self) -> &'static str {
+        match self {
+            Weakening::AskOnFirstUse => "askOnFirstUse",
+            Weakening::BindHost => "bindHost",
+            Weakening::Unattended => "unattended",
+            Weakening::AutoUpdate => "autoUpdate",
+            Weakening::UpdatesOff => "updatesOff",
+            Weakening::Retention => "retention",
+            Weakening::IdleLock => "idleLock",
+            Weakening::ServerAddress => "serverAddress",
+            Weakening::Headless => "headless",
+        }
+    }
+}
+
+/// What `new` takes away from `old`. Empty: the change is not a weakening.
+#[must_use]
+pub fn weakenings(old: &Settings, new: &Settings) -> Vec<Weakening> {
+    let mut v = Vec::new();
+    if old.ask_on_first_use && !new.ask_on_first_use {
+        v.push(Weakening::AskOnFirstUse);
+    }
+    if old.bind_host && !new.bind_host {
+        v.push(Weakening::BindHost);
+    }
+    if crate::http::allow_all_widened(old, new) {
+        v.push(Weakening::Unattended);
+    }
+    if old.update_policy != UpdatePolicy::Auto && new.update_policy == UpdatePolicy::Auto {
+        v.push(Weakening::AutoUpdate);
+    }
+    if old.update_policy != UpdatePolicy::Off && new.update_policy == UpdatePolicy::Off {
+        v.push(Weakening::UpdatesOff);
+    }
+    // longer than before and longer than the default (7 days): a longer period is more time for a copy of
+    // `session.bin` to be useful; shortening, or going up to the default, is not asked
+    // (`0`, until the daemon stops, is the shortest and is smaller than any number of days)
+    if new.retention_days > old.retention_days
+        && new.retention_days > Settings::default().retention_days
+    {
+        v.push(Weakening::Retention);
+    }
+    // a longer time before the vault locks by itself (`0` is never, the longest)
+    let idle = |m: u32| if m == 0 { u32::MAX } else { m };
+    if idle(new.idle_lock_minutes) > idle(old.idle_lock_minutes) {
+        v.push(Weakening::IdleLock);
+    }
+    if !old.server.is_empty() && new.server != old.server {
+        v.push(Weakening::ServerAddress);
+    }
+    if old.headless != HeadlessMode::On && new.headless == HeadlessMode::On {
+        v.push(Weakening::Headless);
+    }
+    v
+}
+
 /// The `headless` mode written in a settings file (the installer reads it before a daemon exists); `Auto` when
 /// the file or the field is missing.
 #[must_use]
@@ -204,6 +417,15 @@ pub struct Settings {
     pub device_id: String,
     /// A machine without a screen (`auto`, `true`, `false`).
     pub headless: HeadlessMode,
+    /// What to do about a new release (`auto`, `notify`, `off`).
+    pub update_policy: UpdatePolicy,
+    /// Language of the texts: `auto` (follow the system) or a language id (`en`, `ru`, `pt-BR`, ...).
+    pub language: String,
+    /// `ask` (default) or `allow_all` (unattended). A person switches it, in the window or in a terminal.
+    pub approval_mode: ApprovalMode,
+    /// The end of the unattended mode, RFC 3339 (`None`: until a person turns it off). Meaningful only with
+    /// `allow_all`; once it has passed the daemon goes back to `ask` by itself.
+    pub allow_all_until: Option<String>,
 }
 
 impl Default for Settings {
@@ -218,11 +440,25 @@ impl Default for Settings {
             idle_lock_minutes: 0,
             device_id: String::new(),
             headless: HeadlessMode::Auto,
+            update_policy: UpdatePolicy::Notify,
+            language: i18n::AUTO.to_string(),
+            approval_mode: DEFAULT_APPROVAL_MODE,
+            allow_all_until: None,
         }
     }
 }
 
-/// A rejected settings value, with the field and a Russian message.
+/// The `language` written in a settings file (`auto`, or a language id): read without a running daemon, for the
+/// entry points that choose the language before they do anything else. `None` when there is no file, no field or
+/// an invalid value.
+#[must_use]
+pub fn read_language_setting(path: &Path) -> Option<String> {
+    let v = serde_json::from_slice::<serde_json::Value>(&std::fs::read(path).ok()?).ok()?;
+    let lang = v.get("language")?.as_str()?;
+    i18n::is_valid_setting(lang).then(|| lang.to_string())
+}
+
+/// A rejected settings value, with the field and a message in the language of the daemon.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Invalid {
     /// Field name.
@@ -236,7 +472,7 @@ pub struct Invalid {
 /// # Errors
 /// A message for the user.
 pub fn check_server(url: &str) -> Result<(), String> {
-    let bad = || "Адрес сервера должен начинаться с https://".to_string();
+    let bad = || i18n::t!("daemon.settings.serverHttps");
     let url = url.trim();
     let (scheme, rest) = url.split_once("://").ok_or_else(bad)?;
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
@@ -246,7 +482,7 @@ pub fn check_server(url: &str) -> Result<(), String> {
             .chars()
             .any(|c| c.is_whitespace() || c.is_control())
     {
-        return Err("Адрес сервера записан неверно".into());
+        return Err(i18n::t!("daemon.settings.serverInvalid"));
     }
     match scheme.to_ascii_lowercase().as_str() {
         "https" => Ok(()),
@@ -259,7 +495,7 @@ pub fn check_server(url: &str) -> Result<(), String> {
             if host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "::1" {
                 Ok(())
             } else {
-                Err("Адрес сервера должен начинаться с https://".into())
+                Err(bad())
             }
         }
         _ => Err(bad()),
@@ -279,7 +515,7 @@ pub fn check_email(email: &str) -> Result<(), String> {
     if ok {
         Ok(())
     } else {
-        Err("Почта записана неверно".into())
+        Err(i18n::t!("daemon.settings.emailInvalid"))
     }
 }
 
@@ -304,17 +540,32 @@ impl Settings {
         if !policy.allows(self.retention_days) {
             return Err(Invalid {
                 field: "retention_days",
-                message: format!(
-                    "Срок хранения пароля: {}. Администратор разрешил не больше {} дн.",
-                    RETENTION_CHOICES.map(|d| d.to_string()).join(", "),
-                    policy.max_retention_days
+                message: i18n::t!(
+                    "daemon.settings.retentionChoices",
+                    choices = RETENTION_CHOICES.map(|d| d.to_string()).join(", "),
+                    count = policy.max_retention_days
                 ),
             });
         }
         if self.idle_lock_minutes > 1440 {
             return Err(Invalid {
                 field: "idle_lock_minutes",
-                message: "Автоблокировка: от 1 до 1440 минут или 0, чтобы выключить".into(),
+                message: i18n::t!("daemon.settings.idleLockRange"),
+            });
+        }
+        if !i18n::is_valid_setting(&self.language) {
+            return Err(Invalid {
+                field: "language",
+                message: language_invalid_text(),
+            });
+        }
+        if let Some(u) = &self.allow_all_until
+            && (self.approval_mode != ApprovalMode::AllowAll
+                || crate::clock::parse_rfc3339(u).is_none())
+        {
+            return Err(Invalid {
+                field: "allow_all_until",
+                message: i18n::t!("daemon.settings.allowAllUntilInvalid"),
             });
         }
         Ok(())
@@ -323,6 +574,8 @@ impl Settings {
 
 /// The settings file in memory.
 pub struct SettingsStore {
+    /// Held by whoever reads the settings, changes a copy and writes it back (`txn`).
+    txn: Mutex<()>,
     path: PathBuf,
     cur: RwLock<Settings>,
     integrity: Option<std::sync::Arc<Integrity>>,
@@ -332,11 +585,27 @@ pub struct SettingsStore {
 const SETTINGS_FILE: &str = "settings.json";
 const DECISIONS_FILE: &str = "decisions.json";
 
+/// The text of a rejected `language`: the values that are accepted.
+#[must_use]
+pub fn language_invalid_text() -> String {
+    let ids: Vec<&str> = i18n::Lang::ALL.iter().map(|l| l.id()).collect();
+    i18n::t!(
+        "daemon.settings.languageInvalid",
+        values = format!("{}, {}", i18n::AUTO, ids.join(", "))
+    )
+}
+
 /// What the daemon says when it finds `settings.json` changed outside of itself.
-pub const SETTINGS_TAMPERED: &str = "Файл настроек был изменён не через брокер, настройки сброшены к безопасным значениям (спрашивать при первом использовании, привязка к хосту). Проверьте адрес сервера и почту и введите их заново.";
+#[must_use]
+pub fn settings_tampered_text() -> String {
+    i18n::t!("daemon.settings.tampered")
+}
+
 /// What the daemon says when it finds `decisions.json` changed outside of itself.
-pub const DECISIONS_TAMPERED: &str =
-    "Файл решений «Всегда» был изменён не через брокер, все решения «Всегда» сброшены.";
+#[must_use]
+pub fn decisions_tampered_text() -> String {
+    i18n::t!("daemon.settings.decisionsTampered")
+}
 
 impl SettingsStore {
     /// Loads `path`; a missing or unreadable file gives the defaults (the next save rewrites it).
@@ -357,18 +626,32 @@ impl SettingsStore {
         let bytes = std::fs::read(&path).ok();
         let mut notice = None;
         let mut s: Settings = Settings::default();
-        let tampered = integrity
+        let mut tampered = integrity
             .as_ref()
             .is_some_and(|i| i.check(SETTINGS_FILE, bytes.as_deref()) == Verdict::Tampered);
+        // the unattended mode is new: a file that says it is on, and that the daemon cannot show it wrote itself
+        // (no checksum recorded: both files of the check were removed, or this is a first start), is not believed
+        if !tampered
+            && let (Some(i), Some(b)) = (&integrity, &bytes)
+            && serde_json::from_slice::<Settings>(b)
+                .is_ok_and(|f| f.approval_mode == ApprovalMode::AllowAll)
+            && !i.is_recorded(SETTINGS_FILE, b)
+        {
+            tampered = true;
+        }
         if tampered {
-            notice = Some(SETTINGS_TAMPERED.to_string());
+            notice = Some(settings_tampered_text());
         } else if let Some(b) = &bytes {
             s = serde_json::from_slice(b).unwrap_or_default();
         }
         if !policy.allows(s.retention_days) {
             s.retention_days = policy.clamp(s.retention_days);
         }
+        if !i18n::is_valid_setting(&s.language) {
+            s.language = i18n::AUTO.to_string();
+        }
         let store = SettingsStore {
+            txn: Mutex::new(()),
             path,
             cur: RwLock::new(s),
             integrity,
@@ -381,6 +664,14 @@ impl SettingsStore {
             i.record(SETTINGS_FILE, b);
         }
         (store, notice)
+    }
+
+    /// The lock of a read-modify-write: a writer that takes a copy with [`SettingsStore::get`], changes it and
+    /// saves it with [`SettingsStore::set`] holds this meanwhile, so that no writer saves a copy that an
+    /// earlier writer has already made stale (a mode that a person turned off must not come back). Not
+    /// re-entrant, and not to be held across an `await`.
+    pub fn txn(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.txn.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// A copy of the current settings.
@@ -413,6 +704,9 @@ impl engine::SettingsSource for SettingsStore {
         engine::Settings {
             ask_on_first_use: s.ask_on_first_use,
             bind_host: s.bind_host,
+            // the end of a timed mode is judged by `AllowAll`, which the engine does not see; the daemon tells its
+            // clients through `WireSettings`
+            allow_all: false,
         }
     }
 }
@@ -494,7 +788,7 @@ impl DecisionsFileStore {
         } else if let (Some(i), Some(b)) = (&store.integrity, &bytes) {
             i.record(DECISIONS_FILE, b);
         }
-        (store, tampered.then(|| DECISIONS_TAMPERED.to_string()))
+        (store, tampered.then(decisions_tampered_text))
     }
 
     fn save(&self, items: &[StoredDecision]) {

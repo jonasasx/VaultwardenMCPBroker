@@ -8,6 +8,7 @@ use std::time::{Duration, SystemTime};
 
 use serde::Serialize;
 
+use crate::allow_all::AllowAll;
 use crate::approvals::Approvals;
 use crate::audit::AuditLog;
 use crate::clock::{Clock, rfc3339};
@@ -15,7 +16,9 @@ use crate::gate::Gate;
 use crate::integrations::Integrations;
 use crate::paths::Paths;
 use crate::settings::{DecisionsFileStore, Policy, SettingsStore};
+use crate::updates::Updater;
 use crate::vault::Vault;
+use crate::verify::Verifier;
 use crate::window::Window;
 
 /// A connected IPC client, as shown in the window.
@@ -79,6 +82,14 @@ impl RateLimiter {
         h.push_back(now);
         Ok(())
     }
+
+    /// Takes the latest counted attempt back: it ended well and is no reason to hold the next one off.
+    pub fn refund(&self) {
+        self.hits
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop_back();
+    }
 }
 
 /// Everything the IPC server and the window need.
@@ -103,6 +114,11 @@ pub struct App {
     pub window: Arc<Window>,
     /// The gate.
     pub gate: Gate,
+    /// The unattended mode.
+    pub allow_all: Arc<AllowAll>,
+    /// The user verification: what the person must answer on the screen before key material leaves or the
+    /// protection is weakened (docs/user-verification.md).
+    pub verifier: Arc<Verifier>,
     /// Only a client running this image may use the IPC (`None`: no check, tests only).
     pub allowed_image: Option<PathBuf>,
     /// Limits `POST /api/unlock`.
@@ -124,6 +140,8 @@ pub struct App {
     chain_override: Mutex<Option<Vec<crate::sys::ProcInfo>>>,
     /// Agents and wrapping (plugged in by the binary; none in tests and bare daemons).
     integrations: OnceLock<Arc<dyn Integrations>>,
+    /// Updates of the program (plugged in by the binary; none in tests and bare daemons).
+    updater: OnceLock<Arc<dyn Updater>>,
     /// Daemon version.
     pub version: &'static str,
     /// Start time.
@@ -147,6 +165,8 @@ impl App {
         audit: Arc<AuditLog>,
         window: Arc<Window>,
         gate: Gate,
+        allow_all: Arc<AllowAll>,
+        verifier: Arc<Verifier>,
         allowed_image: Option<PathBuf>,
     ) -> App {
         let started = clock.now();
@@ -161,6 +181,8 @@ impl App {
             audit,
             window,
             gate,
+            allow_all,
+            verifier,
             allowed_image,
             unlock_limiter: RateLimiter::new(5, Duration::from_secs(60)),
             check_limiter: RateLimiter::new(12, Duration::from_secs(60)),
@@ -171,6 +193,7 @@ impl App {
             #[cfg(any(test, feature = "dev-env"))]
             chain_override: Mutex::new(None),
             integrations: OnceLock::new(),
+            updater: OnceLock::new(),
             version: env!("CARGO_PKG_VERSION"),
             started,
             clients: Mutex::new(HashMap::new()),
@@ -220,6 +243,24 @@ impl App {
             .clone()
     }
 
+    /// A person changed the settings: journals a change of the approval mode and, when the unattended mode has
+    /// just come on, answers the requests that wait.
+    pub fn settings_changed(
+        &self,
+        old: &crate::settings::Settings,
+        new: &crate::settings::Settings,
+        via: &str,
+        agent: Option<&str>,
+    ) {
+        if old.approval_mode == new.approval_mode && old.allow_all_until == new.allow_all_until {
+            return;
+        }
+        self.allow_all.journal_change(old, new, via, agent);
+        if self.allow_all.is_on() {
+            self.approvals.auto_resolve_pending();
+        }
+    }
+
     /// Plugs in the agents and wrapping (once).
     pub fn set_integrations(&self, i: Arc<dyn Integrations>) {
         let _ = self.integrations.set(i);
@@ -231,11 +272,22 @@ impl App {
         self.integrations.get().cloned()
     }
 
+    /// Plugs in the updater (once).
+    pub fn set_updater(&self, u: Arc<dyn Updater>) {
+        let _ = self.updater.set(u);
+    }
+
+    /// The updater, when plugged in.
+    #[must_use]
+    pub fn updater(&self) -> Option<Arc<dyn Updater>> {
+        self.updater.get().cloned()
+    }
+
     /// What the window may offer.
     #[must_use]
     pub fn capabilities(&self) -> serde_json::Value {
         let on = self.integrations.get().is_some();
-        serde_json::json!({"clients": on, "wrap": on})
+        serde_json::json!({"clients": on, "wrap": on, "updates": self.updater.get().is_some()})
     }
 
     /// A new connection id.

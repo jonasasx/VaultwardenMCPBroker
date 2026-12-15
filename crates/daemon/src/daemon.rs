@@ -1,7 +1,6 @@
 //! Start and stop of a daemon: one instance per user (an exclusive lock file), the IPC listener, the window
 //! server, the timer.
 
-use std::fs::File;
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -11,6 +10,7 @@ use serde_json::json;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
+use crate::allow_all::AllowAll;
 use crate::app::App;
 use crate::approvals::{Approvals, DEFAULT_TIMEOUT};
 use crate::audit::AuditLog;
@@ -23,11 +23,12 @@ use crate::integrity::Integrity;
 use crate::ipc::Listener;
 use crate::ipc_server;
 use crate::paths::{Paths, policy_path};
-use crate::protector::{Protector, platform_protector};
+use crate::protector::{Protector, Purpose, platform_protector};
 use crate::session_store::SessionStore;
 use crate::settings::{DecisionsFileStore, HeadlessMode, Policy, SettingsStore};
 use crate::sys;
 use crate::vault::Vault;
+use crate::verify::{UserVerifier, Verifier};
 use crate::window::{
     BrowserOpener, NoBrowser, NoNotifier, Notifier, Opener, SystemNotifier, Window,
 };
@@ -71,8 +72,16 @@ pub struct DaemonConfig {
     pub restore: bool,
     /// Agents and wrapping for the window.
     pub integrations: Option<Arc<dyn Integrations>>,
+    /// Updates of the program (checks, install); `None`: this build has none.
+    pub updater: Option<Arc<dyn crate::updates::Updater>>,
+    /// How often the background task of the `auto` policy looks.
+    pub update_timing: crate::updates::AutoTiming,
     /// Protection of the key of the files' checksums (default: the platform's, with an entropy file of its own).
     pub integrity_protector: Option<Box<dyn Protector>>,
+    /// Asks the person on the screen (Windows Hello, the system password prompt, a dialog with a code). The
+    /// default is the backend of the system; a development build also reads `VW_MCP_BROKER_VERIFIER`. Tests
+    /// pass a fake: the real dialogs do not run in CI.
+    pub verifier: Arc<dyn UserVerifier>,
     /// Development builds only: serve the window also to a caller that has an agent among its parent
     /// processes. Always false in a release build.
     pub skip_agent_check: bool,
@@ -113,7 +122,10 @@ impl DaemonConfig {
             tick_every: Some(Duration::from_secs(10)),
             restore: true,
             integrations: None,
+            updater: None,
+            update_timing: crate::updates::AutoTiming::default(),
             integrity_protector: None,
+            verifier: crate::verify::system_backend(),
             skip_agent_check: dev("VW_MCP_BROKER_SKIP_AGENT_CHECK"),
         }
     }
@@ -145,6 +157,46 @@ impl From<io::Error> for StartError {
     }
 }
 
+/// The exclusive lock of a data directory: one daemon, or one offline writer, at a time.
+///
+/// The lock is given back by an explicit unlock, on every way out (the guard's `Drop`), not by closing the file.
+/// Closing is not enough: Windows releases the locks of a closed file "when resources allow", and on Unix a
+/// `flock` belongs to the open file description, which a process forked by another thread at that moment keeps
+/// open until its `exec`. A daemon started right after the holder is gone would then find the directory taken.
+struct DirLock(Option<std::fs::File>);
+
+impl DirLock {
+    /// Takes the lock of `paths`.
+    ///
+    /// # Errors
+    /// [`StartError::AlreadyRunning`] when it is held; I/O errors otherwise.
+    fn acquire(paths: &Paths) -> Result<DirLock, StartError> {
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(paths.lock())?;
+        match file.try_lock() {
+            Ok(()) => Ok(DirLock(Some(file))),
+            Err(std::fs::TryLockError::WouldBlock) => Err(StartError::AlreadyRunning),
+            Err(std::fs::TryLockError::Error(e)) => Err(StartError::Io(e)),
+        }
+    }
+
+    /// Gives the lock back at once.
+    fn release(&mut self) {
+        if let Some(f) = self.0.take() {
+            let _ = f.unlock();
+        }
+    }
+}
+
+impl Drop for DirLock {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
 /// A running daemon.
 pub struct Daemon {
     /// The shared state (tests reach into it).
@@ -155,7 +207,7 @@ pub struct Daemon {
     pub endpoint: String,
     stops: Vec<Arc<Notify>>,
     tasks: Vec<JoinHandle<()>>,
-    lock_file: Option<File>,
+    lock: DirLock,
 }
 
 impl Daemon {
@@ -166,28 +218,39 @@ impl Daemon {
     pub async fn start(cfg: DaemonConfig) -> Result<Daemon, StartError> {
         let paths = cfg.paths.clone();
         fsutil::ensure_private_dir(&paths.dir)?;
-        let lock_file = std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(paths.lock())?;
-        match lock_file.try_lock() {
-            Ok(()) => {}
-            Err(std::fs::TryLockError::WouldBlock) => return Err(StartError::AlreadyRunning),
-            Err(std::fs::TryLockError::Error(e)) => return Err(StartError::Io(e)),
-        }
+        let lock = DirLock::acquire(&paths)?;
         let clock = cfg.clock;
         let policy = Policy::load(&cfg.policy_path);
         let audit = Arc::new(AuditLog::new(paths.audit_dir(), Arc::clone(&clock)));
         audit.prune();
+        if policy.user_verification_untrusted {
+            audit.daemon_event(
+                "policy",
+                &[
+                    (
+                        "note",
+                        json!("policy.json asks to turn the user verification off, but an administrator does not own it: ignored"),
+                    ),
+                    ("status", json!("error")),
+                ],
+            );
+        }
         // the files of settings and decisions are checked against the checksums of the daemon's own writes
-        let integrity_protector = cfg
-            .integrity_protector
-            .unwrap_or_else(|| platform_protector(&paths.dir.join("integrity.entropy")));
+        let integrity_protector = cfg.integrity_protector.unwrap_or_else(|| {
+            platform_protector(&paths.dir.join("integrity.entropy"), Purpose::Integrity)
+        });
         let integrity = Arc::new(Integrity::open(&paths, Some(integrity_protector)));
         let (settings, settings_notice) =
             SettingsStore::load_checked(paths.settings(), &policy, Some(Arc::clone(&integrity)));
         let settings = Arc::new(settings);
+        // an explicit language in the settings is the language of this process (`auto` leaves what the entry
+        // point chose)
+        {
+            let lang = settings.get().language;
+            if lang != i18n::AUTO {
+                crate::lang::apply_setting(&lang);
+            }
+        }
         let (decisions, decisions_notice) = DecisionsFileStore::load_checked(
             paths.decisions(),
             Arc::clone(&clock),
@@ -213,7 +276,7 @@ impl Daemon {
         }
         let protector = cfg
             .protector
-            .unwrap_or_else(|| platform_protector(&paths.entropy()));
+            .unwrap_or_else(|| platform_protector(&paths.entropy(), Purpose::Session));
         let store = SessionStore::new(paths.session(), protector);
         let vault = Vault::new(
             Arc::clone(&clock),
@@ -258,6 +321,12 @@ impl Daemon {
             Arc::clone(&audit),
         ));
         approvals.set_headless_grace(cfg.headless_grace);
+        let allow_all = Arc::new(AllowAll::new(
+            Arc::clone(&settings),
+            Arc::clone(&clock),
+            Arc::clone(&audit),
+        ));
+        approvals.set_allow_all(Arc::clone(&allow_all));
         let gate = Gate::new(
             Arc::clone(&vault),
             Arc::clone(&settings),
@@ -266,7 +335,23 @@ impl Daemon {
             Arc::clone(&audit),
             Arc::clone(&window),
             Arc::clone(&clock),
+            Arc::clone(&allow_all),
         );
+        // the lock file keeps the daemon and the installer to one prompt at a time, however many processes ask
+        let verifier = Arc::new(
+            Verifier::new(
+                cfg.verifier,
+                Arc::clone(&clock),
+                policy.user_verification_off,
+            )
+            .with_lock_file(paths.dir.join(crate::verify::LOCK_FILE)),
+        );
+        {
+            // the prompt appears on the screen of the user: the daemon needs one, and the session of the
+            // user at the console
+            let w = Arc::clone(&window);
+            verifier.set_screen_source(Arc::new(move || w.shows_ui()));
+        }
         let endpoint = cfg.endpoint.unwrap_or_else(|| paths.endpoint());
         let mut app = App::new(
             clock,
@@ -279,6 +364,8 @@ impl Daemon {
             audit,
             Arc::clone(&window),
             gate,
+            allow_all,
+            verifier,
             cfg.allowed_image,
         );
         app.skip_agent_check = cfg.skip_agent_check;
@@ -290,13 +377,35 @@ impl Daemon {
         if let Some(i) = cfg.integrations {
             app.set_integrations(i);
         }
-        let listener = Listener::bind(&endpoint).map_err(|e| {
-            if e.kind() == io::ErrorKind::AddrInUse || e.kind() == io::ErrorKind::PermissionDenied {
-                StartError::AlreadyRunning
-            } else {
-                StartError::Io(e)
+        if let Some(u) = cfg.updater {
+            app.set_updater(u);
+        }
+        // The lock is ours, so a taken endpoint belongs to a daemon that is going away (an update starts the next one
+        // as the old one exits; the connections of the old one close a moment after it): it is waited for briefly
+        let bind_deadline = tokio::time::Instant::now() + Duration::from_millis(500);
+        let listener = loop {
+            match Listener::bind(&endpoint) {
+                Ok(l) => break l,
+                Err(e)
+                    if (e.kind() == io::ErrorKind::AddrInUse
+                        || e.kind() == io::ErrorKind::PermissionDenied)
+                        && tokio::time::Instant::now() < bind_deadline =>
+                {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                Err(e) => {
+                    return Err(
+                        if e.kind() == io::ErrorKind::AddrInUse
+                            || e.kind() == io::ErrorKind::PermissionDenied
+                        {
+                            StartError::AlreadyRunning
+                        } else {
+                            StartError::Io(e)
+                        },
+                    );
+                }
             }
-        })?;
+        };
         let http_listener = http::bind(cfg.http_port).await?;
         let http_port = http_listener.local_addr()?.port();
         window.set_port(http_port);
@@ -312,7 +421,11 @@ impl Daemon {
 
         app.audit.daemon_event(
             "daemon",
-            &[("note", json!("start")), ("version", json!(app.version))],
+            &[
+                ("note", json!("start")),
+                ("version", json!(app.version)),
+                ("key_store", crate::protector::key_store_json()),
+            ],
         );
         // The stored key is restored before anyone is served: a client that connects meanwhile waits in the
         // pipe backlog instead of being told "locked" for a vault that is about to open.
@@ -341,6 +454,15 @@ impl Daemon {
             )),
         ];
         let mut stops = vec![s_ipc, s_http];
+        if app.updater().is_some() {
+            let stop = Arc::new(Notify::new());
+            tasks.push(tokio::spawn(crate::updates::run_auto(
+                Arc::clone(&app),
+                cfg.update_timing,
+                Arc::clone(&stop),
+            )));
+            stops.push(stop);
+        }
         if let Some(period) = cfg.tick_every {
             let vault = Arc::clone(&app.vault);
             let audit = Arc::clone(&app.audit);
@@ -367,7 +489,7 @@ impl Daemon {
             endpoint,
             stops,
             tasks,
-            lock_file: Some(lock_file),
+            lock,
         })
     }
 
@@ -379,37 +501,170 @@ impl Daemon {
         for s in &self.stops {
             s.notify_one();
         }
-        for t in self.tasks.drain(..) {
-            let _ = tokio::time::timeout(Duration::from_secs(2), t).await;
+        for mut t in self.tasks.drain(..) {
+            // A task that does not finish in time is cancelled and awaited: dropping its handle would leave it
+            // running with its listener, and the next start would find the endpoint taken.
+            if tokio::time::timeout(Duration::from_secs(2), &mut t)
+                .await
+                .is_err()
+            {
+                t.abort();
+                let _ = t.await;
+            }
         }
         self.app.vault.shutdown();
         self.app
             .audit
             .daemon_event("daemon", &[("note", json!("stop"))]);
         let _ = std::fs::remove_file(self.app.paths.info());
-        drop(self.lock_file.take());
+        #[cfg(unix)]
+        let _ = std::fs::remove_file(&self.endpoint);
+        crate::ipc::wait_endpoint_free(&self.endpoint).await;
+        self.release_lock();
     }
 
-    /// Stops the tasks at once, without any cleanup: what a crash looks like from the outside (tests).
-    pub fn crash(mut self) {
-        for t in self.tasks.drain(..) {
+    /// Gives the lock of the data directory back at once (see [`DirLock`]).
+    fn release_lock(&mut self) {
+        self.lock.release();
+    }
+
+    /// Stops the tasks at once, without any cleanup: what a crash looks like from the outside (tests). It returns
+    /// when every task is gone, so the listeners they owned are closed: `abort` only asks the runtime to drop a
+    /// task, and a daemon started right after it could still find the endpoint taken.
+    pub async fn crash(mut self) {
+        for t in &self.tasks {
             t.abort();
         }
+        for t in self.tasks.drain(..) {
+            let _ = t.await;
+        }
         self.app.vault.shutdown();
-        drop(self.lock_file.take());
+        crate::ipc::wait_endpoint_free(&self.endpoint).await;
+        self.release_lock();
     }
 }
 
-/// The `vaultwarden-mcp-broker daemon` entry point: runs until Ctrl-C.
+/// Returns when the operating system asks the daemon to stop: Ctrl-C, and on Unix also SIGTERM (`systemctl stop`,
+/// `kill`, the installer). A process without a console never gets Ctrl-C and waits for the OS to end it.
+async fn wait_for_stop() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        if let Ok(mut term) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = term.recv() => {}
+                r = tokio::signal::ctrl_c() => {
+                    if r.is_err() {
+                        std::future::pending::<()>().await;
+                    }
+                }
+            }
+            return;
+        }
+    }
+    if tokio::signal::ctrl_c().await.is_err() {
+        std::future::pending::<()>().await;
+    }
+}
+
+/// The `vaultwarden-mcp-broker daemon` entry point: runs until Ctrl-C (on Unix also SIGTERM).
 ///
 /// # Errors
 /// When the daemon cannot start.
 pub async fn run(cfg: DaemonConfig) -> Result<(), StartError> {
     let d = Daemon::start(cfg).await?;
-    // a process without a console never gets Ctrl-C: wait for the OS to end it
-    if tokio::signal::ctrl_c().await.is_err() {
-        std::future::pending::<()>().await;
-    }
+    wait_for_stop().await;
     d.stop().await;
     Ok(())
+}
+
+/// Why a setting could not be written without a daemon.
+#[derive(Debug)]
+pub enum OfflineError {
+    /// A daemon runs: it owns the settings, use the window or `settings set`.
+    Running,
+    /// The file could not be written.
+    Io(String),
+}
+
+/// Changes the settings in the data of a program that is not running (the installer, before the first start).
+///
+/// # Errors
+/// [`OfflineError`].
+pub fn update_settings_offline(
+    paths: &Paths,
+    policy_file: &std::path::Path,
+    change: impl FnOnce(&mut crate::settings::Settings),
+) -> Result<(), OfflineError> {
+    let io_err = |e: io::Error| OfflineError::Io(e.to_string());
+    fsutil::ensure_private_dir(&paths.dir).map_err(io_err)?;
+    let _lock = DirLock::acquire(paths).map_err(|e| match e {
+        StartError::AlreadyRunning => OfflineError::Running,
+        StartError::Io(e) => OfflineError::Io(e.to_string()),
+    })?;
+    let policy = Policy::load(policy_file);
+    let protector = platform_protector(&paths.dir.join("integrity.entropy"), Purpose::Integrity);
+    let integrity = Arc::new(Integrity::open(paths, Some(protector)));
+    let (store, _) = SettingsStore::load_checked(paths.settings(), &policy, Some(integrity));
+    let _txn = store.txn();
+    let mut s = store.get();
+    change(&mut s);
+    store.set(s).map_err(io_err)
+}
+
+/// Sets the approval mode in the data of a program that is not running.
+///
+/// # Errors
+/// [`OfflineError`].
+pub fn set_approval_mode_offline(
+    paths: &Paths,
+    policy_file: &std::path::Path,
+    clock: &dyn Clock,
+    mode: crate::settings::ApprovalMode,
+    duration: Option<Duration>,
+) -> Result<(), OfflineError> {
+    update_settings_offline(paths, policy_file, |s| {
+        s.approval_mode = mode;
+        s.allow_all_until = match (mode, duration) {
+            (crate::settings::ApprovalMode::AllowAll, Some(d)) => Some(rfc3339(clock.now() + d)),
+            _ => None,
+        };
+    })
+}
+
+/// Sets the update policy in the data of a program that is not running.
+///
+/// # Errors
+/// [`OfflineError`].
+pub fn set_update_policy_offline(
+    paths: &Paths,
+    policy_file: &std::path::Path,
+    policy: crate::settings::UpdatePolicy,
+) -> Result<(), OfflineError> {
+    update_settings_offline(paths, policy_file, |s| s.update_policy = policy)
+}
+
+#[cfg(test)]
+mod lock_tests {
+    use super::*;
+
+    /// A copy of the lock's file in another holder (a process forked at that moment keeps the descriptor until its
+    /// `exec`) must not keep the directory taken once the lock is gone.
+    #[test]
+    fn the_lock_is_free_as_soon_as_it_is_dropped_even_if_a_copy_of_its_file_lives_on() {
+        let dir = std::env::temp_dir().join(format!("vwmb-lock-{}", std::process::id()));
+        let paths = Paths::new(dir.join("data"));
+        fsutil::ensure_private_dir(&paths.dir).unwrap();
+        let lock = DirLock::acquire(&paths).expect("first");
+        assert!(matches!(
+            DirLock::acquire(&paths),
+            Err(StartError::AlreadyRunning)
+        ));
+        let copy = lock.0.as_ref().unwrap().try_clone().unwrap();
+        drop(lock);
+        let again = DirLock::acquire(&paths);
+        drop(copy);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(again.is_ok(), "{:?}", again.err());
+    }
 }

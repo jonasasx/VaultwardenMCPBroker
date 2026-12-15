@@ -1,5 +1,5 @@
 // UI kit (base-ui, cva, tailwind). Change the contract, not an instance: see docs/ui.md.
-// Переключатель по контракту соседних примитивов (@base-ui/react + cn); показан на KitPage.
+// A switch by the contract of the neighbouring primitives (@base-ui/react + cn); shown on KitPage.
 import { Switch as SwitchPrimitive } from "@base-ui/react/switch"
 
 import { cn } from "@/lib/utils"

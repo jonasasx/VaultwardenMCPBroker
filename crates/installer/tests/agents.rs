@@ -142,10 +142,7 @@ fn a_failing_cli_gives_a_clean_error_and_changes_nothing() {
     assert!(!text.contains('\u{1b}'), "escape sequences are cut: {text}");
     assert!(!text.contains('\n'));
     let shown = err.to_string();
-    assert!(
-        shown.starts_with("Команда агента завершилась с ошибкой"),
-        "{shown}"
-    );
+    assert!(shown.starts_with("The agent command failed"), "{shown}");
     assert!(!fx.cfg.home.join(".claude.json").exists());
 
     // a CLI that reports success without registering anything is caught by the read-back
@@ -251,7 +248,7 @@ fn wrap_and_unwrap_restore_the_original_entry() {
     assert_eq!(list.len(), 1, "only local servers: {list:?}");
     let c = &list[0];
     assert_eq!(c.id, "claude-code:playwright");
-    assert_eq!(c.label, "Браузер агента");
+    assert_eq!(c.label, "Agent browser");
     assert!(!c.wrapped && c.unsupported.is_none());
     assert!(
         !c.preview.contains("hunter2"),
@@ -336,7 +333,7 @@ fn a_failed_wrap_rolls_the_original_back() {
     let AgentError::CliFailed(t) = &err else {
         panic!("{err:?}")
     };
-    assert!(t.contains("Исходная запись восстановлена"), "{t}");
+    assert!(t.contains("The original entry was restored"), "{t}");
     let j = fx.claude_json();
     let e = &j["mcpServers"]["playwright"];
     assert_eq!(e["command"], "npx");

@@ -1,6 +1,6 @@
-// Мок-демон для разработки и E2E: повторяет контракт docs/daemon-api.md и раздаёт ui/dist с теми же заголовками.
-// Запуск: `npm run mock` (порт 4780, переменная MOCK_PORT). Сценарии задаются через POST /__mock/reset
-// (см. docs/ui.md). Реальных секретов нет: пароль мока и коды — тестовые значения.
+// Mock daemon for development and E2E: follows the contract of docs/daemon-api.md and serves ui/dist with the same headers.
+// Run: `npm run mock` (port 4780, variable MOCK_PORT). Scenarios are set through POST /__mock/reset
+// (see docs/ui.md). There are no real secrets: the mock password and the codes are test values.
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -12,6 +12,7 @@ const PORT = Number(process.env.MOCK_PORT ?? 4780);
 
 export const GOOD_TOKEN = 'good-token';
 export const SESSION = 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90';
+// the code that the dialog on the screen of the computer shows when the system has nothing to ask with (verification 'challenge')
 export const CONFIRM_CODE = '482917';
 export const PASSWORD = 'correct-horse';
 export const CODE = '123456';
@@ -42,12 +43,19 @@ function defaults() {
     ],
     capabilities: undefined,
     policy: { max_retention_days: 30, choices: [0, 1, 3, 7, 14, 30], invalid: false, default_server: '' },
-    settings: { retention_days: 7, ask_on_first_use: true, bind_host: true, idle_lock_minutes: 0 },
-    windowOpenedByAgent: null, // id агента, открывшего окно этой сессии
+    settings: { retention_days: 7, ask_on_first_use: true, bind_host: true, idle_lock_minutes: 0, update_policy: 'notify', language: 'auto', approval_mode: 'ask', allow_all_until: null },
+    // how the person is asked before the protection is weakened or an agent is let in: 'system' (the operating system asks, the mock answers
+    // at once or after verifyDelayMs), 'challenge' (a dialog shows CONFIRM_CODE), 'unavailable', 'off'; verifyOutcome: granted | denied | timeout
+    verification: 'system',
+    verifyOutcome: 'granted',
+    verifyDelayMs: 0,
+    challenge: null,
+    verifiedUntil: 0,
+    // broker updates (capabilities.updates): a scenario sets state/latest/forced/notes/error/last_apply;
+    // onCheck: what "Check now" shows (a partial answer), checkFails: the check fails, applyMs: how long "the update is running"
+    update: { state: 'up_to_date', latest: null, forced: false, notes: null, checkedAt: null, error: null, lastApply: null, canRollback: false, onCheck: null, checkFails: false, applyMs: 600, applyOutcome: 'applied' },
+    windowOpenedByAgent: null, // id of the agent that opened the window of this session
     tamperNotice: null,
-    sessionStale: false, // сессия старше 10 минут: ослабление защиты запрещено
-    confirmIssued: null,
-    confirmTries: 0,
     approvals: [],
     approvalTimeoutSec: 300,
     decisions: [],
@@ -55,15 +63,15 @@ function defaults() {
     auditCount: 0,
     password: PASSWORD,
     twofactor: null, // { providers: ['authenticator'], code: '123456' }
-    pending: null, // начатый вход, ждущий код
+    pending: null, // a started sign-in that waits for a code
     emailSent: 0,
     delays: {},
     failNext: [], // [{ path, status, code, message, field?, headers? }]
-    expired: false, // все /api/* отвечают 401
+    expired: false, // every /api/* answers 401
     version: '0.1.0',
     port: 47821,
     connected: {},
-    hub: 'manual', // Agent Hub: not_installed | manual | stale | foreign | connected (его подключают вручную в самом хабе)
+    hub: 'manual', // Agent Hub: not_installed | manual | stale | foreign | connected (it is connected by hand in the hub itself)
     wrapped: {},
     calls: [],
     warning: null,
@@ -91,6 +99,8 @@ function seedAudit(n) {
 
 function reset(scn) {
   S = { ...defaults(), ...scn };
+  S.update = { ...defaults().update, ...(scn.update ?? {}) };
+  S.settings = { ...defaults().settings, ...(scn.settings ?? {}) };
   if (scn.locked && !('lock_reason' in scn)) S.lock_reason = 'not_unlocked';
   if (S.locked) S.expiresAt = null;
   if (typeof scn.expires_at === 'string') S.expiresAt = Date.parse(scn.expires_at);
@@ -102,6 +112,16 @@ function reset(scn) {
   tokenUsed = false;
   seq = 1;
 }
+
+/** The unattended mode as the daemon reports it; a timed mode that has run out is closed here, as the daemon does at use. */
+function approval() {
+  if (S.settings.approval_mode === 'allow_all' && S.settings.allow_all_until && Date.parse(S.settings.allow_all_until) <= Date.now()) {
+    S.settings = { ...S.settings, approval_mode: 'ask', allow_all_until: null };
+  }
+  return { mode: S.settings.approval_mode ?? 'ask', until: S.settings.approval_mode === 'allow_all' ? (S.settings.allow_all_until ?? null) : null };
+}
+
+const ALLOW_ALL_MS = { '1h': 3_600_000, '24h': 86_400_000, '7d': 604_800_000 };
 
 function status() {
   const unlocked = !S.locked;
@@ -124,26 +144,32 @@ function status() {
     window_opened_by_agent: S.windowOpenedByAgent,
     tamper_notice: S.tamperNotice,
     protection: { ask_on_first_use: S.settings.ask_on_first_use, bind_host: S.settings.bind_host },
+    verification: { mode: S.verification ?? 'system' },
+    approval: approval(),
+    approval_default: S.approvalDefault ?? 'ask',
+    // the setting `language` and the language the daemon uses (the mock daemon texts are English)
+    language: S.settings.language,
+    language_effective: S.settings.language === 'auto' ? 'en' : S.settings.language,
   };
   if (S.capabilities) st.capabilities = S.capabilities;
   return st;
 }
 
-/** Agent Hub: состояние берётся из кэша его реестра, подключает человек в самом хабе (docs/agent-hub.md). */
+/** Agent Hub: the state comes from the cache of its registry, a person connects it in the hub itself (docs/agent-hub.md). */
 function hubView() {
   const entry = {
-    title: 'Запись для подключения в Agent Hub',
+    title: 'The entry to connect in Agent Hub',
     text: JSON.stringify({ server: { name: 'vaultwarden-mcp-broker', enabled: true, transport: 'stdio', mode: 'per-session', command: 'C:\\Users\\user\\AppData\\Local\\Programs\\vaultwarden-mcp-broker\\vaultwarden-mcp-broker.exe', args: ['mcp'] } }, null, 2),
   };
   const base = { id: 'agent-hub', name: 'Agent Hub', version: null };
   const reasons = {
-    manual: 'Agent Hub добавляет подключения только после подтверждения человеком: скопируйте запись ниже, попросите агента в Agent Hub добавить её и подтвердите добавление в самом Agent Hub.',
-    stale: 'Запись брокера в Agent Hub указывает на другой файл или на другие параметры запуска. Обновите её в Agent Hub значениями ниже и подтвердите изменение.',
-    foreign: 'Имя брокера в Agent Hub занято другим сервером. Брокер его не трогает: удалите или переименуйте его в Agent Hub.',
+    manual: 'Agent Hub adds connections only after a person confirms them: copy the entry below, ask the agent in Agent Hub to add it and confirm the addition in Agent Hub itself.',
+    stale: 'The broker entry in Agent Hub points to another file or to other start parameters. Update it in Agent Hub with the values below and confirm the change.',
+    foreign: 'The broker name in Agent Hub is taken by another server. The broker does not touch it: delete or rename it in Agent Hub.',
   };
   switch (S.hub) {
     case 'not_installed':
-      return { ...base, installed: false, connected: false, reason: 'Agent Hub не найден на этом компьютере', state: 'not_installed', manual: null };
+      return { ...base, installed: false, connected: false, reason: 'Agent Hub was not found on this computer', state: 'not_installed', manual: null };
     case 'connected':
       return { ...base, installed: true, connected: true, reason: null, state: 'connected', manual: null };
     case 'foreign':
@@ -155,7 +181,7 @@ function hubView() {
   }
 }
 
-/** Агенты для списка подключения (как GET /api/clients демона с этапом R3c). */
+/** Agents for the connection list (like GET /api/clients of the daemon, stage R3c). */
 function clientViews() {
   const views = S.agents.filter((a) => a.id !== 'agent-hub').map((a) => {
     const connected = Boolean(S.connected[a.id]);
@@ -166,7 +192,7 @@ function clientViews() {
       installed: a.found,
       connected,
       version: a.found ? '1.2.3' : null,
-      reason: a.found ? null : 'Не найден на этом компьютере',
+      reason: a.found ? null : 'Not found on this computer',
       state: !a.found ? 'not_installed' : repair && !connected ? 'repair' : connected ? 'connected' : 'not_connected',
       manual: null,
     };
@@ -177,8 +203,8 @@ function clientViews() {
 
 function wrapServers() {
   return [
-    { id: 'claude-code:playwright', agent: 'claude-code', agent_name: 'Claude Code', name: 'playwright', label: 'Браузер агента', command: 'npx @playwright/mcp@latest', wrapped: Boolean(S.wrapped['claude-code:playwright']), supported: true, reason: null },
-    { id: 'qwen-code:playwright', agent: 'qwen-code', agent_name: 'Qwen Code', name: 'playwright', label: 'Браузер агента', command: 'npx @playwright/mcp@latest --token …', wrapped: false, supported: false, reason: 'Для Qwen Code обёртка пока недоступна' },
+    { id: 'claude-code:playwright', agent: 'claude-code', agent_name: 'Claude Code', name: 'playwright', label: "Agent's browser", command: 'npx @playwright/mcp@latest', wrapped: Boolean(S.wrapped['claude-code:playwright']), supported: true, reason: null },
+    { id: 'qwen-code:playwright', agent: 'qwen-code', agent_name: 'Qwen Code', name: 'playwright', label: "Agent's browser", command: 'npx @playwright/mcp@latest --token …', wrapped: false, supported: false, reason: 'Wrapping is not available for Qwen Code yet' },
   ];
 }
 
@@ -239,12 +265,12 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; ch
 function serveStatic(req, res, urlPath) {
   const rel = decodeURIComponent(urlPath).replace(/^\/+/, '');
   let file = path.join(DIST, rel || 'index.html');
-  if (!file.startsWith(DIST)) return err(res, 404, 'not_found', 'Не найдено');
+  if (!file.startsWith(DIST)) return err(res, 404, 'not_found', 'Not found');
   if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) {
-    if (path.extname(rel)) return err(res, 404, 'not_found', 'Не найдено');
+    if (path.extname(rel)) return err(res, 404, 'not_found', 'Not found');
     file = path.join(DIST, 'index.html');
   }
-  if (!fs.existsSync(file)) return err(res, 404, 'not_found', 'Нет сборки интерфейса: выполните npm run build');
+  if (!fs.existsSync(file)) return err(res, 404, 'not_found', 'The interface is not built: run npm run build');
   res.writeHead(200, baseHeaders({ 'content-type': TYPES[path.extname(file)] ?? 'application/octet-stream' }));
   res.end(fs.readFileSync(file));
 }
@@ -265,21 +291,54 @@ function readBody(req) {
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const LANGUAGES = ['en', 'ru', 'zh-CN', 'es', 'pt-BR', 'de', 'fr', 'ja', 'ko', 'th'];
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function checkServer(v) {
-  if (!v.startsWith('https://') && !/^http:\/\/(localhost|127\.0\.0\.1)/.test(v)) return 'Адрес сервера должен начинаться с https://';
+  if (!v.startsWith('https://') && !/^http:\/\/(localhost|127\.0\.0\.1)/.test(v)) return 'The server address must start with https://';
   try {
     new URL(v);
   } catch {
-    return 'Адрес сервера записан неверно';
+    return 'The server address is not valid';
   }
   return null;
 }
 
+function updateView() {
+  const u = S.update;
+  let blocked = null;
+  let blockedText = null;
+  if (u.state === 'available') {
+    if (liveApprovals().length > 0) {
+      blocked = 'approvals_pending';
+      blockedText = 'Agents are waiting for your answer. Answer the requests, then the update can be installed: the broker restarts during the update.';
+    } else if (!S.locked && S.memory_only) {
+      blocked = 'consent_required';
+      blockedText = 'The password is kept only in the memory of the broker. After the update the vault locks and you will have to enter the password again.';
+    }
+  }
+  return {
+    enabled: true,
+    current: S.version,
+    policy: S.settings.update_policy ?? 'notify',
+    state: u.state,
+    latest: u.latest,
+    forced: u.forced,
+    notes: u.notes,
+    checked_at: u.checkedAt,
+    error: u.error,
+    blocked,
+    blocked_text: blockedText,
+    last_apply: u.lastApply,
+    can_rollback: u.canRollback,
+  };
+}
+
 function settingsOut() {
+  const ap = approval();
   return {
     settings: { server: S.server, email: S.email, ...S.settings },
+    approval: ap,
     policy: S.policy,
     retention_choices: [0, 1, 3, 7, 14, 30],
   };
@@ -314,14 +373,14 @@ async function api(req, res, u, body) {
       S.expired = false;
       return send(res, 200, { result: 'ok', session: SESSION });
     }
-    return err(res, 401, 'bad_token', 'Ссылка для входа недействительна или уже использована. Откройте «Vaultwarden MCP Broker» из меню «Пуск»');
+    return err(res, 401, 'bad_token', 'The sign-in link is not valid or was already used. Open "Vaultwarden MCP Broker" from the Start menu');
   }
-  // сессия — только заголовок X-Broker-Session; cookie не принимается (как в демоне, SB-07)
-  if (S.expired || req.headers['x-broker-session'] !== SESSION) return err(res, 401, 'unauthorized', 'Нужен вход. Откройте окно: меню «Пуск» → «Vaultwarden MCP Broker»');
+  // the session is only the X-Broker-Session header; a cookie is not accepted (as in the daemon, SB-07)
+  if (S.expired || req.headers['x-broker-session'] !== SESSION) return err(res, 401, 'unauthorized', 'Sign-in required. Open the window: Start menu → "Vaultwarden MCP Broker"');
   if (!['GET', 'DELETE'].includes(req.method) && !String(req.headers['content-type'] ?? '').startsWith('application/json')) {
-    return err(res, 415, 'unsupported_media_type', 'Ожидается application/json');
+    return err(res, 415, 'unsupported_media_type', 'application/json is expected');
   }
-  if (body === null) return err(res, 400, 'bad_request', 'Некорректный запрос');
+  if (body === null) return err(res, 400, 'bad_request', 'Invalid request');
 
   const seg = u.pathname.replace(/^\/api\//, '').split('/');
   if (route === 'DELETE /api/session') {
@@ -333,20 +392,13 @@ async function api(req, res, u, body) {
     const m = checkServer(String(body.server ?? '').trim());
     if (m) return err(res, 400, 'invalid_field', m, 'server');
     const url = String(body.server);
-    if (/down|offline/.test(url)) return send(res, 200, { result: 'ok', reachable: false, kind: null, version: null, message: 'Сервер не отвечает. Проверьте адрес и подключение к сети (для сервера в закрытой сети нужен VPN)' });
-    if (/weird|unknown/.test(url)) return send(res, 200, { result: 'ok', reachable: true, kind: 'unknown', version: null, message: 'Сервер отвечает, но не похож на хранилище паролей. Проверьте адрес' });
-    return send(res, 200, { result: 'ok', reachable: true, kind: 'vaultwarden', version: '1.32.0', message: 'Сервер найден: это хранилище паролей Vaultwarden' });
-  }
-  if (route === 'POST /api/settings/confirm') {
-    const refused = weakenRefusal();
-    if (refused) return err(res, 403, refused.code, refused.message);
-    S.confirmIssued = S.confirmCodeValue ?? CONFIRM_CODE;
-    S.confirmTries = 0;
-    return send(res, 200, { code: S.confirmIssued, expires_in: 120 });
+    if (/down|offline/.test(url)) return send(res, 200, { result: 'ok', reachable: false, kind: null, version: null, message: 'The server does not respond. Check the address and the network connection (a server in a closed network needs a VPN)' });
+    if (/weird|unknown/.test(url)) return send(res, 200, { result: 'ok', reachable: true, kind: 'unknown', version: null, message: 'The server responds but does not look like a password vault. Check the address' });
+    return send(res, 200, { result: 'ok', reachable: true, kind: 'vaultwarden', version: '1.32.0', message: 'Server found: this is a Vaultwarden password vault' });
   }
   if (route === 'POST /api/unlock') return unlock(res, body);
   if (route === 'POST /api/unlock/email') {
-    if (!S.pending) return err(res, 409, 'no_pending_unlock', 'Вход не начат или истёк. Введите пароль от хранилища заново');
+    if (!S.pending) return err(res, 409, 'no_pending_unlock', 'The sign-in was not started or has expired. Enter the vault password again');
     S.emailSent += 1;
     return send(res, 200, { result: 'sent' });
   }
@@ -357,11 +409,11 @@ async function api(req, res, u, body) {
     return send(res, 200, { result: 'locked', status: status() });
   }
   if (route === 'PUT /api/retention') {
-    if (S.locked) return err(res, 409, 'locked', 'Хранилище заблокировано');
+    if (S.locked) return err(res, 409, 'locked', 'The vault is locked');
     const days = body.days;
-    if (!S.policy.choices.includes(days)) return err(res, 400, 'invalid_field', 'Такого срока хранения нет', 'days');
-    if (S.memory_only) return err(res, 400, 'invalid_field', 'Ключ хранится только в памяти: срок нельзя продлить без ввода пароля', 'days');
-    if (days !== 0 && days >= S.retention_days) return err(res, 400, 'invalid_field', 'Срок можно только сократить; чтобы продлить, разблокируйте хранилище заново', 'days');
+    if (!S.policy.choices.includes(days)) return err(res, 400, 'invalid_field', 'There is no such retention period', 'days');
+    if (S.memory_only) return err(res, 400, 'invalid_field', 'The password is kept only in memory: the period cannot be extended without entering the password', 'days');
+    if (days !== 0 && days >= S.retention_days) return err(res, 400, 'invalid_field', 'The period can only be shortened; to extend it, unlock the vault again', 'days');
     S.retention_days = days;
     S.memory_only = days === 0;
     if (days !== 0) S.expiresAt = Date.now() + days * 86400_000;
@@ -369,9 +421,13 @@ async function api(req, res, u, body) {
   }
   if (route === 'GET /api/approvals') return send(res, 200, { approvals: liveApprovals().map(approvalOut) });
   if (req.method === 'POST' && seg[0] === 'approvals' && seg[1]) {
-    if (!['allow_once', 'allow_always', 'deny'].includes(body.decision)) return err(res, 400, 'invalid_field', 'Решение: allow_once, allow_always или deny', 'decision');
+    if (!['allow_once', 'allow_always', 'deny'].includes(body.decision)) return err(res, 400, 'invalid_field', 'The decision is allow_once, allow_always or deny', 'decision');
     const i = liveApprovals().findIndex((a) => a.id === seg[1]);
-    if (i < 0) return err(res, 404, 'not_found', 'Запрос уже обработан или истёк');
+    if (i < 0) return err(res, 404, 'not_found', 'The request was already handled or has expired');
+    if (body.decision !== 'deny' && (body.decision === 'allow_always' || Date.now() >= S.verifiedUntil)) {
+      if (!(await verifyGate(res, body))) return;
+      S.verifiedUntil = Date.now() + 300_000;
+    }
     const [a] = S.approvals.splice(i, 1);
     S.audit.unshift({ t: iso(Date.now()), tool: 'approval', client: a.client, agent: a.agent ?? a.client, action: a.action ?? 'http_request', host: a.host, placeholders: [`${a.item}:${(a.fields ?? ['password'])[0]}`], decision: body.decision, status: body.decision === 'deny' ? 'denied' : 'ok', note: a.scope ?? `http:${a.host}` });
     if (body.decision === 'allow_always') S.decisions.push({ id: `d${seq++}`, client: a.client, item: a.item, scope: a.scope ?? `http:${a.host}`, decision: 'allow_always', created: iso(Date.now()) });
@@ -379,89 +435,167 @@ async function api(req, res, u, body) {
   }
   if (route === 'GET /api/audit') {
     const limit = u.searchParams.has('limit') ? Number(u.searchParams.get('limit')) : 200;
-    if (!(limit >= 1)) return err(res, 400, 'invalid_field', 'Число от 1 до 1000', 'limit');
+    if (!(limit >= 1)) return err(res, 400, 'invalid_field', 'A number from 1 to 1000', 'limit');
     let ev = S.audit;
     const since = u.searchParams.get('since');
     if (since) {
-      if (Number.isNaN(Date.parse(since))) return err(res, 400, 'invalid_field', 'Время в формате 2026-12-12T10:00:00Z', 'since');
+      if (Number.isNaN(Date.parse(since))) return err(res, 400, 'invalid_field', 'Time in the format 2026-12-12T10:00:00Z', 'since');
       ev = ev.filter((e) => Date.parse(e.t) > Date.parse(since));
     }
     return send(res, 200, { events: ev.slice(0, Math.min(limit, 1000)) });
   }
   if (route === 'GET /api/settings') return send(res, 200, settingsOut());
   if (route === 'PUT /api/settings') {
-    const fields = Object.fromEntries(Object.entries(body).filter(([k]) => k !== 'confirm_code' && k !== 'confirm_server_change'));
+    const fields = Object.fromEntries(Object.entries(body).filter(([k]) => !['verify', 'confirm_server_change', 'allow_all_for', 'allow_all_until'].includes(k)));
+    approval();
     const next = { server: S.server, email: S.email, ...S.settings, ...fields };
     if (typeof body.server === 'string') { const m = checkServer(body.server.trim()); if (m) return err(res, 400, 'invalid_field', m, 'server'); }
-    if (typeof body.email === 'string' && !EMAIL.test(body.email.trim())) return err(res, 400, 'invalid_field', 'Почта записана неверно', 'email');
-    if ('retention_days' in body && !S.policy.choices.includes(body.retention_days)) return err(res, 400, 'invalid_field', `Срок хранения ключа: ${S.policy.choices.join(', ')}. Администратор разрешил не больше ${S.policy.max_retention_days} дн.`, 'retention_days');
-    if ('idle_lock_minutes' in body && !(body.idle_lock_minutes === 0 || (body.idle_lock_minutes >= 1 && body.idle_lock_minutes <= 1440))) return err(res, 400, 'invalid_field', 'Автоблокировка: от 1 до 1440 минут или 0, чтобы выключить', 'idle_lock_minutes');
-    if (!S.locked && ((body.server && body.server.trim() !== S.server) || (body.email && body.email.trim() !== S.email))) return err(res, 409, 'locked_required', 'Чтобы сменить сервер или почту, сначала заблокируйте хранилище');
+    if (typeof body.email === 'string' && !EMAIL.test(body.email.trim())) return err(res, 400, 'invalid_field', 'The email address is not valid', 'email');
+    if ('retention_days' in body && !S.policy.choices.includes(body.retention_days)) return err(res, 400, 'invalid_field', `Retention period: ${S.policy.choices.join(', ')}. The administrator allows at most ${S.policy.max_retention_days} days.`, 'retention_days');
+    if ('idle_lock_minutes' in body && !(body.idle_lock_minutes === 0 || (body.idle_lock_minutes >= 1 && body.idle_lock_minutes <= 1440))) return err(res, 400, 'invalid_field', 'Auto-lock: from 1 to 1440 minutes, or 0 to turn it off', 'idle_lock_minutes');
+    if (!S.locked && ((body.server && body.server.trim() !== S.server) || (body.email && body.email.trim() !== S.email))) return err(res, 409, 'locked_required', 'To change the server or the email, lock the vault first');
     if (S.server && typeof body.server === 'string' && body.server.trim() !== S.server) {
       const refused = S.windowOpenedByAgent ? weakenRefusal() : null;
       if (refused) return err(res, 403, refused.code, refused.message);
-      if (!body.confirm_server_change) return err(res, 409, 'confirmation_required', `Вы меняете адрес сервера: пароль от хранилища будет отправляться на «${body.server.trim()}», а не на «${S.server}». Подтвердите смену адреса`, 'server');
+      if (!body.confirm_server_change) return err(res, 409, 'confirmation_required', `You are changing the server address: the vault password will be sent to "${body.server.trim()}" instead of "${S.server}". Confirm the change of address`, 'server');
     }
-    const weakens = (S.settings.ask_on_first_use && body.ask_on_first_use === false) || (S.settings.bind_host && body.bind_host === false);
+    if ('approval_mode' in body && !['ask', 'allow_all'].includes(body.approval_mode)) return err(res, 400, 'invalid_field', 'Approval mode: ask or allow_all', 'approval_mode');
+    if (body.approval_mode === 'allow_all' && body.allow_all_for && !['1h', '24h', '7d', 'forever'].includes(body.allow_all_for)) return err(res, 400, 'invalid_field', 'How long: 1h, 24h, 7d or forever', 'allow_all_for');
+    const weakens =
+      (S.settings.ask_on_first_use && body.ask_on_first_use === false) ||
+      (S.settings.bind_host && body.bind_host === false) ||
+      (body.approval_mode === 'allow_all' && S.settings.approval_mode !== 'allow_all') ||
+      (body.update_policy === 'auto' && S.settings.update_policy !== 'auto') ||
+      (typeof body.retention_days === 'number' && body.retention_days > S.settings.retention_days && body.retention_days > 7) ||
+      (S.server && typeof body.server === 'string' && body.server.trim() !== S.server);
     if (weakens) {
       const refused = weakenRefusal();
       if (refused) return err(res, 403, refused.code, refused.message);
-      if (!body.confirm_code) return err(res, 409, 'confirmation_required', 'Это изменение ослабляет защиту. Запросите код подтверждения, он покажется в окне, и введите его');
-      if (!S.confirmIssued || body.confirm_code !== S.confirmIssued || (S.confirmTries += 1) > 3) {
-        S.confirmIssued = null;
-        return err(res, 403, 'invalid_confirm_code', 'Код подтверждения неверный или истёк. Запросите новый');
-      }
-      S.confirmIssued = null;
+      if (!(await verifyGate(res, body))) return;
     }
+    if ('language' in body && body.language !== 'auto' && !LANGUAGES.includes(body.language)) return err(res, 400, 'invalid_field', 'The language is auto or one of: ' + LANGUAGES.join(', '), 'language');
     S.server = next.server.trim();
     S.email = next.email.trim();
-    S.settings = { retention_days: next.retention_days, ask_on_first_use: next.ask_on_first_use, bind_host: next.bind_host, idle_lock_minutes: next.idle_lock_minutes };
+    if ('update_policy' in body && !['auto', 'notify', 'off'].includes(body.update_policy)) return err(res, 400, 'invalid_field', 'The update method is auto, notify or off', 'update_policy');
+    let allowAllUntil = S.settings.allow_all_until ?? null;
+    if (body.approval_mode === 'ask') allowAllUntil = null;
+    if (body.approval_mode === 'allow_all') allowAllUntil = ALLOW_ALL_MS[body.allow_all_for] ? iso(Date.now() + ALLOW_ALL_MS[body.allow_all_for]) : null;
+    S.settings = { retention_days: next.retention_days, ask_on_first_use: next.ask_on_first_use, bind_host: next.bind_host, idle_lock_minutes: next.idle_lock_minutes, update_policy: next.update_policy ?? 'notify', language: next.language ?? 'auto', approval_mode: next.approval_mode ?? 'ask', allow_all_until: allowAllUntil };
+    // an unattended mode that is switched on answers the requests that wait (the daemon's answer to the queue)
+    if (body.approval_mode === 'allow_all') S.approvals = [];
     return send(res, 200, settingsOut());
+  }
+  if (seg[0] === 'update') {
+    if (!S.capabilities?.updates) return err(res, 503, 'unavailable', 'Updates are not available in this build of the broker');
+    const u = S.update;
+    if (route === 'GET /api/update') return send(res, 200, updateView());
+    if (route === 'POST /api/update/check') {
+      if (u.checkFails) return err(res, 502, 'update_check_failed', 'Could not check for updates: the release server does not respond. Try again later');
+      Object.assign(u, u.onCheck ?? {}, { checkedAt: iso(Date.now()), error: null });
+      return send(res, 200, updateView());
+    }
+    if (route === 'POST /api/update/apply') {
+      if (u.state !== 'available') return err(res, 409, 'no_update', 'There is no new version');
+      if (S.windowOpenedByAgent) return err(res, 403, 'session_opened_by_agent', 'This window was opened by an agent, not by you: updating here is not allowed. Close the window and open it yourself');
+      const v = updateView();
+      if (v.blocked === 'approvals_pending') return err(res, 409, 'approvals_pending', v.blocked_text);
+      if (v.blocked === 'consent_required' && body.allow_lock !== true) return err(res, 409, 'consent_required', v.blocked_text);
+      const from = S.version;
+      const to = u.latest;
+      u.state = 'applying';
+      const mine = S;
+      setTimeout(() => {
+        if (S !== mine) return;
+        const ok = u.applyOutcome === 'applied';
+        if (ok) {
+          S.version = to;
+          if (body.allow_lock === true) { S.locked = true; S.lock_reason = 'not_unlocked'; }
+        }
+        Object.assign(u, { state: ok ? 'up_to_date' : 'available', error: null, forced: ok ? false : u.forced, lastApply: { at: iso(Date.now()), from, to, outcome: u.applyOutcome, detail: ok ? '' : 'The new version did not start.' }, canRollback: ok });
+      }, u.applyMs);
+      return send(res, 200, { result: 'started', update: updateView() });
+    }
   }
   if (route === 'GET /api/decisions') return send(res, 200, { decisions: S.decisions });
   if (req.method === 'DELETE' && seg[0] === 'decisions' && seg[1]) {
     const i = S.decisions.findIndex((x) => x.id === seg[1]);
-    if (i < 0) return err(res, 404, 'not_found', 'Такого решения нет');
+    if (i < 0) return err(res, 404, 'not_found', 'There is no such decision');
     S.decisions.splice(i, 1);
     return send(res, 200, { result: 'ok' });
   }
   if (route === 'GET /api/connections') return send(res, 200, { connections: [] });
   if (seg[0] === 'wrap') {
-    if (!S.capabilities?.wrap) return err(res, 503, 'unavailable', 'Подключение агентов в этой сборке брокера недоступно');
+    if (!S.capabilities?.wrap) return err(res, 503, 'unavailable', 'Connecting agents is not available in this build of the broker');
     if (req.method === 'GET') return send(res, 200, { servers: wrapServers() });
     const w = wrapServers().find((x) => x.id === body.id);
-    if (!w) return err(res, 404, 'not_found', 'Такой записи нет');
+    if (!w) return err(res, 404, 'not_found', 'There is no such entry');
     S.wrapped[w.id] = Boolean(body.enabled);
-    return send(res, 200, { result: body.enabled ? 'wrapped' : 'unwrapped', message: `${w.label}: ${body.enabled ? 'защита включена' : 'защита выключена'}. Перезапустите агента` });
+    return send(res, 200, { result: body.enabled ? 'wrapped' : 'unwrapped', message: `${w.label}: protection ${body.enabled ? 'turned on' : 'turned off'}. Restart the agent` });
   }
   if (seg[0] === 'clients') {
-    if (!S.capabilities?.clients) return err(res, 503, 'unavailable', 'Подключение агентов в этой сборке брокера недоступно');
+    if (!S.capabilities?.clients) return err(res, 503, 'unavailable', 'Connecting agents is not available in this build of the broker');
     if (req.method === 'GET' && !seg[1]) return send(res, 200, { clients: clientViews() });
     const view = clientViews().find((c) => c.id === seg[1]);
-    if (!view) return err(res, 404, 'not_found', 'Такого агента нет');
+    if (!view) return err(res, 404, 'not_found', 'There is no such agent');
     if (req.method === 'POST' && seg[2] === 'connect') {
-      if (view.state === 'not_installed') return err(res, 409, 'not_installed', `${view.name} не найден на этом компьютере`);
+      if (view.state === 'not_installed') return err(res, 409, 'not_installed', `${view.name} was not found on this computer`);
       if (seg[1] === 'agent-hub') {
-        if (view.state === 'connected') return send(res, 200, { result: 'already_connected', message: 'Брокер уже есть в списке подключений Agent Hub', client: view });
-        return err(res, 409, 'manual_required', 'Agent Hub добавляет подключения только после подтверждения человеком: скопируйте запись ниже');
+        if (view.state === 'connected') return send(res, 200, { result: 'already_connected', message: 'The broker is already in the Agent Hub connection list', client: view });
+        return err(res, 409, 'manual_required', 'Agent Hub adds connections only after a person confirms them: copy the entry below');
       }
       const already = view.state === 'connected';
       S.connected[seg[1]] = true;
-      return send(res, 200, { result: already ? 'already_connected' : 'connected', message: already ? `${view.name} уже подключён` : `${view.name} подключён. Перезапустите агента, чтобы он увидел брокер`, client: clientViews().find((c) => c.id === seg[1]) });
+      return send(res, 200, { result: already ? 'already_connected' : 'connected', message: already ? `${view.name} is already connected` : `${view.name} connected. Restart the agent so that it sees the broker`, client: clientViews().find((c) => c.id === seg[1]) });
     }
     if (req.method === 'POST' && seg[2] === 'disconnect') {
-      if (seg[1] === 'agent-hub') return err(res, 409, 'manual_required', 'Запись брокера удаляется в самом Agent Hub. Брокер чужие настройки не меняет');
+      if (seg[1] === 'agent-hub') return err(res, 409, 'manual_required', 'The broker entry is removed in Agent Hub itself. The broker does not change settings of others');
       delete S.connected[seg[1]];
-      return send(res, 200, { result: 'disconnected', message: `${view.name} отключён`, client: clientViews().find((c) => c.id === seg[1]) });
+      return send(res, 200, { result: 'disconnected', message: `${view.name} disconnected`, client: clientViews().find((c) => c.id === seg[1]) });
     }
   }
-  return err(res, 404, 'not_found', 'Не найдено');
+  return err(res, 404, 'not_found', 'Not found');
 }
 
 function weakenRefusal() {
-  if (S.windowOpenedByAgent) return { code: 'session_opened_by_agent', message: 'Это окно открыл агент, а не вы: здесь такие изменения отключены. Закройте окно и откройте его сами: меню «Пуск» → «Vaultwarden MCP Broker»' };
-  if (S.sessionStale) return { code: 'fresh_session_required', message: 'Это изменение ослабляет защиту и требует свежей сессии окна (не старше 10 минут). Закройте окно и откройте его заново: меню «Пуск» → «Vaultwarden MCP Broker»' };
+  if (S.windowOpenedByAgent) return { code: 'session_opened_by_agent', message: 'This window was opened by an agent, not by you: such changes are turned off here. Close the window and open it yourself: Start menu → "Vaultwarden MCP Broker"' };
   return null;
+}
+
+// The verification of the person (docs/user-verification.md). Returns true when the request may go on; otherwise the answer is sent.
+async function verifyGate(res, body) {
+  const mode = S.verification ?? 'system';
+  if (mode === 'off') return true;
+  if (mode === 'unavailable') {
+    err(res, 503, 'verification_unavailable', 'This needs your confirmation on the screen of this computer, and the broker cannot show one here: the computer has no screen, or the broker does not run in your session.');
+    return false;
+  }
+  if (mode === 'system') {
+    if (S.verifyDelayMs) await sleep(S.verifyDelayMs);
+    if (S.verifyOutcome === 'denied') return err(res, 403, 'verification_denied', 'The confirmation was declined. Nothing was changed.'), false;
+    if (S.verifyOutcome === 'timeout') return err(res, 504, 'verification_timeout', 'Nobody confirmed in time. Nothing was changed.'), false;
+    return true;
+  }
+  const proof = body?.verify;
+  const refuse = (status, code, message, extra = {}) => {
+    send(res, status, { error: { code, message, verify: extra } });
+    return false;
+  };
+  if (!proof) {
+    S.challenge = { id: `ch${seq++}`, code: CONFIRM_CODE, tries: 0 };
+    return refuse(409, 'verification_required', 'Confirm on this computer: a dialog with a code is open on its screen. Type the code here.', { id: S.challenge.id, mode: 'challenge' });
+  }
+  const c = S.challenge;
+  if (!c || proof.id !== c.id) return refuse(409, 'verification_expired', 'The confirmation has expired or was used. Start the action again.');
+  if (String(proof.code).replace(/\s+/g, '') !== c.code) {
+    c.tries += 1;
+    if (c.tries >= 3) {
+      S.challenge = null;
+      return refuse(409, 'verification_expired', 'The confirmation has expired or was used. Start the action again.');
+    }
+    return refuse(409, 'invalid_verification_code', `The code is wrong. Tries left: ${3 - c.tries}.`, { id: c.id, mode: 'challenge', left: 3 - c.tries });
+  }
+  S.challenge = null;
+  return true;
 }
 
 function unlock(res, b) {
@@ -469,31 +603,31 @@ function unlock(res, b) {
     const server = b.server || S.server;
     const email = b.email || S.email;
     if (S.server && b.server && b.server.trim().replace(/\/+$/, '').toLowerCase() !== S.server.replace(/\/+$/, '').toLowerCase()) {
-      if (S.windowOpenedByAgent) return err(res, 403, 'session_opened_by_agent', 'Это окно открыл агент, а не вы: смена адреса сервера в нём отключена');
-      if (!b.confirm_server_change) return err(res, 409, 'confirmation_required', `Пароль от хранилища будет отправлен на «${b.server.trim()}», а сохранённый адрес сервера — «${S.server}». Подтвердите смену адреса`, 'server');
+      if (S.windowOpenedByAgent) return err(res, 403, 'session_opened_by_agent', 'This window was opened by an agent, not by you: changing the server address is turned off in it');
+      if (!b.confirm_server_change) return err(res, 409, 'confirmation_required', `The vault password will be sent to "${b.server.trim()}", and the saved server address is "${S.server}". Confirm the change of address`, 'server');
     }
-    if (!server.startsWith('https://') && !/^http:\/\/(localhost|127\.0\.0\.1)/.test(server)) return err(res, 400, 'invalid_field', 'Адрес сервера должен начинаться с https://', 'server');
-    if (!EMAIL.test(email)) return err(res, 400, 'invalid_field', 'Почта записана неверно', 'email');
+    if (!server.startsWith('https://') && !/^http:\/\/(localhost|127\.0\.0\.1)/.test(server)) return err(res, 400, 'invalid_field', 'The server address must start with https://', 'server');
+    if (!EMAIL.test(email)) return err(res, 400, 'invalid_field', 'The email address is not valid', 'email');
     const days = b.retention_days ?? S.settings.retention_days;
-    if (!S.policy.choices.includes(days)) return err(res, 400, 'invalid_field', `Срок хранения не больше ${S.policy.max_retention_days} дн. (ограничение администратора)`, 'retention_days');
-    if (b.password !== S.password) return err(res, 422, 'invalid_credentials', 'Неверный пароль от хранилища или код подтверждения');
+    if (!S.policy.choices.includes(days)) return err(res, 400, 'invalid_field', `The retention period is at most ${S.policy.max_retention_days} days (an administrator limit)`, 'retention_days');
+    if (b.password !== S.password) return err(res, 422, 'invalid_credentials', 'The vault password or the verification code is wrong');
     S.server = server;
     S.email = email;
     if (!S.twofactor) return send(res, 200, finishUnlock(days));
     S.pending = { days, attempt: 1 };
-    if (!b.twofactor) return send(res, 200, { result: 'twofactor_required', providers: S.twofactor.providers, attempt: 1, retry: false, message: 'Введите код подтверждения' });
+    if (!b.twofactor) return send(res, 200, { result: 'twofactor_required', providers: S.twofactor.providers, attempt: 1, retry: false, message: 'Enter the verification code' });
   }
-  if (!S.pending) return err(res, 409, 'no_pending_unlock', 'Вход не начат или истёк. Введите мастер-пароль заново');
-  if (!b.twofactor) return err(res, 400, 'invalid_field', 'Введите пароль от хранилища', 'password');
-  if (!['authenticator', 'email'].includes(b.twofactor.provider)) return err(res, 400, 'invalid_field', 'Способ подтверждения: authenticator или email', 'twofactor.provider');
-  if (!S.twofactor.providers.includes(b.twofactor.provider)) return err(res, 400, 'invalid_field', 'Этот способ подтверждения для учётной записи не включён', 'twofactor');
+  if (!S.pending) return err(res, 409, 'no_pending_unlock', 'The sign-in was not started or has expired. Enter the vault password again');
+  if (!b.twofactor) return err(res, 400, 'invalid_field', 'Enter the vault password', 'password');
+  if (!['authenticator', 'email'].includes(b.twofactor.provider)) return err(res, 400, 'invalid_field', 'The verification method is authenticator or email', 'twofactor.provider');
+  if (!S.twofactor.providers.includes(b.twofactor.provider)) return err(res, 400, 'invalid_field', 'This verification method is not turned on for the account', 'twofactor');
   if (b.twofactor.code === S.twofactor.code) return send(res, 200, finishUnlock(S.pending.days));
   S.pending.attempt += 1;
   if (S.pending.attempt > 3) {
     S.pending = null;
-    return err(res, 422, 'invalid_credentials', 'Неверный пароль от хранилища или код подтверждения');
+    return err(res, 422, 'invalid_credentials', 'The vault password or the verification code is wrong');
   }
-  return send(res, 200, { result: 'twofactor_required', providers: S.twofactor.providers, attempt: S.pending.attempt, retry: true, message: 'Код не подошёл. Введите код ещё раз' });
+  return send(res, 200, { result: 'twofactor_required', providers: S.twofactor.providers, attempt: S.pending.attempt, retry: true, message: 'The code did not match. Enter the code again' });
 }
 
 async function control(req, res, u, body) {
@@ -507,16 +641,22 @@ async function control(req, res, u, body) {
     S.approvals.push(a);
     return send(res, 200, { id: a.id });
   }
+  if (u.pathname === '/__mock/token') {
+    // a fresh one-time sign-in link without resetting the state (to reload the window and keep the saved settings)
+    tokenUsed = false;
+    S.expired = false;
+    return send(res, 200, { result: 'ok' });
+  }
   if (u.pathname === '/__mock/expire') {
     S.expired = true;
     return send(res, 200, { result: 'ok' });
   }
-  if (u.pathname === '/__mock/state') return send(res, 200, { calls: S.calls, emailSent: S.emailSent, approvals: S.approvals.length, locked: S.locked, settings: S.settings, decisions: S.decisions });
+  if (u.pathname === '/__mock/state') return send(res, 200, { calls: S.calls, emailSent: S.emailSent, approvals: S.approvals.length, locked: S.locked, settings: S.settings, decisions: S.decisions, challenge: S.challenge });
   if (u.pathname === '/__mock/set') {
     Object.assign(S, body);
     return send(res, 200, { result: 'ok' });
   }
-  return err(res, 404, 'not_found', 'Не найдено');
+  return err(res, 404, 'not_found', 'Not found');
 }
 
 export function start(port = PORT) {
@@ -536,5 +676,5 @@ export function start(port = PORT) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  start().then(() => console.warn(`mock daemon: http://127.0.0.1:${PORT}/#token=${GOOD_TOKEN}  (пароль ${PASSWORD}, код 2FA ${CODE})`));
+  start().then(() => console.warn(`mock daemon: http://127.0.0.1:${PORT}/#token=${GOOD_TOKEN}  (password ${PASSWORD}, 2FA code ${CODE})`));
 }

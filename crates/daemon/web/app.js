@@ -1,4 +1,35 @@
 "use strict";
+// The stub page of a build without the real window: English, plus Russian; the language is the one the daemon
+// reports (`language_effective`), else the one of the browser.
+const TEXTS = {
+  en: {
+    title: "Vaultwarden MCP Broker is running", unlockTitle: "Unlock the vault", server: "Vaultwarden server",
+    email: "E-mail", password: "Vault password", retention: "Password retention period", unlock: "Unlock",
+    method: "Verification method", code: "Code", sendCode: "Send the code by e-mail", confirm: "Confirm",
+    unlockedTitle: "The vault is unlocked", lock: "Lock now", approvalsTitle: "Requests",
+    error: "Error", untilRestart: "until the broker restarts", days: (n) => n + (n === 1 ? " day" : " days"),
+    unlockedUntil: "Unlocked until ", unlockedUntilRestart: "Unlocked until the broker restarts",
+    asks: " asks for ", once: "Allow once", always: "Always allow", deny: "Deny",
+    byEmail: "Code by e-mail", byApp: "Authenticator app", codeSent: "The code was sent by e-mail",
+  },
+  ru: {
+    title: "Vaultwarden MCP Broker работает", unlockTitle: "Разблокировать хранилище", server: "Сервер Vaultwarden",
+    email: "Почта", password: "Пароль от хранилища", retention: "Срок хранения пароля", unlock: "Разблокировать",
+    method: "Способ подтверждения", code: "Код", sendCode: "Отправить код на почту", confirm: "Подтвердить",
+    unlockedTitle: "Хранилище разблокировано", lock: "Заблокировать сейчас", approvalsTitle: "Запросы на подтверждение",
+    error: "Ошибка", untilRestart: "до перезапуска брокера", days: (n) => n + " дн.",
+    unlockedUntil: "Разблокировано до ", unlockedUntilRestart: "Разблокировано до перезапуска брокера",
+    asks: " просит ", once: "Разрешить один раз", always: "Разрешать всегда", deny: "Запретить",
+    byEmail: "Код по почте", byApp: "Приложение-аутентификатор", codeSent: "Код отправлен на почту",
+  },
+};
+let lang = ((navigator.language || "en").slice(0, 2) === "ru") ? "ru" : "en";
+const tx = (k) => TEXTS[lang][k];
+function applyLanguage(id) {
+  lang = String(id || "").slice(0, 2) === "ru" ? "ru" : (id ? "en" : lang);
+  document.documentElement.lang = lang;
+  for (const el of document.querySelectorAll("[data-t]")) el.textContent = tx(el.dataset.t);
+}
 const $ = (id) => document.getElementById(id);
 const msg = (t, bad) => { $("msg").textContent = t || ""; $("msg").className = bad ? "err" : ""; };
 
@@ -9,7 +40,7 @@ async function api(method, path, body) {
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) { const e = new Error((data.error && data.error.message) || "Ошибка"); e.status = r.status; throw e; }
+  if (!r.ok) { const e = new Error((data.error && data.error.message) || tx("error")); e.status = r.status; throw e; }
   return data;
 }
 
@@ -27,7 +58,7 @@ function fillRetention(choices, def) {
   for (const d of choices) {
     const o = document.createElement("option");
     o.value = d;
-    o.textContent = d === 0 ? "до перезапуска брокера" : d + " дн.";
+    o.textContent = d === 0 ? tx("untilRestart") : tx("days")(d);
     if (d === def) o.selected = true;
     sel.appendChild(o);
   }
@@ -36,10 +67,11 @@ function fillRetention(choices, def) {
 async function refresh() {
   try {
     const st = await api("GET", "status");
+    applyLanguage(st.language_effective);
     $("unlock-box").hidden = st.state === "unlocked";
     $("unlocked-box").hidden = st.state !== "unlocked";
     if (st.state === "unlocked") {
-      $("until").textContent = st.expires_at ? "Разблокировано до " + new Date(st.expires_at).toLocaleString("ru-RU") : "Разблокировано до перезапуска брокера";
+      $("until").textContent = st.expires_at ? tx("unlockedUntil") + new Date(st.expires_at).toLocaleString(lang === "ru" ? "ru-RU" : "en-GB") : tx("unlockedUntilRestart");
     } else {
       if (!$("server").value) $("server").value = st.server || "";
       if (!$("email").value) $("email").value = st.email || "";
@@ -51,8 +83,8 @@ async function refresh() {
     ul.textContent = "";
     for (const a of ap.approvals) {
       const li = document.createElement("li");
-      li.textContent = a.client + " просит «" + a.item + "» (" + a.action + (a.host ? ", " + a.host : "") + "). ";
-      for (const [d, t] of [["allow_once", "Один раз"], ["allow_always", "Всегда"], ["deny", "Запретить"]]) {
+      li.textContent = a.client + tx("asks") + "“" + a.item + "” (" + a.action + (a.host ? ", " + a.host : "") + "). ";
+      for (const [d, t] of [["allow_once", tx("once")], ["allow_always", tx("always")], ["deny", tx("deny")]]) {
         const b = document.createElement("button");
         b.type = "button";
         b.textContent = t;
@@ -72,7 +104,7 @@ function askCode(res) {
   for (const p of providers) {
     const o = document.createElement("option");
     o.value = p;
-    o.textContent = p === "email" ? "Код по почте" : "Приложение-аутентификатор";
+    o.textContent = p === "email" ? tx("byEmail") : tx("byApp");
     sel.appendChild(o);
   }
   $("tf-form").hidden = false;
@@ -102,7 +134,8 @@ $("tf-form").onsubmit = async (e) => {
     else { $("tf-form").hidden = true; $("unlock-form").hidden = false; msg(res.warning || ""); refresh(); }
   } catch (err) { msg(err.message, true); }
 };
-$("tf-send").onclick = async () => { try { await api("POST", "unlock/email", {}); msg("Код отправлен на почту"); } catch (e) { msg(e.message, true); } };
+$("tf-send").onclick = async () => { try { await api("POST", "unlock/email", {}); msg(tx("codeSent")); } catch (e) { msg(e.message, true); } };
 $("lock-btn").onclick = async () => { try { await api("POST", "lock", {}); } catch (e) { msg(e.message, true); } refresh(); };
 
+applyLanguage();
 login().then(() => { refresh(); setInterval(refresh, 4000); });

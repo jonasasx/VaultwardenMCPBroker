@@ -1,5 +1,6 @@
-// Состояние разблокировки: пароль, затем (если сервер требует) код подтверждения.
-// Чистые функции без React, чтобы логику можно было проверить юнит-тестами.
+// Unlock state: the password, then (if the server asks for it) the verification code.
+// Pure functions without React, so that the logic can be unit-tested.
+import { t } from '@/i18n/runtime';
 import type { ApiError } from './api';
 import type { TwoFactorProvider, UnlockResponse } from './types';
 
@@ -7,9 +8,9 @@ export interface FlowError {
   message: string;
   field: string | null;
   code: string;
-  /** Через сколько секунд можно повторить (ответ 429). */
+  /** In how many seconds the request can be repeated (answer 429). */
   retryAfter: number | null;
-  /** HTTP-статус и запрос: для сведений поддержке (U-34). */
+  /** HTTP status and request: details for support (U-34). */
   status: number;
   request: string | null;
 }
@@ -38,7 +39,7 @@ export function toFlowError(e: ApiError): FlowError {
   return { message: e.message, field: e.field, code: e.code, retryAfter: e.retryAfter, status: e.status, request: e.request };
 }
 
-/** Способы подтверждения, которые окно умеет: приложение и почта. Остальное отфильтровано. */
+/** The verification methods the window supports: the app and email. Everything else is filtered out. */
 export function knownProviders(list: string[]): TwoFactorProvider[] {
   const out: TwoFactorProvider[] = [];
   for (const p of list) if ((p === 'authenticator' || p === 'email') && !out.includes(p)) out.push(p);
@@ -61,16 +62,18 @@ export function onUnlockResponse(prev: FlowState, r: UnlockResponse): FlowState 
   };
 }
 
-/** Коды, после которых второй шаг бессмысленен: вернуть пользователя к паролю. */
+/** Codes after which the second step makes no sense: send the user back to the password. */
 const BACK_TO_PASSWORD = new Set(['invalid_credentials', 'no_pending_unlock', 'new_device', 'twofactor_unsupported']);
 
-/** Сообщение после трёх неверных кодов: вход начинается сначала (U-19). */
-export const MSG_CODE_LIMIT = 'Код не подошёл три раза. Введите пароль от хранилища заново, брокер запросит новый код.';
+/** The message after three wrong codes: the sign-in starts over (U-19). */
+export function codeLimitMessage(): string {
+  return t('unlock.codeLimit');
+}
 
 export function onUnlockError(prev: FlowState, e: ApiError): FlowState {
   const error = toFlowError(e);
   if (prev.phase === 'twofactor') {
-    if (e.code === 'invalid_credentials') return { phase: 'password', error: { ...error, message: MSG_CODE_LIMIT } };
+    if (e.code === 'invalid_credentials') return { phase: 'password', error: { ...error, message: codeLimitMessage() } };
     if (BACK_TO_PASSWORD.has(e.code)) return { phase: 'password', error };
     return { ...prev, error };
   }
@@ -82,7 +85,7 @@ export function selectProvider(prev: FlowState, provider: TwoFactorProvider): Fl
   return { ...prev, provider, error: null };
 }
 
-/** «Назад» со второго шага: к вводу пароля, начатый вход забывается (демон держит его 2 минуты). */
+/** "Back" from the second step: to the password; the started sign-in is forgotten (the daemon keeps it for 2 minutes). */
 export function backToPassword(): FlowState {
   return initialFlow();
 }
@@ -97,15 +100,15 @@ export function onEmailError(prev: FlowState, e: ApiError): FlowState {
   return { ...prev, error: toFlowError(e) };
 }
 
-/** Проверка поля перед отправкой: пустой пароль или код не уходят на сервер. */
+/** Field check before sending: an empty password or code never goes to the server. */
 export function validatePassword(password: string): string | null {
-  return password.length === 0 ? 'Введите пароль от хранилища' : null;
+  return password.length === 0 ? t('unlock.validate.passwordEmpty') : null;
 }
 
 export function validateCode(code: string): string | null {
   const c = code.replace(/\s+/g, '');
-  if (c.length === 0) return 'Введите код подтверждения';
-  if (!/^\d{4,10}$/.test(c)) return 'Код состоит только из цифр';
+  if (c.length === 0) return t('unlock.validate.codeEmpty');
+  if (!/^\d{4,10}$/.test(c)) return t('unlock.validate.codeDigits');
   return null;
 }
 

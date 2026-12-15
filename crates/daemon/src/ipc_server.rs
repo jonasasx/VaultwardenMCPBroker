@@ -34,6 +34,7 @@ fn wire_settings(app: &App) -> WireSettings {
     WireSettings {
         ask_on_first_use: s.ask_on_first_use,
         bind_host: s.bind_host,
+        allow_all: app.allow_all.is_on(),
     }
 }
 
@@ -316,7 +317,7 @@ fn open_window(
         });
     }
     let url = if with_url {
-        Some(app.window.login_url_for(&view, None, "dev"))
+        app.window.login_url_for(&view, None, "dev")
     } else {
         app.window.url_for_user(&view, None)
     };
@@ -379,6 +380,7 @@ fn hello(
     st.ctx = Some(ConnCtx {
         id: conn_id,
         agent: agent.clone(),
+        pid: peer.pid,
     });
     to_bytes(&HelloResult {
         protocol: PROTOCOL_VERSION,
@@ -489,7 +491,7 @@ fn audit(app: &Arc<App>, st: &ConnState, params: &Value) -> Result<Zeroizing<Vec
     if let Some(o) = ev.as_object_mut() {
         // the journal entries of the daemon itself cannot be written by a client: a client event that bears one
         // of their names is filed under a `client:` name
-        const OWN: [&str; 9] = [
+        const OWN: [&str; 12] = [
             "cli",
             "approval",
             "vault",
@@ -499,6 +501,10 @@ fn audit(app: &Arc<App>, st: &ConnState, params: &Value) -> Result<Zeroizing<Vec
             "window",
             "integrity",
             "audit",
+            // the verification of the person, the policy file and the updates are journalled by the daemon alone
+            "verify",
+            "policy",
+            "update",
         ];
         if let Some(t) = o.get("tool").and_then(Value::as_str)
             && OWN.contains(&t)
@@ -528,5 +534,6 @@ fn status(app: &Arc<App>) -> Result<Zeroizing<Vec<u8>>, IpcError> {
         window_port: app.window.port(),
         server: s.server,
         email: s.email,
+        memory_only: s.unlocked && s.memory_only,
     })
 }

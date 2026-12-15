@@ -132,27 +132,23 @@ impl AgentError {
 impl std::fmt::Display for AgentError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            AgentError::NotInstalled => f.write_str("Программа не найдена на этом компьютере"),
-            AgentError::NameTaken => f.write_str(
-                "Имя vaultwarden-mcp-broker занято другой записью агента. Брокер её не трогает: удалите или переименуйте её вручную",
-            ),
-            AgentError::Unreadable(e) => write!(f, "Не удалось прочитать настройки агента: {e}"),
+            AgentError::NotInstalled => f.write_str(&i18n::t!("installer.agent.notInstalled")),
+            AgentError::NameTaken => f.write_str(&i18n::t!("installer.agent.nameTaken")),
+            AgentError::Unreadable(e) => {
+                f.write_str(&i18n::t!("installer.agent.unreadable", detail = e))
+            }
             AgentError::CliFailed(e) => {
                 if e.is_empty() {
-                    f.write_str("Команда агента завершилась с ошибкой")
+                    f.write_str(&i18n::t!("installer.agent.cliFailed"))
                 } else {
-                    write!(f, "Команда агента завершилась с ошибкой: {e}")
+                    f.write_str(&i18n::t!("installer.agent.cliFailedDetail", detail = e))
                 }
             }
-            AgentError::CliTimeout => {
-                f.write_str("Команда агента не завершилась вовремя и остановлена")
-            }
-            AgentError::NotRegistered => f.write_str(
-                "Команда агента выполнена, но запись в его настройках не появилась. Обновите агент и повторите",
-            ),
-            AgentError::Invalid(e) => write!(f, "Недопустимое значение: {e}"),
+            AgentError::CliTimeout => f.write_str(&i18n::t!("installer.agent.cliTimeout")),
+            AgentError::NotRegistered => f.write_str(&i18n::t!("installer.agent.notRegistered")),
+            AgentError::Invalid(e) => f.write_str(&i18n::t!("installer.agent.invalid", detail = e)),
             AgentError::Unsupported(e) => f.write_str(e),
-            AgentError::NotFound => f.write_str("Такой записи нет"),
+            AgentError::NotFound => f.write_str(&i18n::t!("installer.agent.notFound")),
         }
     }
 }
@@ -339,7 +335,9 @@ fn read_text(path: &Path) -> Result<Option<String>, AgentError> {
     match std::fs::read(path) {
         Ok(b) => Ok(Some(String::from_utf8_lossy(&b).into_owned())),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(_) => Err(AgentError::Unreadable("файл недоступен".into())),
+        Err(_) => Err(AgentError::Unreadable(i18n::t!(
+            "installer.agent.fileUnavailable"
+        ))),
     }
 }
 
@@ -358,7 +356,7 @@ pub fn read_entries(cfg: &Config, id: AgentId) -> Result<Vec<McpEntry>, AgentErr
     match id {
         AgentId::ClaudeCode | AgentId::QwenCode => {
             let v: Value = serde_json::from_str(&text)
-                .map_err(|_| AgentError::Unreadable("файл не разобран".into()))?;
+                .map_err(|_| AgentError::Unreadable(i18n::t!("installer.agent.fileUnparsed")))?;
             Ok(v.get("mcpServers")
                 .and_then(Value::as_object)
                 .map(|o| o.iter().map(|(k, x)| entry_from_json(k, x)).collect())
@@ -367,7 +365,7 @@ pub fn read_entries(cfg: &Config, id: AgentId) -> Result<Vec<McpEntry>, AgentErr
         AgentId::Codex => {
             let t: toml::Table = text
                 .parse()
-                .map_err(|_| AgentError::Unreadable("файл не разобран".into()))?;
+                .map_err(|_| AgentError::Unreadable(i18n::t!("installer.agent.fileUnparsed")))?;
             let Some(servers) = t.get("mcp_servers").and_then(toml::Value::as_table) else {
                 return Ok(Vec::new());
             };
@@ -532,9 +530,9 @@ pub fn display_command(cli_path: &Path, args: &[String]) -> String {
 /// [`AgentError::CliFailed`], [`AgentError::CliTimeout`], [`AgentError::Invalid`].
 pub fn run_cli(cfg: &Config, cli_path: &Path, args: &[String]) -> Result<(), AgentError> {
     if !args.iter().all(|a| valid_arg(a)) {
-        return Err(AgentError::Invalid(
-            "аргумент с управляющими символами".into(),
-        ));
+        return Err(AgentError::Invalid(i18n::t!(
+            "installer.agent.argControlChars"
+        )));
     }
     match cli::run(cli_path, args, cfg.cli_timeout) {
         Ok(o) if o.timed_out => Err(AgentError::CliTimeout),
@@ -563,7 +561,7 @@ pub fn connect(cfg: &Config, id: AgentId, exe: &Path, dry: bool) -> Result<Done,
     let cli_path = find_cli(cfg, id).ok_or(AgentError::NotInstalled)?;
     let exe_s = exe.to_string_lossy().into_owned();
     if !valid_arg(&exe_s) {
-        return Err(AgentError::Invalid("путь к программе".into()));
+        return Err(AgentError::Invalid(i18n::t!("installer.agent.programPath")));
     }
     let entries = read_entries(cfg, id)?;
     let (outcome, remove) = match link_state(&entries, exe) {

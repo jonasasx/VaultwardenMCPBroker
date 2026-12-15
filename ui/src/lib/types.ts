@@ -1,4 +1,4 @@
-// Типы ответов API окна. Контракт: docs/daemon-api.md.
+// Types of the window API responses. The contract: docs/daemon-api.md.
 
 export type LockReason =
   | 'not_unlocked'
@@ -17,17 +17,17 @@ export interface AgentInfo {
 
 export type ClientState = 'connected' | 'not_connected' | 'repair' | 'not_installed' | 'manual' | 'unavailable';
 
-/** Агент в списке подключения (GET /api/clients, этап R3c). */
+/** An agent in the connection list (GET /api/clients, stage R3c). */
 export interface ClientView {
   id: string;
   name: string;
   installed: boolean;
   connected: boolean;
   version: string | null;
-  /** Почему нельзя подключить, по-русски. */
+  /** Why it cannot be connected, in the daemon language. */
   reason: string | null;
   state: ClientState;
-  /** Текст для ручного подключения (для агента, который автоматически не подключается). */
+  /** The text for a manual connection (for an agent that cannot be connected automatically). */
   manual: { title: string; text: string } | null;
 }
 
@@ -53,15 +53,26 @@ export interface Policy {
   max_retention_days: number;
   choices: number[];
   invalid: boolean;
-  /** Адрес хранилища, который администратор предлагает в форме подключения (пусто — не задан). */
+  /** The vault address that the administrator offers in the connection form (empty: not set). */
   default_server?: string;
 }
 
-/** Состояние защиты из настроек: `false` — защита ослаблена. */
+/** The protection state from the settings: `false` means the protection is weakened. */
 export interface Protection {
   ask_on_first_use: boolean;
   bind_host: boolean;
 }
+
+/** The approval mode: `ask` (a person answers) or `allow_all` (unattended: no questions). `until` is the end of a timed mode. */
+export type ApprovalMode = 'ask' | 'allow_all';
+
+export interface ApprovalState {
+  mode: ApprovalMode;
+  until: string | null;
+}
+
+/** How long the unattended mode stays on, as `PUT /api/settings` takes it. */
+export type AllowAllFor = '1h' | '24h' | '7d' | 'forever';
 
 export interface Status {
   state: 'unlocked' | 'locked';
@@ -79,49 +90,59 @@ export interface Status {
   agents: AgentInfo[];
   policy: Policy;
   window: { port: number };
-  /** Возможности сборки демона: `clients` — подключение агентов (этап R3c), `wrap` — обёртка чужих MCP. */
-  capabilities?: { clients?: boolean; wrap?: boolean };
-  /** Агент, открывший окно этой сессии; `null`, если окно открыл человек. Не `null` — показать предупреждение. */
+  /** What this daemon build can do: `clients` connects agents (stage R3c), `wrap` wraps other MCP servers. */
+  capabilities?: { clients?: boolean; wrap?: boolean; updates?: boolean };
+  /** The agent that opened the window of this session; `null` if a person opened it. Not `null`: show the warning. */
   window_opened_by_agent?: string | null;
-  /** Файлы настроек или решений были изменены не через демон: сброшены; текст для пользователя. */
+  /** The settings or decisions files were changed outside the daemon and were reset; the text for the user (in the daemon language). */
   tamper_notice?: string | null;
   protection?: Protection;
+  /** The unattended mode: on while `mode` is `allow_all`; the end, if it has one. */
+  approval?: ApprovalState;
+  /** What the product starts with and the first-run step preselects. */
+  approval_default?: ApprovalMode;
+  /** How the person is asked before the key leaves or the protection is weakened (docs/user-verification.md). */
+  verification?: { mode: VerifyMode };
+  /** The setting `language`: `auto` (follow the system) or a locale id. */
+  language: string;
+  /** The language id the daemon actually uses. */
+  language_effective: string;
 }
 
 export interface Approval {
   id: string;
   client: string;
-  /** Агент, найденный демоном по процессам; `null`, если не узнан. */
+  /** The agent the daemon found among the processes; `null` if it was not recognized. */
   agent: string | null;
   item: string;
   fields: string[];
   host?: string;
   action: 'http_request' | 'exec' | 'write_file' | 'mcp_tool' | string;
   scope: string;
-  /** http_request: метод. */
+  /** http_request: the method. */
   method?: string | null;
-  /** http_request: путь как набран агентом (плейсхолдеры нераскрыты), без query. */
+  /** http_request: the path as the agent typed it (placeholders not expanded), without the query. */
   path?: string | null;
-  /** exec: команда как набрана (до 300 символов); mcp_tool: инструмент и аргументы. */
+  /** exec: the command as typed (up to 300 characters); mcp_tool: the tool and the arguments. */
   command_preview?: string | null;
-  /** write_file: файл. */
+  /** write_file: the file. */
   file_path?: string | null;
-  /** write_file: начало шаблона (до 300 символов). */
+  /** write_file: the start of the template (up to 300 characters). */
   template_preview?: string | null;
-  /** «Всегда» можно ответить только для http_request к хосту. */
+  /** "Always" can be answered only for an http_request to a host. */
   always_allowed?: boolean;
-  /** http_request: у записи есть адреса, и ни один не совпал с адресом запроса. */
+  /** http_request: the item has addresses and none of them matched the address of the request. */
   host_mismatch?: boolean;
-  /** Хосты из адресов записи (до трёх). */
+  /** The hosts from the item addresses (up to three). */
   record_hosts?: string[];
   created: string;
   expires_at: string;
   seconds_left: number;
-  /** Сколько запрос ждёт всего (300 с). */
+  /** How long the request waits in total (300 s). */
   total_seconds?: number;
 }
 
-/** Ответ POST /api/server/check. */
+/** The answer of POST /api/server/check. */
 export interface ServerCheck {
   result: string;
   reachable: boolean;
@@ -145,7 +166,7 @@ export interface AuditEvent {
   status?: string;
   http_status?: number;
   error?: string;
-  /** Запись и поле, как их написал агент (у отказов «хранилище заблокировано»). */
+  /** The item and the field as the agent wrote them (on "vault is locked" refusals). */
   ref?: string;
   action?: string;
   note?: string;
@@ -159,16 +180,46 @@ export interface Settings {
   ask_on_first_use: boolean;
   bind_host: boolean;
   idle_lock_minutes: number;
+  /** The interface language: `auto` (follow the system) or a locale id. */
+  language: string;
+  /** How the broker updates: `auto` by itself, `notify` only tells, `off` does not check. */
+  update_policy?: UpdatePolicy;
+  /** `ask` (default) or `allow_all` (unattended). */
+  approval_mode?: ApprovalMode;
+  /** The end of a timed unattended mode (RFC 3339), `null` for none. Read only: the end is set by `allow_all_for`. */
+  allow_all_until?: string | null;
 }
 
-/** Служебные поля `PUT /api/settings` (docs/daemon-api.md): код подтверждения ослабления защиты и подтверждение смены сервера. */
+/**
+ * The service fields of `PUT /api/settings` (docs/daemon-api.md): the answer to a verification of the person and the confirmation of a
+ * server change.
+ */
 export interface SettingsConfirm {
-  confirm_code?: string;
+  /** With `approval_mode: 'allow_all'`: how long it stays on. */
+  allow_all_for?: AllowAllFor;
+  /** The code that the dialog on the screen of the computer showed (only when the system has nothing to ask with). */
+  verify?: VerifyProof;
   confirm_server_change?: boolean;
+}
+
+/** How the person is asked before the protection is weakened: the operating system, a dialog with a code, not at all, or the administrator turned it off. */
+export type VerifyMode = 'system' | 'challenge' | 'unavailable' | 'off';
+
+/** The challenge of a refused verification (`error.verify` of the answer) and its answer. */
+export interface VerifyChallenge {
+  id: string;
+  mode: 'challenge';
+  /** Tries left after a wrong code. */
+  left?: number;
+}
+export interface VerifyProof {
+  id: string;
+  code: string;
 }
 
 export interface SettingsResponse {
   settings: Settings;
+  approval?: ApprovalState;
   policy: Policy;
   retention_choices: number[];
 }
@@ -187,3 +238,35 @@ export type UnlockResponse =
   | { result: 'twofactor_required'; providers: string[]; attempt: number; retry: boolean; message: string };
 
 export type TwoFactorProvider = 'authenticator' | 'email';
+
+export type UpdatePolicy = 'auto' | 'notify' | 'off';
+
+export type UpdateState = 'unchecked' | 'up_to_date' | 'available' | 'applying' | 'error';
+
+/** The result of the last update: `applied` is done, `rolled_back` failed and the previous version was restored. */
+export interface UpdateResult {
+  at: string;
+  from: string;
+  to: string;
+  outcome: 'applied' | 'rolled_back' | 'failed';
+  detail: string;
+}
+
+/** The answer of GET /api/update (docs/daemon-api.md). */
+export interface UpdateInfo {
+  enabled: boolean;
+  current: string;
+  policy: UpdatePolicy;
+  state: UpdateState;
+  latest: string | null;
+  /** The version is mandatory: the old one is no longer supported. */
+  forced: boolean;
+  notes: string | null;
+  checked_at: string | null;
+  error: string | null;
+  /** Why it cannot be updated now: there are unanswered agent requests or the consent to lock the vault is needed. */
+  blocked: null | 'approvals_pending' | 'consent_required';
+  blocked_text: string | null;
+  last_apply: UpdateResult | null;
+  can_rollback: boolean;
+}

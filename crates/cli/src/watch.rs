@@ -11,8 +11,9 @@ use daemon::DaemonClient;
 use daemon::proto::code;
 use serde_json::{Value, json};
 
-use crate::text::{Style, always_offered, answers_line, card, para, styled};
-use crate::{EXIT_OK, Fail, Line, Term, call, report};
+use crate::commands::VERIFY_WAIT;
+use crate::text::{Answer, Style, always_offered, answers_line, card, para, parse_answer, styled};
+use crate::{EXIT_OK, Fail, Line, Term, call, call_verified, report};
 
 /// Options of `watch`.
 #[derive(Clone, Debug)]
@@ -41,26 +42,6 @@ impl Default for WatchOpts {
 
 fn s_of<'a>(v: &'a Value, k: &str) -> &'a str {
     v.get(k).and_then(Value::as_str).unwrap_or("")
-}
-
-/// What a typed line means for a card.
-#[derive(Debug, PartialEq, Eq)]
-enum Reply {
-    Once,
-    Always,
-    Deny,
-    Skip,
-    Unknown,
-}
-
-fn parse_reply(s: &str) -> Reply {
-    match s.trim().to_lowercase().as_str() {
-        "о" | "o" | "once" | "один раз" => Reply::Once,
-        "в" | "v" | "a" | "always" | "всегда" => Reply::Always,
-        "з" | "z" | "d" | "deny" | "запретить" => Reply::Deny,
-        "п" | "p" | "s" | "skip" | "пропустить" => Reply::Skip,
-        _ => Reply::Unknown,
-    }
 }
 
 struct Current {
@@ -107,11 +88,8 @@ pub async fn run(client: &Arc<DaemonClient>, term: &mut dyn Term, opts: &WatchOp
     }
     if !term.out(&format!(
         "{}{}",
-        styled("Слежу за запросами агентов", w, |l| st.bold(l)),
-        para(
-            "Остановить: Ctrl-C. Запросы появятся здесь; на каждый ответьте одной буквой и Enter.",
-            w
-        )
+        styled(&i18n::t!("cli.watch.title"), w, |l| st.bold(l)),
+        para(&i18n::t!("cli.watch.hint"), w)
     )) {
         return EXIT_OK;
     }
@@ -145,26 +123,22 @@ pub async fn run(client: &Arc<DaemonClient>, term: &mut dyn Term, opts: &WatchOp
                 if !lost {
                     lost = true;
                     lost_with_card = current.is_some();
-                    if !term.out(&styled(
-                        "Нет связи с брокером. Жду и пробую снова.",
-                        w,
-                        |l| st.warn(l),
-                    )) {
+                    if !term.out(&styled(&i18n::t!("cli.watch.lostConnection"), w, |l| {
+                        st.warn(l)
+                    })) {
                         return EXIT_OK;
                     }
                 }
                 // the person may type meanwhile: that answer cannot be delivered, and they are told so
                 match wait_line(term, opts.retry) {
                     Line::Eof => {
-                        term.err("\nТерминал закрыт: слежение остановлено.\n");
+                        term.err(&format!("\n{}\n", i18n::t!("cli.watch.terminalClosed")));
                         return EXIT_OK;
                     }
                     Line::Text(t) if !t.trim().is_empty() => {
-                        if !term.out(&styled(
-                            "Ответ не дошёл: нет связи с брокером. Запрос остался в очереди.",
-                            w,
-                            |l| st.warn(l),
-                        )) {
+                        if !term.out(&styled(&i18n::t!("cli.watch.answerLost"), w, |l| {
+                            st.warn(l)
+                        })) {
                             return EXIT_OK;
                         }
                     }
@@ -176,11 +150,9 @@ pub async fn run(client: &Arc<DaemonClient>, term: &mut dyn Term, opts: &WatchOp
         };
         if lost {
             lost = false;
-            if !term.out(&styled(
-                "Связь с брокером восстановлена.",
-                w,
-                |l| st.good(l),
-            )) {
+            if !term.out(&styled(&i18n::t!("cli.watch.reconnected"), w, |l| {
+                st.good(l)
+            })) {
                 return EXIT_OK;
             }
         }
@@ -188,10 +160,7 @@ pub async fn run(client: &Arc<DaemonClient>, term: &mut dyn Term, opts: &WatchOp
         if s_of(&r, "state") == "locked" {
             if !told_locked {
                 told_locked = true;
-                term.out(&para(
-                    "Хранилище заблокировано: запросы появятся после `vaultwarden-mcp-broker unlock`.",
-                    w,
-                ));
+                term.out(&para(&i18n::t!("cli.watch.locked"), w));
             }
         } else {
             told_locked = false;
@@ -217,13 +186,13 @@ pub async fn run(client: &Arc<DaemonClient>, term: &mut dyn Term, opts: &WatchOp
                 // it vanished about when its time was out: the time ran out, else somebody answered
                 let timed_out = cur.read_at.elapsed().as_secs_f64() + 1.5 >= left as f64;
                 let msg = if broke_meanwhile {
-                    "Запрос закрыт: связь с брокером прерывалась. Агент получил отказ или повторит вызов."
+                    i18n::t!("cli.watch.closedBroken")
                 } else if timed_out {
-                    "Время вышло: запрос закрыт, агент получил отказ."
+                    i18n::t!("cli.watch.closedTimeout")
                 } else {
-                    "Запрос уже обработан в другом месте."
+                    i18n::t!("cli.watch.closedElsewhere")
                 };
-                if !term.out(&para(msg, w)) {
+                if !term.out(&para(&msg, w)) {
                     return EXIT_OK;
                 }
                 current = None;
@@ -246,11 +215,8 @@ pub async fn run(client: &Arc<DaemonClient>, term: &mut dyn Term, opts: &WatchOp
                 cur.warned_last_seconds = true;
                 if !term.out(&format!(
                     "\n{}",
-                    styled(
-                        &format!("Осталось {left} с до отказа по таймауту"),
-                        w,
-                        |l| st.alarm(l)
-                    )
+                    styled(&i18n::t!("cli.watch.lastSeconds", left = left), w, |l| st
+                        .alarm(l))
                 )) {
                     return EXIT_OK;
                 }
@@ -284,27 +250,36 @@ pub async fn run(client: &Arc<DaemonClient>, term: &mut dyn Term, opts: &WatchOp
         match wait_line(term, opts.poll) {
             Line::Timeout => {}
             Line::Eof => {
-                term.err("\nТерминал закрыт: слежение остановлено. Запросы остаются в очереди для окна или ждут таймаута.\n");
+                term.err(&format!(
+                    "\n{}\n",
+                    i18n::t!("cli.watch.terminalClosedQueue")
+                ));
                 return EXIT_OK;
             }
             Line::Text(t) => {
                 let Some(cur) = current.take() else {
                     // typed with no card on the screen
                     if !t.trim().is_empty()
-                        && !term.out(&para("Сейчас нет запросов, на которые можно ответить.", w))
+                        && !term.out(&para(&i18n::t!("cli.watch.noRequests"), w))
                     {
                         return EXIT_OK;
                     }
                     continue;
                 };
-                let reply = parse_reply(&t);
+                let reply = parse_answer(&t);
                 let id = s_of(&cur.card, "id").to_string();
                 let decision = match reply {
-                    Reply::Once => "allow_once",
-                    Reply::Always if always_offered(&cur.card) => "allow_always",
-                    Reply::Always => {
+                    Some(Answer::Once) => "allow_once",
+                    Some(Answer::Always) if always_offered(&cur.card) => "allow_always",
+                    Some(Answer::Always) => {
                         if !term.out(&para(
-                            "Для этого запроса «всегда» недоступно: «один раз», «запретить» или «пропустить».",
+                            &i18n::t!(
+                                "cli.watch.alwaysUnavailable",
+                                always = Answer::Always.label(),
+                                once = Answer::Once.label(),
+                                deny = Answer::Deny.label(),
+                                skip = Answer::Skip.label()
+                            ),
                             w,
                         )) {
                             return EXIT_OK;
@@ -315,28 +290,32 @@ pub async fn run(client: &Arc<DaemonClient>, term: &mut dyn Term, opts: &WatchOp
                         // is reported as closed when the connection comes back and it is gone
                         if !lost {
                             lost = true;
-                            if !term.out(&styled(
-                                "Нет связи с брокером. Жду и пробую снова.",
-                                w,
-                                |l| st.warn(l),
-                            )) {
+                            if !term.out(&styled(&i18n::t!("cli.watch.lostConnection"), w, |l| {
+                                st.warn(l)
+                            })) {
                                 return EXIT_OK;
                             }
                         }
                         lost_with_card = true;
                         continue;
                     }
-                    Reply::Deny => "deny",
-                    Reply::Skip => {
+                    Some(Answer::Deny) => "deny",
+                    Some(Answer::Skip) => {
                         skipped.insert(id);
-                        if !term.out(&para("Пропущено: запрос остаётся в очереди для окна и `vaultwarden-mcp-broker approve`.", w)) {
+                        if !term.out(&para(&i18n::t!("cli.watch.skipped"), w)) {
                             return EXIT_OK;
                         }
                         continue;
                     }
-                    Reply::Unknown => {
-                        if !term.out(&para("Не понял. Ответьте одной буквой: о, в, з или п.", w))
-                        {
+                    None => {
+                        let keys = i18n::t!(
+                            "cli.watch.notUnderstood",
+                            once = Answer::Once.key(),
+                            always = Answer::Always.key(),
+                            deny = Answer::Deny.key(),
+                            skip = Answer::Skip.key()
+                        );
+                        if !term.out(&para(&keys, w)) {
                             return EXIT_OK;
                         }
                         term.out(&answers_line(&cur.card, st, w));
@@ -345,23 +324,25 @@ pub async fn run(client: &Arc<DaemonClient>, term: &mut dyn Term, opts: &WatchOp
                     }
                 };
                 let said = match decision {
-                    "allow_once" => "разрешено один раз",
-                    "allow_always" => "разрешено всегда",
-                    _ => "запрещено",
+                    "allow_once" => i18n::t!("cli.approve.resultOnce"),
+                    "allow_always" => i18n::t!("cli.approve.resultAlways"),
+                    _ => i18n::t!("cli.approve.resultDeny"),
                 };
-                match timed(
-                    client,
-                    term,
-                    "cli_approve",
-                    json!({"id": id, "decision": decision}),
-                    opts.call_timeout,
-                )
-                .await
-                {
+                let params = json!({"id": id, "decision": decision});
+                let res = if decision == "deny" {
+                    timed(client, term, "cli_approve", params, opts.call_timeout).await
+                } else {
+                    // the operating system asks the person before an agent is let in (where the machine can ask)
+                    match call_verified(client, term, "cli_approve", params, VERIFY_WAIT).await {
+                        Err(Fail::Refused { code: c, .. }) if c == code::SHUTTING_DOWN => {
+                            Err(Fail::Io)
+                        }
+                        r => r,
+                    }
+                };
+                match res {
                     Ok(_) => {
-                        if !term.out(&styled(&format!("Готово: {said}."), w, |l| {
-                            st.good(l)
-                        })) {
+                        if !term.out(&styled(&said, w, |l| st.good(l))) {
                             return EXIT_OK;
                         }
                     }
@@ -373,11 +354,9 @@ pub async fn run(client: &Arc<DaemonClient>, term: &mut dyn Term, opts: &WatchOp
                         }
                     }
                     Err(Fail::NoDaemon | Fail::Io) => {
-                        if !term.out(&styled(
-                            "Ответ не дошёл: нет связи с брокером. Запрос остался в очереди.",
-                            w,
-                            |l| st.warn(l),
-                        )) {
+                        if !term.out(&styled(&i18n::t!("cli.watch.answerLost"), w, |l| {
+                            st.warn(l)
+                        })) {
                             return EXIT_OK;
                         }
                         // the card stays on the screen as the current one: when the connection comes back it is
@@ -399,12 +378,12 @@ mod tests {
 
     #[test]
     fn replies_in_both_layouts() {
-        assert_eq!(parse_reply("о"), Reply::Once);
-        assert_eq!(parse_reply(" O "), Reply::Once);
-        assert_eq!(parse_reply("В"), Reply::Always);
-        assert_eq!(parse_reply("з"), Reply::Deny);
-        assert_eq!(parse_reply("п"), Reply::Skip);
-        assert_eq!(parse_reply(""), Reply::Unknown);
-        assert_eq!(parse_reply("да"), Reply::Unknown);
+        assert_eq!(parse_answer("o"), Some(Answer::Once));
+        assert_eq!(parse_answer(" O "), Some(Answer::Once));
+        assert_eq!(parse_answer("A"), Some(Answer::Always));
+        assert_eq!(parse_answer("d"), Some(Answer::Deny));
+        assert_eq!(parse_answer("s"), Some(Answer::Skip));
+        assert_eq!(parse_answer(""), None);
+        assert_eq!(parse_answer("yes"), None);
     }
 }

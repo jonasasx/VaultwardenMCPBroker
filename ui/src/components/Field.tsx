@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { Label } from '@/components/ui/label';
 
-/** Подпись, поле, короткая подсказка и текст ошибки. Ошибка связана с полем через aria-describedby, который ставит вызывающий. */
+/** A label, a field, a short hint and the error text. The error is tied to the field by aria-describedby, which the caller sets. */
 export function Field({
   id,
   label,

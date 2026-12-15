@@ -1,15 +1,16 @@
 import type { ReactNode } from 'react';
+import { useT } from '@/i18n/runtime';
 import { Button } from '@/components/ui/button';
 import { DANGER_BUTTON } from './danger';
 import { Dialog, DialogBody, DialogHeader, DialogPopup, DialogTitle } from '@/components/ui/dialog';
 
-/** Окно подтверждения. Основной фокус — на безопасном ответе («Отмена»), Esc закрывает. */
+/** A confirmation window. The focus is on the safe answer ("Cancel"), Esc closes it. */
 export function ConfirmDialog({
   open,
   title,
   children,
   confirmLabel,
-  cancelLabel = 'Отмена',
+  cancelLabel,
   danger,
   busy,
   error,
@@ -27,6 +28,7 @@ export function ConfirmDialog({
   onConfirm: () => void;
   onCancel: () => void;
 }) {
+  const t = useT();
   return (
     <Dialog open={open} onOpenChange={(o: boolean) => !o && !busy && onCancel()}>
       <DialogPopup>
@@ -42,7 +44,7 @@ export function ConfirmDialog({
           )}
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
             <Button variant="outline" onClick={onCancel} disabled={busy} autoFocus>
-              {cancelLabel}
+              {cancelLabel ?? t('common.cancel')}
             </Button>
             <Button variant={danger ? 'outline' : 'default'} className={danger ? DANGER_BUTTON : undefined} onClick={onConfirm} disabled={busy}>
               {confirmLabel}

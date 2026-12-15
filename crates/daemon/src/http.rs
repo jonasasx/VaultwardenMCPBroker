@@ -1,6 +1,6 @@
 //! The local HTTP server of the management window: `127.0.0.1` only, Host and Origin checks, a one-time login
 //! token exchanged for a session id that the page keeps in memory and sends in `X-Broker-Session` (no cookie: a
-//! cookie is not bound to a port and would go to any other local server), JSON API in Russian. Contract:
+//! cookie is not bound to a port and would go to any other local server), JSON API with texts in the language of the daemon. Contract:
 //! `docs/daemon-api.md`.
 
 use std::convert::Infallible;
@@ -24,12 +24,15 @@ use zeroize::Zeroizing;
 
 use crate::app::{App, found_agents};
 use crate::clock::parse_rfc3339;
-use crate::settings::{Invalid, RETENTION_CHOICES};
+use crate::settings::{Invalid, RETENTION_CHOICES, Settings, weakenings};
 use crate::vault::{Factor, UnlockOutcome, UnlockRequest, VaultError};
+use crate::verify::{Denied, Proof, Purpose, require_user, weakening_detail};
 use crate::window::SessionInfo;
 
 /// Largest request body.
 pub const MAX_BODY: usize = 64 * 1024;
+/// How much of a refused body is read and dropped so that the client gets the answer (see `read_body`).
+const DRAIN_MAX: usize = 1024 * 1024;
 /// The request header that carries the window session. A page of another origin cannot send a custom header
 /// without a CORS preflight, which this server never allows.
 pub const SESSION_HEADER: &str = "x-broker-session";
@@ -95,7 +98,7 @@ pub async fn serve(app: Arc<App>, listener: TcpListener, stop: Arc<Notify>) {
                             err(
                                 StatusCode::REQUEST_TIMEOUT,
                                 "timeout",
-                                "Запрос выполнялся слишком долго",
+                                &i18n::t!("daemon.http.timeout"),
                             )
                         });
                     Ok::<_, Infallible>(r)
@@ -141,6 +144,41 @@ pub(crate) fn err(status: StatusCode, code: &str, message: &str) -> Resp {
     )
 }
 
+/// The answer to a refused verification: for a challenge the data (`id`, `mode`) are in `error.verify`, so that the
+/// page can ask for the code and send the request again with `verify: {id, code}`. The code itself is never here.
+pub(crate) fn verify_resp(d: &Denied) -> Resp {
+    let status = match d {
+        Denied::Required { .. } | Denied::WrongCode { .. } | Denied::Expired => {
+            StatusCode::CONFLICT
+        }
+        Denied::Refused => StatusCode::FORBIDDEN,
+        Denied::Busy => StatusCode::TOO_MANY_REQUESTS,
+        Denied::TimedOut => StatusCode::GATEWAY_TIMEOUT,
+        Denied::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
+        Denied::Failed => StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    json_resp(
+        status,
+        &json!({"error": {"code": d.code(), "message": d.text(), "verify": d.data()}}),
+    )
+}
+
+/// `verify` of a request body.
+#[derive(Deserialize)]
+pub(crate) struct ProofBody {
+    id: String,
+    code: String,
+}
+
+impl ProofBody {
+    pub(crate) fn proof(&self) -> Proof {
+        Proof {
+            id: self.id.clone(),
+            code: self.code.clone(),
+        }
+    }
+}
+
 fn err_field(status: StatusCode, code: &str, field: &str, message: &str) -> Resp {
     json_resp(
         status,
@@ -166,31 +204,35 @@ fn invalid_resp(i: &Invalid) -> Resp {
 
 fn vault_err(e: &VaultError) -> Resp {
     match e {
-        VaultError::Locked => err(StatusCode::CONFLICT, "locked", "Хранилище заблокировано"),
+        VaultError::Locked => err(
+            StatusCode::CONFLICT,
+            "locked",
+            &i18n::t!("daemon.http.locked"),
+        ),
         VaultError::AuthFailed => err(
             StatusCode::UNPROCESSABLE_ENTITY,
             "invalid_credentials",
-            "Неверный пароль от хранилища или код подтверждения",
+            &i18n::t!("daemon.msg.invalidCredentials"),
         ),
         VaultError::Unavailable => err(
             StatusCode::BAD_GATEWAY,
             "server_unreachable",
-            "Сервер хранилища недоступен. Проверьте адрес сервера и сеть",
+            &i18n::t!("daemon.msg.serverUnreachable"),
         ),
         VaultError::TwoFactorUnsupported(_) => err(
             StatusCode::UNPROCESSABLE_ENTITY,
             "twofactor_unsupported",
-            "На учётной записи включён способ подтверждения, который брокер не поддерживает. Включите код из приложения-аутентификатора или код по почте",
+            &i18n::t!("daemon.msg.twofactorUnsupported"),
         ),
         VaultError::NewDevice => err(
             StatusCode::UNPROCESSABLE_ENTITY,
             "new_device",
-            "Сервер просит подтвердить новое устройство. Подтвердите вход по почте и повторите",
+            &i18n::t!("daemon.msg.newDevice"),
         ),
         VaultError::NoPending => err(
             StatusCode::CONFLICT,
             "no_pending_unlock",
-            "Вход не начат или истёк. Введите пароль от хранилища заново",
+            &i18n::t!("daemon.msg.noPendingUnlock"),
         ),
         VaultError::Invalid(i) => invalid_resp(i),
         VaultError::NotFound
@@ -199,9 +241,17 @@ fn vault_err(e: &VaultError) -> Resp {
         | VaultError::Internal(_) => err(
             StatusCode::INTERNAL_SERVER_ERROR,
             "internal",
-            "Внутренняя ошибка брокера. Повторите действие",
+            &i18n::t!("daemon.msg.internalRetry"),
         ),
     }
+}
+
+fn forbidden() -> Resp {
+    err(
+        StatusCode::FORBIDDEN,
+        "forbidden",
+        &i18n::t!("daemon.http.forbidden"),
+    )
 }
 
 fn allowed_hosts(port: u16) -> [String; 2] {
@@ -212,17 +262,30 @@ fn header<'a>(req: &'a Request<Incoming>, name: &str) -> Option<&'a str> {
     req.headers().get(name).and_then(|v| v.to_str().ok())
 }
 
+/// Reads the rest of a refused body and drops it, within a bound. The body is already on its way: a server that
+/// answers and closes with it unread makes the operating system reset the connection, and the client loses the
+/// answer (a browser shows a network error instead of the 413).
+async fn drain(mut body: Incoming) {
+    let mut dropped = 0usize;
+    while dropped < DRAIN_MAX
+        && let Ok(Some(Ok(frame))) = tokio::time::timeout(BODY_IDLE, body.frame()).await
+    {
+        dropped += frame.into_data().map_or(0, |d| d.len());
+    }
+}
+
 pub(crate) async fn read_body(req: Request<Incoming>) -> Result<Zeroizing<Vec<u8>>, Resp> {
     let too_large = || {
         err(
             StatusCode::PAYLOAD_TOO_LARGE,
             "too_large",
-            "Слишком большой запрос",
+            &i18n::t!("daemon.http.tooLarge"),
         )
     };
     if let Some(n) = header(&req, "content-length").and_then(|v| v.parse::<usize>().ok())
         && n > MAX_BODY
     {
+        drain(req.into_body()).await;
         return Err(too_large());
     }
     let mut body = req.into_body();
@@ -232,11 +295,12 @@ pub(crate) async fn read_body(req: Request<Incoming>) -> Result<Zeroizing<Vec<u8
             return Err(err(
                 StatusCode::BAD_REQUEST,
                 "bad_request",
-                "Некорректный запрос",
+                &i18n::t!("daemon.msg.badRequest"),
             ));
         };
         if let Ok(data) = frame.into_data() {
             if buf.len() + data.len() > MAX_BODY {
+                drain(body).await;
                 return Err(too_large());
             }
             buf.extend_from_slice(&data);
@@ -250,7 +314,7 @@ pub(crate) fn parse<T: for<'de> Deserialize<'de>>(b: &[u8]) -> Result<T, Resp> {
         err(
             StatusCode::BAD_REQUEST,
             "bad_request",
-            "Некорректный запрос",
+            &i18n::t!("daemon.msg.badRequest"),
         )
     })
 }
@@ -263,7 +327,11 @@ async fn handle(app: Arc<App>, port: u16, req: Request<Incoming>) -> Resp {
         return err(
             StatusCode::FORBIDDEN,
             "forbidden_host",
-            "Обращение по этому адресу не разрешено. Откройте «Vaultwarden MCP Broker» из меню «Пуск»",
+            &if cfg!(windows) {
+                i18n::t!("daemon.http.forbiddenHostWindows")
+            } else {
+                i18n::t!("daemon.http.forbiddenHostOther")
+            },
         );
     }
     let method = req.method().clone();
@@ -274,14 +342,14 @@ async fn handle(app: Arc<App>, port: u16, req: Request<Incoming>) -> Resp {
             return err(
                 StatusCode::FORBIDDEN,
                 "forbidden_origin",
-                "Запрос с чужой страницы отклонён",
+                &i18n::t!("daemon.http.foreignPage"),
             );
         }
     } else if method != Method::GET && method != Method::HEAD {
         return err(
             StatusCode::FORBIDDEN,
             "forbidden_origin",
-            "Запрос без источника отклонён",
+            &i18n::t!("daemon.http.noOrigin"),
         );
     }
     if let Some(site) = header(&req, "sec-fetch-site")
@@ -291,7 +359,7 @@ async fn handle(app: Arc<App>, port: u16, req: Request<Incoming>) -> Resp {
         return err(
             StatusCode::FORBIDDEN,
             "forbidden_origin",
-            "Запрос с чужой страницы отклонён",
+            &i18n::t!("daemon.http.foreignPage"),
         );
     }
     let path = req.uri().path().to_string();
@@ -304,7 +372,7 @@ async fn handle(app: Arc<App>, port: u16, req: Request<Incoming>) -> Resp {
         }
     }
     if !path.starts_with("/api/") {
-        return err(StatusCode::NOT_FOUND, "not_found", "Не найдено");
+        return not_found();
     }
     if method != Method::GET && method != Method::DELETE {
         let ct = header(&req, "content-type").unwrap_or("");
@@ -312,7 +380,7 @@ async fn handle(app: Arc<App>, port: u16, req: Request<Incoming>) -> Resp {
             return err(
                 StatusCode::UNSUPPORTED_MEDIA_TYPE,
                 "unsupported_media_type",
-                "Ожидается application/json",
+                &i18n::t!("daemon.http.jsonExpected"),
             );
         }
     }
@@ -336,7 +404,11 @@ async fn handle(app: Arc<App>, port: u16, req: Request<Incoming>) -> Resp {
             None => err(
                 StatusCode::UNAUTHORIZED,
                 "bad_token",
-                "Ссылка для входа недействительна или уже использована. Откройте «Vaultwarden MCP Broker» из меню «Пуск»",
+                &if cfg!(windows) {
+                    i18n::t!("daemon.http.badTokenWindows")
+                } else {
+                    i18n::t!("daemon.http.badTokenOther")
+                },
             ),
         };
     }
@@ -349,7 +421,10 @@ async fn handle(app: Arc<App>, port: u16, req: Request<Incoming>) -> Resp {
         return err(
             StatusCode::UNAUTHORIZED,
             "unauthorized",
-            "Нужен вход. Откройте окно: меню «Пуск» → «Vaultwarden MCP Broker»",
+            &i18n::t!(
+                "daemon.http.signInRequired",
+                menu = crate::proto::menu_path()
+            ),
         );
     };
 
@@ -406,6 +481,7 @@ async fn handle(app: Arc<App>, port: u16, req: Request<Incoming>) -> Resp {
             #[derive(Deserialize)]
             struct B {
                 decision: String,
+                verify: Option<ProofBody>,
             }
             let b: B = match parse(&body) {
                 Ok(b) => b,
@@ -424,7 +500,7 @@ async fn handle(app: Arc<App>, port: u16, req: Request<Incoming>) -> Resp {
                             StatusCode::BAD_REQUEST,
                             "invalid_field",
                             "decision",
-                            "Для команды, записи файла и вызова инструмента «Всегда» недоступно: разрешите «Один раз» или запретите",
+                            &i18n::t!("daemon.msg.alwaysUnavailable"),
                         );
                     }
                     Decision::AllowAlways
@@ -435,23 +511,43 @@ async fn handle(app: Arc<App>, port: u16, req: Request<Incoming>) -> Resp {
                         StatusCode::BAD_REQUEST,
                         "invalid_field",
                         "decision",
-                        "Решение: allow_once, allow_always или deny",
+                        &i18n::t!("daemon.http.decisionValues"),
                     );
                 }
             };
+            // an answer that lets an agent in needs the person on the screen: "Allow once" once in a few minutes per window
+            // session, "Always allow" every time (it outlives the session). A machine that cannot ask refuses it too
+            // (docs/user-verification.md): the administrator's `policy.json` is the way out for a server
+            if d != Decision::Deny && (d == Decision::AllowAlways || !app.window.is_verified(&sid))
+            {
+                let proof = b.verify.as_ref().map(ProofBody::proof);
+                let detail = approval_detail(&app, &id);
+                match require_user(
+                    &app,
+                    Purpose::Approve,
+                    &detail,
+                    proof.as_ref(),
+                    "window",
+                    &format!("sid:{sid}"),
+                )
+                .await
+                {
+                    Ok(()) => app.window.mark_verified(&sid),
+                    Err(d) => return verify_resp(&d),
+                }
+            }
             if app.approvals.decide(&id, d) {
                 json_resp(StatusCode::OK, &json!({"result": "ok"}))
             } else {
                 err(
                     StatusCode::NOT_FOUND,
                     "not_found",
-                    "Запрос уже обработан или истёк",
+                    &i18n::t!("daemon.msg.requestHandled"),
                 )
             }
         }
         (&Method::GET, ["audit"]) => audit(&app, &query),
         (&Method::GET, ["settings"]) => json_resp(StatusCode::OK, &settings_json(&app)),
-        (&Method::POST, ["settings", "confirm"]) => settings_confirm(&app, &sid, &info),
         (&Method::PUT, ["settings"]) => put_settings(&app, req, &sid, &info).await,
         (&Method::GET, ["decisions"]) => {
             json_resp(StatusCode::OK, &json!({"decisions": app.decisions.list()}))
@@ -464,17 +560,30 @@ async fn handle(app: Arc<App>, port: u16, req: Request<Incoming>) -> Resp {
                 );
                 json_resp(StatusCode::OK, &json!({"result": "ok"}))
             } else {
-                err(StatusCode::NOT_FOUND, "not_found", "Такого решения нет")
+                err(
+                    StatusCode::NOT_FOUND,
+                    "not_found",
+                    &i18n::t!("daemon.msg.noSuchDecision"),
+                )
             }
         }
         (&Method::GET, ["connections"]) => {
             json_resp(StatusCode::OK, &json!({"connections": app.clients()}))
         }
+        (_, ["update", ..]) => crate::updates::handle(&app, &method, &segs, req, &info).await,
         (_, ["clients", ..] | ["wrap"]) => {
             crate::http_integrations::handle(&app, &method, &segs, req).await
         }
-        _ => err(StatusCode::NOT_FOUND, "not_found", "Не найдено"),
+        _ => not_found(),
     }
+}
+
+fn not_found() -> Resp {
+    err(
+        StatusCode::NOT_FOUND,
+        "not_found",
+        &i18n::t!("daemon.http.notFound"),
+    )
 }
 
 /// `POST /api/server/check`: is there a Vaultwarden at this address? Nothing secret is sent.
@@ -495,25 +604,20 @@ async fn server_check(app: &Arc<App>, req: Request<Incoming>) -> Resp {
         return err(
             StatusCode::TOO_MANY_REQUESTS,
             "rate_limited",
-            &format!("Слишком много проверок адреса. Подождите {wait} с и повторите"),
+            &i18n::t!("daemon.msg.tooManyChecks", wait = wait),
         );
     }
     let server = b.server.trim().trim_end_matches('/').to_string();
     match app.vault.probe_server(&server).await {
         Ok(p) => {
             let (kind, message) = match p.kind {
-                vwclient::ServerKind::Vaultwarden => (
-                    "vaultwarden",
-                    "Сервер найден: это хранилище паролей Vaultwarden",
-                ),
-                vwclient::ServerKind::Bitwarden => (
-                    "bitwarden",
-                    "Сервер найден и похож на хранилище паролей Bitwarden",
-                ),
-                vwclient::ServerKind::Unknown => (
-                    "unknown",
-                    "Сервер отвечает, но не похож на хранилище паролей. Проверьте адрес",
-                ),
+                vwclient::ServerKind::Vaultwarden => {
+                    ("vaultwarden", i18n::t!("daemon.msg.probeVaultwarden"))
+                }
+                vwclient::ServerKind::Bitwarden => {
+                    ("bitwarden", i18n::t!("daemon.msg.probeBitwarden"))
+                }
+                vwclient::ServerKind::Unknown => ("unknown", i18n::t!("daemon.msg.probeUnknown")),
             };
             json_resp(
                 StatusCode::OK,
@@ -524,11 +628,24 @@ async fn server_check(app: &Arc<App>, req: Request<Incoming>) -> Resp {
             StatusCode::OK,
             &json!({
                 "result": "ok", "reachable": false, "kind": null, "version": null,
-                "message": "Сервер не отвечает. Проверьте адрес и подключение к сети (для сервера в закрытой сети нужен VPN)"
+                "message": i18n::t!("daemon.msg.probeUnreachable")
             }),
         ),
         Err(e) => vault_err(&e),
     }
+}
+
+/// What a request of an agent says in the question that the system asks: the agent and the item.
+fn approval_detail(app: &App, id: &str) -> String {
+    app.approvals
+        .list()
+        .into_iter()
+        .find(|a| a.id == id)
+        .map(|a| {
+            let who = a.agent.clone().unwrap_or_else(|| a.client.clone());
+            format!("{who} → {} ({})", a.item, a.action)
+        })
+        .unwrap_or_default()
 }
 
 fn status_json(app: &App, session: Option<&SessionInfo>) -> Value {
@@ -542,11 +659,14 @@ fn status_json(app: &App, session: Option<&SessionInfo>) -> Value {
             "shows_ui": app.window.shows_ui(),
         },
         "tamper_notice": app.tamper_notice(),
+        "language": s.language,
+        "language_effective": crate::lang::effective(),
         "state": if v.unlocked { "unlocked" } else { "locked" },
         "lock_reason": v.lock_reason,
         "expires_at": v.expires_at,
         "retention_days": v.retention_days,
         "memory_only": v.memory_only,
+        "key_store": crate::protector::key_store_json(),
         "restore_pending": v.restore_pending,
         "server": v.server,
         "email": v.email,
@@ -559,6 +679,9 @@ fn status_json(app: &App, session: Option<&SessionInfo>) -> Value {
         "policy": policy_json(app),
         "window": {"port": app.window.port()},
         "protection": {"ask_on_first_use": s.ask_on_first_use, "bind_host": s.bind_host},
+        "verification": app.verifier.status_json(),
+        "approval": app.allow_all.state_json(),
+        "approval_default": crate::settings::DEFAULT_APPROVAL_MODE.as_str(),
     })
 }
 
@@ -572,6 +695,8 @@ fn policy_json(app: &App) -> Value {
 }
 
 fn settings_json(app: &App) -> Value {
+    // a timed mode that has run out is closed first, so that the settings below say what is in force
+    let _ = app.allow_all.is_on();
     let s = app.settings.get();
     json!({
         "settings": {
@@ -582,82 +707,82 @@ fn settings_json(app: &App) -> Value {
             "bind_host": s.bind_host,
             "idle_lock_minutes": s.idle_lock_minutes,
             "headless": s.headless.as_str(),
+            "update_policy": s.update_policy.as_str(),
+            "language": s.language,
+            "approval_mode": s.approval_mode.as_str(),
+            "allow_all_until": s.allow_all_until,
         },
+        "approval": app.allow_all.state_json(),
         "policy": policy_json(app),
         "retention_choices": RETENTION_CHOICES,
     })
 }
 
-/// The window that asks for a change that weakens the protection: opened by the user (not by an agent) and
-/// young. A refusal explains how to get such a window.
-fn require_user_window(app: &App, info: &SessionInfo) -> Result<(), Resp> {
+/// The window that asks for a change that weakens the protection must not be one that an agent was seen to open.
+/// This is a hint (a detached process is not seen); the authority is the verification of the person
+/// (docs/user-verification.md). A refusal explains how to get a window of one's own.
+fn require_user_window(info: &SessionInfo) -> Result<(), Resp> {
     if info.opened_by_agent.is_some() {
         return Err(err(
             StatusCode::FORBIDDEN,
             "session_opened_by_agent",
-            "Это окно открыл агент, а не вы: здесь такие изменения отключены. Закройте окно и откройте его сами: меню «Пуск» → «Vaultwarden MCP Broker»",
-        ));
-    }
-    if !app.window.is_fresh(info) {
-        return Err(err(
-            StatusCode::FORBIDDEN,
-            "fresh_session_required",
-            "Это изменение ослабляет защиту и требует свежей сессии окна (не старше 10 минут). Закройте окно и откройте его заново: меню «Пуск» → «Vaultwarden MCP Broker»",
+            &i18n::t!(
+                "daemon.http.agentWindowSettings",
+                menu = crate::proto::menu_path()
+            ),
         ));
     }
     Ok(())
 }
 
-/// `POST /api/settings/confirm`: a one-time code for a change that weakens the protection. The window shows it
-/// to the user, who types it back with the change.
-fn settings_confirm(app: &App, sid: &str, info: &SessionInfo) -> Resp {
-    if let Err(r) = require_user_window(app, info) {
-        return r;
+/// Whether `new` puts the unattended mode on, or moves its end further away than `old` had it.
+#[must_use]
+pub fn allow_all_widened(old: &crate::settings::Settings, new: &crate::settings::Settings) -> bool {
+    use crate::settings::ApprovalMode::AllowAll;
+    if new.approval_mode != AllowAll {
+        return false;
     }
-    let code = app.window.issue_confirm(sid);
-    json_resp(
-        StatusCode::OK,
-        &json!({"code": code, "expires_in": crate::window::CONFIRM_TTL.as_secs()}),
-    )
+    if old.approval_mode != AllowAll {
+        return true;
+    }
+    let end = |s: &crate::settings::Settings| {
+        s.allow_all_until
+            .as_deref()
+            .map(crate::clock::parse_rfc3339)
+    };
+    match (end(old), end(new)) {
+        (Some(Some(a)), Some(Some(b))) => b > a,
+        (None, None) | (None, Some(Some(_))) => false, // an end where there was none is narrower
+        _ => true, // no end at all is the widest; an end that cannot be read is not trusted
+    }
 }
 
-async fn put_settings(
-    app: &Arc<App>,
-    req: Request<Incoming>,
-    sid: &str,
-    info: &SessionInfo,
-) -> Resp {
-    let body = match read_body(req).await {
-        Ok(b) => b,
-        Err(r) => return r,
-    };
-    #[derive(Deserialize, Default)]
-    #[serde(default)]
-    struct B {
-        server: Option<String>,
-        email: Option<String>,
-        retention_days: Option<u32>,
-        ask_on_first_use: Option<bool>,
-        bind_host: Option<bool>,
-        idle_lock_minutes: Option<u32>,
-        headless: Option<String>,
-        confirm_code: Option<String>,
-        confirm_server_change: Option<bool>,
-    }
-    let b: B = match parse(&body) {
-        Ok(b) => b,
-        Err(r) => return r,
-    };
-    let (confirm_code, confirm_server) = (
-        b.confirm_code.clone().unwrap_or_default(),
-        b.confirm_server_change.unwrap_or(false),
-    );
-    let mut s = app.settings.get();
-    let old = s.clone();
-    if let Some(v) = b.server {
+/// The body of `PUT /api/settings`.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct PutSettings {
+    server: Option<String>,
+    email: Option<String>,
+    retention_days: Option<u32>,
+    ask_on_first_use: Option<bool>,
+    bind_host: Option<bool>,
+    idle_lock_minutes: Option<u32>,
+    headless: Option<String>,
+    update_policy: Option<String>,
+    language: Option<String>,
+    approval_mode: Option<String>,
+    allow_all_for: Option<String>,
+    confirm_server_change: Option<bool>,
+    verify: Option<ProofBody>,
+}
+
+/// The settings that the body asks for, on top of `old`.
+fn put_apply(app: &App, b: &PutSettings, old: &Settings) -> Result<Settings, Resp> {
+    let mut s = old.clone();
+    if let Some(v) = &b.server {
         s.server = v.trim().to_string();
     }
-    if let Some(v) = b.email {
+    if let Some(v) = &b.email {
         s.email = v.trim().to_string();
     }
     if let Some(v) = b.retention_days {
@@ -676,69 +801,153 @@ async fn put_settings(
         match crate::settings::HeadlessMode::parse(v) {
             Some(m) => s.headless = m,
             None => {
-                return invalid_resp(&Invalid {
+                return Err(invalid_resp(&Invalid {
                     field: "headless",
-                    message: "Режим без экрана: auto, true или false".into(),
-                });
+                    message: i18n::t!("daemon.http.headlessValues"),
+                }));
+            }
+        }
+    }
+    if let Some(v) = &b.update_policy {
+        match crate::settings::UpdatePolicy::parse(v) {
+            Some(m) => s.update_policy = m,
+            None => {
+                return Err(invalid_resp(&Invalid {
+                    field: "update_policy",
+                    message: i18n::t!("daemon.http.updatePolicyValues"),
+                }));
+            }
+        }
+    }
+    if let Some(v) = &b.language {
+        s.language = v.trim().to_string();
+    }
+    if let Some(v) = &b.approval_mode {
+        match crate::settings::ApprovalMode::parse(v) {
+            Some(crate::settings::ApprovalMode::AllowAll) => {
+                let Ok(dur) =
+                    crate::settings::parse_allow_all_for(b.allow_all_for.as_deref().unwrap_or(""))
+                else {
+                    return Err(invalid_resp(&Invalid {
+                        field: "allow_all_for",
+                        message: i18n::t!("daemon.http.allowAllForValues"),
+                    }));
+                };
+                s.approval_mode = crate::settings::ApprovalMode::AllowAll;
+                s.allow_all_until = dur.map(|d| app.allow_all.end_after(d));
+            }
+            Some(crate::settings::ApprovalMode::Ask) => {
+                s.approval_mode = crate::settings::ApprovalMode::Ask;
+                s.allow_all_until = None;
+            }
+            None => {
+                return Err(invalid_resp(&Invalid {
+                    field: "approval_mode",
+                    message: i18n::t!("daemon.http.approvalModeValues"),
+                }));
             }
         }
     }
     if let Err(i) = s.validate(&app.policy) {
-        return invalid_resp(&i);
+        return Err(invalid_resp(&i));
     }
+    Ok(s)
+}
+
+async fn put_settings(
+    app: &Arc<App>,
+    req: Request<Incoming>,
+    sid: &str,
+    info: &SessionInfo,
+) -> Resp {
+    let body = match read_body(req).await {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    let b: PutSettings = match parse(&body) {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    let confirm_server = b.confirm_server_change.unwrap_or(false);
+    // a timed unattended mode that has run out is closed first, so that `old` is what is in force
+    let _ = app.allow_all.is_on();
+    let old = app.settings.get();
+    let s = match put_apply(app, &b, &old) {
+        Ok(s) => s,
+        Err(r) => return r,
+    };
     if (s.server != old.server || s.email != old.email) && app.vault.status().unlocked {
         return err(
             StatusCode::CONFLICT,
             "locked_required",
-            "Чтобы сменить сервер или почту, сначала заблокируйте хранилище",
+            &i18n::t!("daemon.http.lockFirst"),
         );
     }
     // a changed server address: the master password goes there from now on
     if !old.server.is_empty() && s.server != old.server {
-        if info.opened_by_agent.is_some() {
-            return require_user_window(app, info)
-                .err()
-                .unwrap_or_else(|| err(StatusCode::FORBIDDEN, "forbidden", "Запрещено"));
+        if let Err(r) = require_user_window(info) {
+            return r;
         }
         if !confirm_server {
             return err_field(
                 StatusCode::CONFLICT,
                 "confirmation_required",
                 "server",
-                &format!(
-                    "Вы меняете адрес сервера: пароль от хранилища будет отправляться на «{}», а не на «{}». Подтвердите смену адреса",
-                    s.server, old.server
-                ),
+                &i18n::t!("daemon.msg.serverChange", new = s.server, old = old.server),
             );
         }
     }
-    // a change that takes protection away: a window the user opened, a fresh session, a code from the window
-    let weakens = (old.ask_on_first_use && !s.ask_on_first_use) || (old.bind_host && !s.bind_host);
-    if weakens {
-        if let Err(r) = require_user_window(app, info) {
+    // a change that takes protection away (the unattended mode counts too: turning it on, or moving its end
+    // further away): the operating system asks the person on the screen. The page cannot answer for him: the
+    // answer comes to the daemon, and a code, when there is one, is only in the dialog.
+    let weak = weakenings(&old, &s);
+    if !weak.is_empty() {
+        if let Err(r) = require_user_window(info) {
             return r;
         }
-        if confirm_code.is_empty() {
-            return err(
-                StatusCode::CONFLICT,
-                "confirmation_required",
-                "Это изменение ослабляет защиту. Запросите код подтверждения, он покажется в окне, и введите его",
-            );
-        }
-        if !app.window.consume_confirm(sid, &confirm_code) {
-            return err(
-                StatusCode::FORBIDDEN,
-                "invalid_confirm_code",
-                "Код подтверждения неверный или истёк. Запросите новый",
-            );
+        let proof = b.verify.as_ref().map(ProofBody::proof);
+        if let Err(d) = require_user(
+            app,
+            Purpose::Settings,
+            &weakening_detail(&weak, &s),
+            proof.as_ref(),
+            "window",
+            &format!("sid:{sid}"),
+        )
+        .await
+        {
+            return verify_resp(&d);
         }
     }
+    // read, change, save: one writer at a time (no `await` below)
+    let txn = app.settings.txn();
+    let cur = app.settings.get();
+    let s = if cur == old {
+        s
+    } else {
+        match put_apply(app, &b, &cur) {
+            Ok(s) => s,
+            Err(r) => return r,
+        }
+    };
+    // the settings moved while the person was asked: what was verified must cover what is saved
+    if !weakenings(&cur, &s).iter().all(|w| weak.contains(w)) {
+        return err(
+            StatusCode::CONFLICT,
+            "conflict",
+            &i18n::t!("daemon.msg.settingsChangedRetry"),
+        );
+    }
+    let old = cur;
     if app.settings.set(s.clone()).is_err() {
         return err(
             StatusCode::INTERNAL_SERVER_ERROR,
             "internal",
-            "Не удалось сохранить настройки",
+            &i18n::t!("daemon.msg.saveFailed"),
         );
+    }
+    if s.language != old.language {
+        crate::lang::apply_setting(&s.language);
     }
     if s.ask_on_first_use != old.ask_on_first_use || s.bind_host != old.bind_host {
         app.audit.daemon_event(
@@ -752,6 +961,26 @@ async fn put_settings(
             )],
         );
     }
+    if s.update_policy != old.update_policy {
+        app.audit.daemon_event(
+            "settings",
+            &[(
+                "note",
+                json!(format!("update_policy={}", s.update_policy.as_str())),
+            )],
+        );
+    }
+    if s.retention_days != old.retention_days {
+        app.audit.daemon_event(
+            "settings",
+            &[(
+                "note",
+                json!(format!("retention_days={}", s.retention_days)),
+            )],
+        );
+    }
+    drop(txn);
+    app.settings_changed(&old, &s, "window", info.opened_by_agent.as_deref());
     json_resp(StatusCode::OK, &settings_json(app))
 }
 
@@ -773,7 +1002,7 @@ fn audit(app: &App, query: &str) -> Resp {
                             StatusCode::BAD_REQUEST,
                             "invalid_field",
                             "since",
-                            "Время в формате 2026-12-12T10:00:00Z",
+                            &i18n::t!("daemon.msg.sinceFormat"),
                         );
                     }
                 }
@@ -785,7 +1014,7 @@ fn audit(app: &App, query: &str) -> Resp {
                         StatusCode::BAD_REQUEST,
                         "invalid_field",
                         "limit",
-                        "Число от 1 до 1000",
+                        &i18n::t!("daemon.msg.limitRange"),
                     );
                 }
             },
@@ -833,19 +1062,17 @@ async fn unlock(app: &Arc<App>, req: Request<Incoming>, info: &SessionInfo) -> R
             && given != saved.trim_end_matches('/').to_lowercase()
         {
             if info.opened_by_agent.is_some() {
-                return require_user_window(app, info)
-                    .err()
-                    .unwrap_or_else(|| err(StatusCode::FORBIDDEN, "forbidden", "Запрещено"));
+                return require_user_window(info).err().unwrap_or_else(forbidden);
             }
             if !b.confirm_server_change.unwrap_or(false) {
                 return err_field(
                     StatusCode::CONFLICT,
                     "confirmation_required",
                     "server",
-                    &format!(
-                        "Пароль от хранилища будет отправлен на «{}», а сохранённый адрес сервера — «{}». Подтвердите смену адреса",
-                        b.server.trim(),
-                        saved
+                    &i18n::t!(
+                        "daemon.msg.unlockServerChange",
+                        given = b.server.trim(),
+                        saved = saved
                     ),
                 );
             }
@@ -859,7 +1086,7 @@ async fn unlock(app: &Arc<App>, req: Request<Incoming>, info: &SessionInfo) -> R
                     StatusCode::BAD_REQUEST,
                     "invalid_field",
                     "twofactor.provider",
-                    "Способ подтверждения: authenticator или email",
+                    &i18n::t!("daemon.msg.twofactorProvider"),
                 );
             }
         },
@@ -871,7 +1098,7 @@ async fn unlock(app: &Arc<App>, req: Request<Incoming>, info: &SessionInfo) -> R
                 let mut r = err(
                     StatusCode::TOO_MANY_REQUESTS,
                     "rate_limited",
-                    &format!("Слишком много попыток ввода пароля. Подождите {wait} с и повторите"),
+                    &i18n::t!("daemon.msg.tooManyUnlocks", wait = wait),
                 );
                 if let Ok(v) = HeaderValue::from_str(&wait.to_string()) {
                     r.headers_mut().insert("retry-after", v);
@@ -909,7 +1136,7 @@ async fn unlock(app: &Arc<App>, req: Request<Incoming>, info: &SessionInfo) -> R
                     StatusCode::BAD_REQUEST,
                     "invalid_field",
                     "password",
-                    "Введите пароль от хранилища",
+                    &i18n::t!("daemon.msg.passwordRequired"),
                 );
             }
         },
@@ -930,7 +1157,7 @@ async fn unlock(app: &Arc<App>, req: Request<Incoming>, info: &SessionInfo) -> R
                 "providers": providers,
                 "attempt": attempt,
                 "retry": retry,
-                "message": if retry { "Код не подошёл. Введите код ещё раз" } else { "Введите код подтверждения" },
+                "message": if retry { i18n::t!("daemon.msg.codeRetry") } else { i18n::t!("daemon.msg.codeNeeded") },
             }),
         ),
         Err(VaultError::AuthFailed) => {

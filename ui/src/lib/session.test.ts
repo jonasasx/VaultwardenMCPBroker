@@ -2,20 +2,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, api } from './api';
 import { bootstrapSession, parseHash, resetBootstrapForTests } from './session';
 
-describe('вход по токену', () => {
+describe('sign-in by token', () => {
   beforeEach(() => {
     resetBootstrapForTests();
     window.history.replaceState(null, '', '/');
   });
   afterEach(() => vi.restoreAllMocks());
 
-  it('разбор фрагмента', () => {
+  it('parsing the fragment', () => {
     expect(parseHash('#token=abc&view=unlock')).toEqual({ token: 'abc', view: 'unlock' });
     expect(parseHash('#view=approvals')).toEqual({ token: null, view: 'approvals' });
     expect(parseHash('#token=abc&view=evil')).toEqual({ token: 'abc', view: 'status' });
     expect(parseHash('')).toEqual({ token: null, view: 'status' });
   });
-  it('токен стирается из адреса сразу и обменивается ровно один раз', async () => {
+  it('the token is erased from the address at once and exchanged exactly once', async () => {
     const spy = vi.spyOn(api, 'session').mockResolvedValue('ok');
     window.history.replaceState(null, '', '/log#token=secret-token&view=unlock');
     const boot = bootstrapSession();
@@ -28,16 +28,16 @@ describe('вход по токену', () => {
     expect(spy).toHaveBeenCalledWith('secret-token');
     expect(boot.view).toBe('unlock');
   });
-  it('без токена обмена нет', async () => {
+  it('no token, no exchange', async () => {
     const spy = vi.spyOn(api, 'session').mockResolvedValue('ok');
     const boot = bootstrapSession();
     expect(await boot.ready).toBeNull();
     expect(spy).not.toHaveBeenCalled();
   });
-  it('ошибка обмена возвращается значением', async () => {
-    vi.spyOn(api, 'session').mockRejectedValue(new ApiError(401, 'bad_token', 'Ссылка для входа недействительна'));
+  it('an exchange error is returned as the value', async () => {
+    vi.spyOn(api, 'session').mockRejectedValue(new ApiError(401, 'bad_token', 'The sign-in link is not valid'));
     window.history.replaceState(null, '', '/#token=x');
     const err = await bootstrapSession().ready;
-    expect(err).toMatchObject({ code: 'bad_token', message: 'Ссылка для входа недействительна' });
+    expect(err).toMatchObject({ code: 'bad_token', message: 'The sign-in link is not valid' });
   });
 });

@@ -8,8 +8,8 @@
 //
 // One command, from the repository root (after `cd ui && npm ci` and `cd scripts && npm ci`):
 //
-//   node scripts/screenshots.mjs                      # the interface language of the build, locale ru-RU
-//   node scripts/screenshots.mjs --locale en-US       # after the interface is localized
+//   node scripts/screenshots.mjs                      # English (locale en-US), the language of the README
+//   node scripts/screenshots.mjs --locale de-DE       # another language, to try it
 //   node scripts/screenshots.mjs --only desktop --themes light
 //
 // Options: --locale <tag>, --themes light,dark, --only desktop|mobile, --out <dir>, --no-optimize, --skip-build.
@@ -35,7 +35,7 @@ const opt = (name, fallback) => {
 };
 const flag = (name) => args.includes(`--${name}`);
 
-const LOCALE = opt('locale', 'ru-RU');
+const LOCALE = opt('locale', 'en-US');
 const THEMES = opt('themes', 'light,dark').split(',');
 const SIZES = { desktop: { width: 1280, height: 800, scale: 1 }, mobile: { width: 390, height: 844, scale: 2 } };
 const ONLY = opt('only', '');
@@ -63,7 +63,8 @@ function exePath() {
 async function startStack() {
   const tmp = process.env.VW_MCP_BROKER_TMP ?? path.join(os.tmpdir(), 'vwmb-screenshots');
   fs.mkdirSync(tmp, { recursive: true });
-  const env = { ...process.env, VW_MCP_BROKER_TMP: tmp, VW_MCP_BROKER_NO_BROWSER: '1' };
+  // the person at the screen says yes to every question of the operating system (docs/user-verification.md)
+  const env = { ...process.env, VW_MCP_BROKER_TMP: tmp, VW_MCP_BROKER_NO_BROWSER: '1', VW_MCP_BROKER_VERIFIER: 'approve', VW_MCP_BROKER_SESSION: 'screen' };
   delete env.VW_MCP_BROKER_UI_DIR;
   const child = spawn(exePath(), ['--demo', '--approval-timeout', '300'], { env, stdio: ['pipe', 'pipe', 'inherit'] });
   const line = await new Promise((resolve, reject) => {
@@ -270,28 +271,45 @@ async function run(stack, browser, theme, sizeName, saved) {
   await go(page, '/settings');
   await shot('settings', { limit: size.width < 600 ? 2300 : 1100 });
 
-  // 7. a request to an address that is not the item's: needs the protection off for a moment (a code from the window).
-  // Last, so that the journal and the home page above do not show the change of settings.
+  // 7. a request to an address that is not the item's: needs the protection off for a moment (the stand's operating
+  // system says yes). Last, so that the journal and the home page above do not show the change of settings.
   await go(page, '/');
-  const risk = await windowApi(page, holder, '/settings/confirm', 'POST', {});
-  if (risk.status === 200 && risk.body?.code) {
-    const set = await windowApi(page, holder, '/settings', 'PUT', { bind_host: false, confirm_code: risk.body.code });
-    if (set.status === 200) {
-      const wrong = agentAsks(stack, {
-        item: 'Staging API',
-        action: 'http_request',
-        host: 'example.com',
-        details: { scheme: 'https', method: 'POST', path: '/v1/deployments' },
-      });
-      await card.first().waitFor({ timeout: 15_000 });
-      await shot('request-address', { until: '[data-testid="approval-card"]' });
-      await card.first().locator('button').nth(1).click();
-      await wrong;
-      await gone();
-      await windowApi(page, holder, '/settings', 'PUT', { bind_host: true });
-    }
+  const set = await windowApi(page, holder, '/settings', 'PUT', { bind_host: false });
+  if (set.status === 200) {
+    const wrong = agentAsks(stack, {
+      item: 'Staging API',
+      action: 'http_request',
+      host: 'example.com',
+      details: { scheme: 'https', method: 'POST', path: '/v1/deployments' },
+    });
+    await card.first().waitFor({ timeout: 15_000 });
+    await shot('request-address', { until: '[data-testid="approval-card"]' });
+    await card.first().locator('button').nth(1).click();
+    await wrong;
+    await gone();
+    await windowApi(page, holder, '/settings', 'PUT', { bind_host: true });
   } else {
-    console.warn('  no confirmation code: the "address does not match" card is skipped');
+    console.warn(`  the protection was not turned off (${set.status}): the "address does not match" card is skipped`);
+  }
+
+  // 8. the unattended mode: the banner that every page carries and the card of the settings. The cards above the one of
+  // the mode are hidden for the picture, so that the banner and the card fit into one image.
+  await go(page, '/');
+  const on = await windowApi(page, holder, '/settings', 'PUT', { approval_mode: 'allow_all', allow_all_for: '24h' });
+  if (on.status === 200) {
+    await go(page, '/settings');
+    await page.waitForSelector('[data-testid="unattended-banner"]');
+    await page.evaluate(() => {
+      const mine = document.querySelector('[data-testid="unattended-card"]');
+      for (const c of document.querySelectorAll('main [data-slot="card"]')) {
+        if (c === mine) break;
+        c.style.display = 'none';
+      }
+    });
+    await shot('unattended', { until: '[data-testid="unattended-card"]' });
+    await windowApi(page, holder, '/settings', 'PUT', { approval_mode: 'ask' });
+  } else {
+    console.warn(`  the unattended mode was not turned on (${on.status}): its picture is skipped`);
   }
 
   await context.close();
@@ -320,7 +338,7 @@ async function optimize(files) {
 
 build();
 fs.mkdirSync(OUT, { recursive: true });
-const browser = await chromium.launch();
+const browser = await chromium.launch({ args: [`--lang=${LOCALE}`] }); // the native date inputs follow the browser language
 const saved = [];
 try {
   for (const theme of THEMES) {

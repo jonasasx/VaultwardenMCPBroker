@@ -83,7 +83,7 @@ async fn token_is_single_use_expires_and_the_session_is_returned_in_the_body() {
     let e = Env::new(Opts::default()).await;
     let w = e.web();
     let take = || {
-        let u = e.app().window.login_url("status");
+        let u = e.app().window.login_url("status").unwrap();
         u.split("token=")
             .nth(1)
             .unwrap()
@@ -144,7 +144,7 @@ async fn dns_rebinding_host_header_is_refused() {
             assert_eq!(st, 403, "host {host:?} {path}: {body}");
             assert!(body.contains("forbidden_host"), "{body}");
             assert!(
-                !body.contains("Vaultwarden MCP Broker работает"),
+                !body.contains("Vaultwarden MCP Broker is running"),
                 "no page for a foreign host"
             );
         }
@@ -320,12 +320,7 @@ async fn unlock_is_rate_limited() {
     let (st, v, h) = attempt("wrong-password").await;
     assert_eq!(st, 429, "{v}");
     assert_eq!(v["error"]["code"], "rate_limited");
-    assert!(
-        v["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("Подождите")
-    );
+    assert!(v["error"]["message"].as_str().unwrap().contains("Wait"));
     assert!(h.get("retry-after").is_some());
     // even the right password waits: this is what stops guessing
     let (st, _, _) = attempt(common::PASSWORD).await;
@@ -401,7 +396,7 @@ async fn security_headers_and_a_self_contained_page() {
                     "{path}: the module script"
                 );
             } else {
-                assert!(body.contains("Vaultwarden MCP Broker работает"));
+                assert!(body.contains("Vaultwarden MCP Broker is running"));
                 assert!(body.contains("<form"), "the stub has the unlock form");
             }
             // no external resources and no inline script
@@ -529,11 +524,11 @@ async fn api_contract_status_settings_audit() {
             .all(|a| a["id"].is_string() && a["found"].is_boolean())
     );
 
-    // settings: defaults, a change, validation with a field name and a Russian message
+    // settings: defaults, a change, validation with a field name and a message
     let (_, s, _) = w.req("GET", "/api/settings", None).await;
     assert_eq!(
         s["settings"],
-        json!({"server": "", "email": "", "retention_days": 7, "ask_on_first_use": true, "bind_host": true, "idle_lock_minutes": 0, "headless": "auto"})
+        json!({"server": "", "email": "", "retention_days": 7, "ask_on_first_use": true, "bind_host": true, "idle_lock_minutes": 0, "headless": "auto", "update_policy": "notify", "language": "auto", "approval_mode": "ask", "allow_all_until": null})
     );
     let (st, s, _) = w
         .req("PUT", "/api/settings", Some(json!({"server": "https://vw.example.test", "email": "me@example.test", "ask_on_first_use": false})))
@@ -561,9 +556,7 @@ async fn api_contract_status_settings_audit() {
         assert!(
             v["error"]["message"]
                 .as_str()
-                .unwrap()
-                .chars()
-                .any(|c| ('а'..='я').contains(&c.to_ascii_lowercase()) || c == 'А')
+                .is_some_and(|m| m.contains(' ') && m != field)
         );
     }
     let (st, v, _) = w

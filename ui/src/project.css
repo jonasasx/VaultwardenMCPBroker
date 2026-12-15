@@ -1,11 +1,11 @@
 /*
- * Поправки проекта поверх UI-kit. Кит не изменён: правила здесь лежат вне слоёв Tailwind, поэтому
- * перекрывают его утилиты без !important. Каждое правило — предложение для кита (docs/ui.md, «Предложения для кита»):
- *  1. граница полей и переключателя не слабее 3:1 к фону в обеих темах (U-43; у кита --input даёт 1,4:1 и 1,6:1);
- *  2. фокус — сплошная рамка без прозрачности (U-37; у кита кольцо ring/50);
- *  3. мишени касания не меньше 44 px на узком экране (U-37; у кита кнопки и поля 32-36 px);
- *  4. список выбора не шире экрана, длинные подписи переносятся (у кита список растёт по самой длинной подписи и на 360 px
- *     вылезает за край: найдено снимками).
+ * Project fixes on top of the UI kit. The kit is not changed: the rules here live outside the Tailwind layers, so
+ * they override its utilities without !important. Each rule is a proposal for the kit (docs/ui.md, "Proposals for the kit"):
+ *  1. the border of fields and the switch is not weaker than 3:1 against the background in both themes (U-43; the kit --input gives 1.4:1 and 1.6:1);
+ *  2. the focus is a solid outline without transparency (U-37; the kit has a ring/50 ring);
+ *  3. touch targets are not smaller than 44 px on a narrow screen (U-37; the kit buttons and fields are 32-36 px);
+ *  4. the select list is not wider than the screen, long labels wrap (the kit list grows to the longest label and at 360 px
+ *     goes beyond the edge: found by screenshots).
  */
 :root {
   --control-border: #7a838d;
@@ -56,8 +56,8 @@
     width: 44px;
     height: 44px;
   }
-  /* Полоса разделов в шапке: ссылки той же высоты */
-  nav[aria-label='Разделы'] a {
+  /* The strip of sections in the header: links of the same height */
+  nav[data-site-nav] a {
     min-height: 44px;
   }
 }

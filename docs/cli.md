@@ -4,21 +4,25 @@ Everything a person does in the management window is also available as `vaultwar
 
 Code: `crates/cli` (commands, terminal, transfer), `crates/broker/src/cli_cmd.rs` (arguments), `crates/daemon/src/cli_api.rs` (the `cli_*` IPC methods). Texts and terms are the same as in the window ([ui-glossary.md](ui-glossary.md)). The IPC contract is in [daemon-api.md](daemon-api.md), section "Terminal IPC". The code and tests were checked on Windows 11; the Linux port is a later stage, and the terminal, paths and channels are already behind abstractions (`Term`, `Paths`, `Endpoint`).
 
-The prompts and messages the commands print are in Russian today and are quoted below verbatim, with an English translation in parentheses. The UI will be localized later.
+The prompts and messages the commands print come in the ten languages of the product ([i18n.md](i18n.md)); the dictionary is `crates/i18n/locales/<id>/cli.json`, and the texts quoted below are the English ones. The language is chosen like this: `--lang <id>` on the command line (any command), then the setting `language` (`settings set language <id>`; the default `auto` follows the system), then the environment variable `VW_MCP_BROKER_LANG`, then the language of the operating system, then English. `--json` output, exit codes, the names of commands, flags and settings, and the values of enumerations (`once|always|deny`, `ok|denied|error`) never depend on the language.
+
+### Choice keys
+
+The keys of the answers in `watch` belong to the dictionary (`cli.approve.keyOnce`, `keyAlways`, `keyDeny`, `keySkip`), so every language has its own letters, and the line of the answers shows them next to the names: English `[o] Allow once  [a] Always allow  [d] Deny  [s] Skip`; Russian uses the Cyrillic letters of its own dictionary. Whatever the language, the English letters `o`, `a`, `d`, `s` and the words `once`, `always`, `deny`, `skip` are also accepted, so a person who switches the keyboard layout still answers. The case of a letter does not matter; a bare Enter is not an answer. Yes/no questions (`[y/N]`) take `y` and `yes` and the words of the entry `cli.confirm.yesWords` (`y`, `yes` in English); a bare Enter is the default shown in capitals.
 
 ## Commands
 
 | Command | Action | A human at the terminal is required |
 |---|---|---|
-| `unlock [--server URL] [--email E] [--days N] [--password-stdin]` | unlock the vault: address, email, vault password (input hidden), the second-factor method and code if needed (up to 3 attempts), the password retention period chosen from a list with a recommendation. Result: «Разблокировано до …» ("Unlocked until …") | yes |
-| `watch` | live queue of agent requests: card, bell (BEL), timer, and the prompt `[о]дин раз / [в]сегда / [з]апретить / [п]ропустить` (once / always / deny / skip; the keys are the Russian letters о, в, з, п) | yes |
+| `unlock [--server URL] [--email E] [--days N] [--password-stdin]` | unlock the vault: address, email, vault password (input hidden), the second-factor method and code if needed (up to 3 attempts), the password retention period chosen from a list with a recommendation. Result: "Unlocked until …" | yes |
+| `watch` | live queue of agent requests: card, bell (BEL), timer, and the prompt `Reply: [o] Allow once  [a] Always allow  [d] Deny  [s] Skip > ` (once / always / deny / skip; see "Choice keys") | yes |
 | `approvals` | list of pending requests (cards without the prompt) | no |
 | `approve <number> once\|always\|deny` | answer a request | yes |
 | `log [--since 1h] [--follow] [--agent X] [--result ok\|denied\|error] [--limit N]` | audit trail; `--follow` prints new events | no |
 | `decisions [list]`, `decisions revoke <number>`, `decisions revoke-all` | "Always allow" decisions | revoking: yes |
-| `settings [get [key]]`, `settings set <key> <value>` | settings; weakening a protection requires a key phrase | `set`: yes |
+| `settings [get [key]]`, `settings set <key> <value> [--for 1h\|24h\|7d]` | settings (including `language`); weakening a protection, and turning the unattended mode on, ask the operating system for the verification of the person ([user-verification.md](user-verification.md)) | `set`: yes |
 | `lock` | Lock now | no (same as in the window) |
-| `status` | key lifetime, number of pending requests, open windows and terminals, warnings (`tamper_notice`, weakened protection), screenless mode | no |
+| `status` | key lifetime, number of pending requests, open windows and terminals, warnings (`tamper_notice`, weakened protection, unattended mode and its end), screenless mode | no |
 | `send <ssh-target> [--days N] [--remote-bin path] [-- ssh arguments]` | send the key to a remote machine | yes |
 | `receive [--days N]` | receive the key (`send` starts it over ssh; you do not run it by hand) | yes |
 
@@ -34,7 +38,7 @@ Commands that change state or accept a password (`unlock`, `watch`, `approve`, `
 2. there is no recognized agent among the process's ancestors (the client checks this up front);
 3. the daemon itself checks the client's ancestor chain over IPC, with the same code as for `open_window`. This is the check that decides: the client cannot use it or bypass it.
 
-From an agent's process the answer is: «Это действие выполняет человек: откройте терминал сами (на этой машине по SSH или за клавиатурой) и запустите команду там» (English: "This action is done by a human: open a terminal yourself (on this machine over SSH or at the keyboard) and run the command there"). Every such call, refused or successful, is written to the audit trail as a `cli` event with the command (`note`), the result, the initiator (`terminal` or the agent's name) and the pid. Queue polling by `watch` does not flood the audit trail (the login and refusals are recorded). Reading (`status`, `log`, `approvals`, `decisions`, `settings get`) has no conditions: it returns what the window shows after login, and secret values are never among that.
+From an agent's process the answer is: "This action is for a person. Open a terminal yourself (on this machine over SSH, or at the keyboard) and run the command there. It does not work from an agent's process or without a terminal". Every such call, refused or successful, is written to the audit trail as a `cli` event with the command (`note`), the result, the initiator (`terminal` or the agent's name) and the pid. Queue polling by `watch` does not flood the audit trail (the login and refusals are recorded). Reading (`status`, `log`, `approvals`, `decisions`, `settings get`) has no conditions: it returns what the window shows after login, and secret values are never among that.
 
 Debug build (`dev-env`): `VW_MCP_BROKER_SKIP_AGENT_CHECK` and `VW_MCP_BROKER_ASSUME_TTY` for tests, `VW_MCP_BROKER_SSH` replaces the `ssh` program, `VW_MCP_BROKER_SESSION=screen|headless` sets whether there is a screen. A release build does not read them.
 
@@ -47,27 +51,29 @@ The `headless` setting in `settings.json`: `auto` (default), `true`, `false`.
 - `auto`: there is no screen in Windows session 0 (services, the OpenSSH server session, Task Scheduler jobs outside a logon); on Linux (L2) there is no `DISPLAY` and no `WAYLAND_DISPLAY`.
 - `true`: no screen, whatever the session says. `false`: there is a screen.
 
-Without a screen the daemon does not open a browser or show a notification, `vaultwarden-mcp-broker open` answers that there is no window, and `setup` does not open the window. When the vault is locked, the agent gets: «Хранилище заблокировано, а на этой машине нет экрана для окна. Попроси пользователя запустить `vaultwarden-mcp-broker watch` (запросы) или `vaultwarden-mcp-broker unlock` (пароль от хранилища) на этой машине» (English: "The vault is locked and this machine has no screen for the window. Ask the user to run `vaultwarden-mcp-broker watch` (requests) or `vaultwarden-mcp-broker unlock` (vault password) on this machine"). A request waits for an answer for up to 5 minutes as usual; but if nobody has polled the queue for 20 seconds (`watch` is not running and there is no window), the agent gets a refusal with the same hint. The mode is visible in `status`, in `GET /api/status` (`mode.headless`, `mode.setting`) and in `GET /api/settings`.
+**Sending the key and weakening settings are refused without a screen** (`verification_unavailable`): there is nothing on the machine that an agent running as the same user cannot reach. An administrator who accepts that writes `{"user_verification": "off"}` into `policy.json` (`%PROGRAMDATA%\vaultwarden-mcp-broker\policy.json`, `/etc/vaultwarden-mcp-broker/policy.json`; not writable by the user account); the sensitive commands then rely on the terminal flag, the parent chain and the question, as versions up to 0.2.1 did. `setup --approval-mode allow_all` and `setup --update-policy auto` follow the same rule. The answers to requests (`approve`, `watch`) keep working without a screen on the hints. Details: [user-verification.md](user-verification.md), "A machine without a screen".
+
+Without a screen the daemon does not open a browser or show a notification, `vaultwarden-mcp-broker open` answers that there is no window, and `setup` does not open the window. When the vault is locked, the agent gets a refusal that says there is no screen for the window and asks the user to run `vaultwarden-mcp-broker watch` (requests) or `vaultwarden-mcp-broker unlock` (vault password) on this machine (the text is `daemon.proto.lockedHeadless`, in the language of the daemon). A request waits for an answer for up to 5 minutes as usual; but if nobody has polled the queue for 20 seconds (`watch` is not running and there is no window), the agent gets a refusal with the same hint. The mode is visible in `status`, in `GET /api/status` (`mode.headless`, `mode.setting`) and in `GET /api/settings`.
 
 ## Scenarios
 
 ### Set up a remote server over SSH
 
-1. Install the broker on the server and connect the agent: `vaultwarden-mcp-broker setup`. No window opens; the command prints the next step («запустите `vaultwarden-mcp-broker unlock`», "run `vaultwarden-mcp-broker unlock`"). `--no-open` still exists here.
-2. On the server (over SSH, in a terminal): `vaultwarden-mcp-broker unlock`. The command asks for the vault address (it suggests the one from the settings or from `policy.json`), the email, the vault password (input hidden), the second factor if enabled, and the password retention period. Result: «Разблокировано до 20 декабря 2026» ("Unlocked until 20 December 2026").
+1. Install the broker on the server and connect the agent: `vaultwarden-mcp-broker setup`. No window opens; the command prints the next step ("run `vaultwarden-mcp-broker unlock`"). `--no-open` still exists here.
+2. On the server (over SSH, in a terminal): `vaultwarden-mcp-broker unlock`. The command asks for the vault address (it suggests the one from the settings or from `policy.json`), the email, the vault password (input hidden), the second factor if enabled, and the password retention period. Result: "Unlocked until 20 December 2026, 18:10 (UTC)".
 3. Restart the agent so that it sees the broker.
 
 Or without typing the password on the server: see "Send the key from a laptop".
 
 ### Daily use
 
-- Requests: keep `vaultwarden-mcp-broker watch` running in a separate tmux window. When a request arrives you get a bell, a card (agent, item, fields, address, method and path, or command/file) and a timer. Answers: `о` allow once, `в` always (only for requests to a site whose address matched), `з` deny, `п` skip (the card stays, the rest of the queue is not blocked; the window, another terminal or the timeout will answer it). Warnings («адрес не совпал с адресом записи» "the address does not match the item's address", «агент не подтверждён» "the agent is not verified") are shown in bold and color, and "always" is not offered with them. `watch` does not break on a narrow terminal (lines wrap to the width), survives an SSH drop (when the terminal is lost it exits and answers nothing on the person's behalf; requests wait for their timeout) and a daemon restart (it reconnects by itself).
+- Requests: keep `vaultwarden-mcp-broker watch` running in a separate tmux window. When a request arrives you get a bell, a card (agent, item, fields, address, method and path, or command/file) and a timer. Answers: `o` allow once, `a` always (only for requests to a site whose address matched), `d` deny, `s` skip (the card stays, the rest of the queue is not blocked; the window, another terminal or the timeout will answer it); the letters follow the language, see "Choice keys". Warnings ("The request host does not match the item's host", "The agent gave its own name: the broker could not verify who it is from the running processes") are shown in bold and color, and "always" is not offered with them. `watch` does not break on a narrow terminal (lines wrap to the width), survives an SSH drop (when the terminal is lost it exits and answers nothing on the person's behalf; requests wait for their timeout) and a daemon restart (it reconnects by itself).
 - Without `watch`: `vaultwarden-mcp-broker approvals`, then `vaultwarden-mcp-broker approve <number> once`.
 - Audit trail: `vaultwarden-mcp-broker log --since 1h --result denied`, `vaultwarden-mcp-broker log --follow --agent claude-code`.
 - "Always allow" decisions: `vaultwarden-mcp-broker decisions`, `decisions revoke <number>`, `decisions revoke-all`.
 - Lock: `vaultwarden-mcp-broker lock`.
 
-Settings: `settings` shows all of them, `settings get retention_days`, `settings set retention_days 3`. Keys: `server`, `email`, `retention_days`, `ask_on_first_use`, `bind_host`, `idle_lock_minutes`, `headless`. Weakening a protection (`ask_on_first_use false`, `bind_host false`) does not pass silently: the daemon returns the risk and a phrase, and the command asks you to type it («отключить подтверждения» "disable confirmations", «отключить привязку к адресу» "disable host binding"); instead of the code from the window, a key phrase typed in the human's terminal confirms the change. Changing `server` and `email` is possible only while the vault is locked and with a «да» ("yes") confirmation: the vault password will be sent to the new address. The password retention ceiling from `policy.json` always applies.
+Settings: `settings` shows all of them, `settings get retention_days`, `settings set retention_days 3`. Keys: `server`, `email`, `retention_days`, `ask_on_first_use`, `bind_host`, `idle_lock_minutes`, `approval_mode`, `headless`, `language` (`auto`, the default, follows the system, or a language id: `en`, `ru`, `zh-CN`, `es`, `pt-BR`, `de`, `fr`, `ja`, `ko`, `th`; the window shows the same setting, and it also changes the language of the daemon's texts that agents receive), `update_policy` (`notify`: only tell, the default; `auto`: install new releases by itself; `off`: do not look; a forced update, see [releasing.md](releasing.md), is shown under `notify` and never installed without you; `auto` is the explicit choice). A change that weakens a protection does not pass silently: `ask_on_first_use false`, `bind_host false`, `approval_mode allow_all` (or a later end), `update_policy auto` or `off`, `idle_lock_minutes` longer (or `0`), `retention_days` above 7 and up, a changed `server`, `headless true`. The daemon returns what it costs, the command prints it and asks "Make this change anyway?", and then **the operating system asks you on the screen of this computer** (Windows Hello, the password prompt, polkit; the command says so while it waits). Where the system has only a dialog with a code, the dialog shows a six-digit code and the command asks "Type the code from it:"; the code is never printed by the command or sent by the daemon to the terminal. There is no phrase to type any more: a phrase that the daemon handed out was readable by any process that called it. `approval_mode`: `ask` (the default) or `allow_all`, the unattended mode ([unattended-mode.md](unattended-mode.md)). `settings set approval_mode allow_all --for 24h` (`1h`, `24h`, `7d`; without `--for` it has no end) prints the risk and asks the same question; an agent among the parents or a pipe instead of a terminal gets exit code 3. `settings set approval_mode ask` turns it off and asks nothing; moving the end of a running mode further away is a new question. `status` shows the mode and its end. Changing `server` and `email` is possible only while the vault is locked and with a "yes" confirmation: the vault password will be sent to the new address. The password retention ceiling from `policy.json` always applies.
 
 ### Send the key from a laptop
 
@@ -77,10 +83,10 @@ The vault is unlocked on the laptop. The broker is also installed on the server 
 vaultwarden-mcp-broker send me@server --days 3
 ```
 
-1. `send` runs `ssh -T me@server vaultwarden-mcp-broker receive --days 3` (your own ssh arguments go after `--`, for example `-- -p 2222`).
-2. The server prints «Код подтверждения: 1234 5678» ("Confirmation code: 1234 5678"). This text arrives over ssh in your terminal on the laptop.
+1. `send` runs `ssh -T me@server vaultwarden-mcp-broker receive --days 3` (on Linux and macOS the program is installed in `~/.local/bin`, which a non-interactive ssh session often does not have on its `PATH`: pass `--remote-bin` with the full path, for example `/home/me/.local/bin/vaultwarden-mcp-broker`) (your own ssh arguments go after `--`, for example `-- -p 2222`).
+2. The server prints "Confirmation code: 1234 5678". This text arrives over ssh in your terminal on the laptop.
 3. `send` asks for the code: type it in.
-4. The laptop asks its daemon for a session export and sends it encrypted. The server decrypts it, checks the format and version, restores the unlocked state and answers: «Хранилище разблокировано до …» ("The vault is unlocked until …"). The vault password is neither typed nor transferred.
+4. The laptop asks its daemon for a session export and sends it encrypted. The server decrypts it, checks the format and version, restores the unlocked state and answers: "Vault unlocked until …". The vault password is neither typed nor transferred.
 
 What is transferred: the server and email, the user key and the refresh token (the same data the daemon keeps in `session.bin`), the time the password was entered, and the end of the retention period. The daemon does not store the master (vault) password, so it cannot transfer it.
 
@@ -101,7 +107,7 @@ The ssh channel is already encrypted. The code protects against something else: 
 
 - Vault locked, no screen: a refusal without values and a hint to run `vaultwarden-mcp-broker watch` or `vaultwarden-mcp-broker unlock`.
 - A request with no terminal watching: a refusal with a hint to run `watch`; the request is in the audit trail.
-- The agent itself runs `unlock`, `approve`, `send` or `receive`: «Это действие выполняет человек…» ("This action is done by a human…"), and a `cli` entry with the agent's name in the audit trail.
+- The agent itself runs `unlock`, `approve`, `send` or `receive`: "This action is for a person…", and a `cli` entry with the agent's name in the audit trail.
 - The agent never receives values from the vault in any mode.
 
 ## Limitations and residual risks
@@ -111,8 +117,8 @@ The ssh channel is already encrypted. The code protects against something else: 
 - The key in the blob is as strong as `session.bin`: an intercepted and decrypted blob gives access to the vault until the retention period ends or the refresh token is revoked (change the master password or revoke the device on the server).
 - Clocks: the retention period is computed with the clocks of both machines; a difference of more than 5 minutes rejects the transfer.
 - `watch` holds a connection to the daemon; losing SSH without tmux ends the command, and requests wait for the timeout or an answer from another terminal.
-- Confirming a weakened protection in the terminal is a phrase, not a separate channel: the same person at the same terminal sees and types it. Against an agent, protection comes from the "human at the terminal" rule.
-- There are no ConPTY tests on a real console: the commands were tested against a fake terminal (`cli::fake`), and the real `StdTerm` is built on `rpassword` and the standard streams. A live check over SSH to a Windows server and the Linux port are still to do (L2).
+- The terminal flag and the process chain are hints, and a detached process (`nohup`, `setsid`, a pty from `script`) passes them. What stops it from sending the key or weakening a setting is the verification of the person on the screen of the computer ([user-verification.md](user-verification.md)); on a machine without a screen there is none: see "A machine without a screen".
+- There are no ConPTY tests on a real console: the commands were tested against a fake terminal (`cli::fake`), and the real `StdTerm` is built on `rpassword` and the standard streams. On Linux and macOS the terminal functions are the standard ones: `isatty`, `rpassword` for the hidden password, `TIOCGWINSZ` for the width, the bell character. A live check over SSH to a Windows server and to a Linux server is still to do (L2).
 - There has been no independent security audit of the transfer scheme or of the rest of the broker.
 
 ## Testing

@@ -12,6 +12,7 @@
 pub const DEV_ENV: bool = cfg!(any(test, feature = "dev-env"));
 
 pub mod agent;
+pub mod allow_all;
 pub mod app;
 pub mod approvals;
 pub mod assets;
@@ -22,19 +23,26 @@ pub mod clock;
 pub mod daemon;
 pub mod fsutil;
 pub mod gate;
+#[cfg(windows)]
+pub mod hello;
 pub mod http;
 pub mod http_integrations;
 pub mod integrations;
 pub mod integrity;
 pub mod ipc;
 pub mod ipc_server;
+#[cfg(unix)]
+pub mod keystore;
+pub mod lang;
 pub mod paths;
 pub mod protector;
 pub mod proto;
 pub mod session_store;
 pub mod settings;
 pub mod sys;
+pub mod updates;
 pub mod vault;
+pub mod verify;
 pub mod window;
 
 pub use client::{
@@ -42,4 +50,5 @@ pub use client::{
     DaemonResolver, DaemonSettings, SpawnSpec,
 };
 pub use daemon::{Daemon, DaemonConfig, StartError};
+pub use lang::{init_language, init_language_in};
 pub use paths::Paths;

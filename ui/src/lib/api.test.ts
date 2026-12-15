@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, api, hasSession, http, MSG_BAD_TOKEN, MSG_GENERIC, MSG_NO_CONNECTION, MSG_UNAUTHORIZED, onUnauthorized, setSession } from './api';
+import { chooseLocale } from '@/i18n/runtime';
+import { ApiError, api, hasSession, http, msgBadToken, msgGeneric, msgNoConnection, msgUnauthorized, onUnauthorized, setSession } from './api';
 
 type Adapter = NonNullable<typeof http.defaults.adapter>;
 
@@ -11,69 +12,84 @@ function respond(status: number, data: unknown, headers: Record<string, string> 
   }) as unknown as Adapter;
 }
 
-describe('клиент API', () => {
+describe('API client', () => {
   const orig = http.defaults.adapter;
   afterEach(() => {
     http.defaults.adapter = orig;
   });
 
-  it('текст ошибки берётся из ответа демона, поле сохраняется', async () => {
-    http.defaults.adapter = respond(400, { error: { code: 'invalid_field', message: 'Почта записана неверно', field: 'email' } });
+  it('the error text comes from the daemon answer, the field is kept', async () => {
+    http.defaults.adapter = respond(400, { error: { code: 'invalid_field', message: 'The email address is not valid', field: 'email' } });
     const e = await api.saveSettings({ email: 'x' }).catch((x: unknown) => x);
     expect(e).toBeInstanceOf(ApiError);
-    expect(e).toMatchObject({ status: 400, code: 'invalid_field', message: 'Почта записана неверно', field: 'email' });
+    expect(e).toMatchObject({ status: 400, code: 'invalid_field', message: 'The email address is not valid', field: 'email' });
   });
 
-  it('429: Retry-After доступен', async () => {
-    http.defaults.adapter = respond(429, { error: { code: 'rate_limited', message: 'Слишком много попыток' } }, { 'retry-after': '12' });
+  it('429: Retry-After is available', async () => {
+    http.defaults.adapter = respond(429, { error: { code: 'rate_limited', message: 'Too many attempts' } }, { 'retry-after': '12' });
     const e = await api.unlock({ password: 'x' }).catch((x: unknown) => x);
     expect(e).toMatchObject({ code: 'rate_limited', retryAfter: 12 });
   });
 
-  it('401 оповещает окно и даёт русский следующий шаг', async () => {
-    http.defaults.adapter = respond(401, { error: { code: 'unauthorized', message: 'Нужен вход' } });
+  it('401 notifies the window and gives the next step', async () => {
+    http.defaults.adapter = respond(401, { error: { code: 'unauthorized', message: 'Sign-in required' } });
     const seen = vi.fn();
     const off = onUnauthorized(seen);
     const e = await api.status().catch((x: unknown) => x);
     off();
     expect(seen).toHaveBeenCalledTimes(1);
-    expect(e).toMatchObject({ status: 401, code: 'unauthorized', message: MSG_UNAUTHORIZED });
+    expect(e).toMatchObject({ status: 401, code: 'unauthorized', message: msgUnauthorized() });
   });
 
-  it('401 при обмене токена (bad_token) не считается истёкшей сессией', async () => {
-    http.defaults.adapter = respond(401, { error: { code: 'bad_token', message: 'Ссылка для входа недействительна' } });
+  it('401 on the token exchange (bad_token) is not an expired session', async () => {
+    http.defaults.adapter = respond(401, { error: { code: 'bad_token', message: 'The sign-in link is not valid' } });
     const seen = vi.fn();
     const off = onUnauthorized(seen);
     const e = await api.session('x').catch((x: unknown) => x);
     off();
     expect(seen).not.toHaveBeenCalled();
-    expect(e).toMatchObject({ code: 'bad_token', message: MSG_BAD_TOKEN });
+    expect(e).toMatchObject({ code: 'bad_token', message: msgBadToken() });
   });
 
-  it('нет ответа: понятное сообщение без технических деталей', async () => {
+  it('no answer: a clear message without technical details', async () => {
     http.defaults.adapter = (async () => {
       throw Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:47821'), { isAxiosError: true, code: 'ERR_NETWORK' });
     }) as unknown as Adapter;
     const e = (await api.status().catch((x: unknown) => x)) as ApiError;
     expect(e.code).toBe('network');
-    expect(e.message).toBe(MSG_NO_CONNECTION);
+    expect(e.message).toBe(msgNoConnection());
     expect(e.message).not.toContain('ECONNREFUSED');
   });
 
-  it('ответ без тела ошибки: общий русский текст, а не «Ошибка 500»', async () => {
+  it('an answer without an error body: the generic text, not "Error 500"', async () => {
     http.defaults.adapter = respond(500, '<html>boom</html>');
     const e = (await api.status().catch((x: unknown) => x)) as ApiError;
-    expect(e.message).toBe(MSG_GENERIC);
+    expect(e.message).toBe(msgGeneric());
     expect(e.message).not.toContain('boom');
     expect(e.request).toBe('GET /status');
   });
 
-  it('тексты связи и входа не отсылают к терминалу', () => {
-    for (const t of [MSG_NO_CONNECTION, MSG_UNAUTHORIZED, MSG_BAD_TOKEN]) expect(t).not.toMatch(/терминал|vaultwarden-mcp-broker|команд/i);
-    expect(MSG_UNAUTHORIZED).toBe('Закройте окно и откройте «Vaultwarden MCP Broker» из меню «Пуск»');
+  it('the connection and sign-in texts do not point to the terminal', () => {
+    for (const t of [msgNoConnection(), msgUnauthorized(), msgBadToken()]) expect(t).not.toMatch(/terminal|vaultwarden-mcp-broker|command/i);
+    expect(msgUnauthorized()).toBe('Close the window and open "Vaultwarden MCP Broker" from the Start menu.');
   });
 
-  it('сессия приходит в теле, лежит в памяти и уходит заголовком X-Broker-Session, а не cookie', async () => {
+  it('the fixed messages follow the language at the moment of the error', async () => {
+    await chooseLocale('ru');
+    try {
+      http.defaults.adapter = (async () => {
+        throw Object.assign(new Error('x'), { isAxiosError: true, code: 'ERR_NETWORK' });
+      }) as unknown as Adapter;
+      const e = (await api.status().catch((x: unknown) => x)) as ApiError;
+      expect(e.message).toBe(msgNoConnection());
+      expect(e.message).toMatch(/Нет связи с брокером/);
+    } finally {
+      await chooseLocale(null);
+    }
+    expect(msgNoConnection()).toMatch(/^No connection to the broker/);
+  });
+
+  it('the session comes in the body, stays in memory and travels in the X-Broker-Session header, not a cookie', async () => {
     const seen: Record<string, unknown>[] = [];
     http.defaults.adapter = (async (config: { headers: { get?: (k: string) => unknown; toJSON?: () => Record<string, unknown> }; url?: string; withCredentials?: boolean }) => {
       seen.push({ url: config.url, header: config.headers.get?.('X-Broker-Session'), withCredentials: config.withCredentials });
@@ -88,7 +104,7 @@ describe('клиент API', () => {
     expect(seen[0]).toMatchObject({ url: '/session', header: undefined });
     expect(seen[1]).toMatchObject({ url: '/status', header: 'a'.repeat(64) });
     expect(seen.some((x) => x.withCredentials)).toBe(false);
-    // значение нигде не сохранено: ни в хранилищах браузера, ни в адресе, ни в cookie
+    // the value is stored nowhere: not in the browser storages, not in the address, not in a cookie
     for (const store of [localStorage, sessionStorage]) {
       for (let i = 0; i < store.length; i += 1) expect(store.getItem(store.key(i) as string)).not.toContain('a'.repeat(64));
     }
@@ -99,7 +115,7 @@ describe('клиент API', () => {
     expect(seen[2]).toMatchObject({ url: '/status', header: undefined });
   });
 
-  it('проверка адреса хранилища не передаёт пароль', async () => {
+  it('the vault address check does not send a password', async () => {
     let sent: unknown;
     http.defaults.adapter = (async (config: { data?: string; url?: string }) => {
       sent = config.data;

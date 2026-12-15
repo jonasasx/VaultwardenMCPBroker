@@ -1,13 +1,15 @@
 import { LinkIcon } from 'lucide-react';
-import { Cmd, ExpertBlock } from './ExpertBlock';
+import { useT } from '@/i18n/runtime';
+import { Cmd, ExpertBlock, withCmd } from './ExpertBlock';
 import { Button } from './ui/button';
 import { Card, CardContent } from './ui/card';
 
 /**
- * Окно не может работать: сессия потеряна (вкладку обновили, прошло много времени) или ссылка для входа устарела.
- * Следующий шаг один и без терминала: закрыть окно и открыть «Vaultwarden MCP Broker» из меню «Пуск» (U-33).
+ * The window cannot work: the session is lost (the tab was refreshed, a long time passed) or the sign-in link expired.
+ * There is one next step and it needs no terminal: close the window and open "Vaultwarden MCP Broker" from the Start menu (U-33).
  */
 export function SessionProblem({ title, message, onRetry }: { title: string; message: string; onRetry?: () => void }) {
+  const t = useT();
   return (
     <main className="mx-auto flex min-h-[60vh] w-full max-w-xl items-center px-4 py-10">
       <Card className="w-full" data-testid="session-problem">
@@ -19,17 +21,15 @@ export function SessionProblem({ title, message, onRetry }: { title: string; mes
           <p role="alert" className="max-w-md text-sm">
             {message}
           </p>
-          <p className="max-w-md text-sm text-muted-foreground">Окно откроется в браузере и войдёт само, вводить пароль для этого не нужно.</p>
+          <p className="max-w-md text-sm text-muted-foreground">{t('shell.session.reopenHint')}</p>
           {onRetry && (
             <Button variant="outline" onClick={onRetry}>
-              Проверить ещё раз
+              {t('shell.session.retry')}
             </Button>
           )}
           <ExpertBlock className="w-full max-w-md text-left">
-            <p>
-              Окно можно открыть командой <Cmd>vaultwarden-mcp-broker open</Cmd>, если брокер установлен и запущен. Сессия окна живёт только в памяти вкладки: после обновления страницы или
-              закрытия вкладки её нужно получить заново.
-            </p>
+            <p>{withCmd(t('shell.session.expertOpen'), <Cmd>vaultwarden-mcp-broker open</Cmd>)}</p>
+            <p>{t('shell.session.expertNote')}</p>
           </ExpertBlock>
         </CardContent>
       </Card>

@@ -1,10 +1,7 @@
 # Continuous integration: formatting, lints, tests, dependency audit, UI checks, release-script tests.
 #
-# Platform status: the code is developed and tested on Windows only. Linux and macOS compile (the release
-# build works), but clippy -D warnings, many tests (Linux: the key store panics inside the async runtime)
-# and some tests that hang (macOS) fail there. These legs run with continue-on-error: they report the
-# problems (the port task list in docs/releasing.md) but do not fail the build.
-# Remove `experimental: true` from a leg when its port is ready.
+# Platforms: Windows, Linux and macOS run the same checks and all three must pass (docs/releasing.md, "Platforms").
+# The runners have no Secret Service and no interactive Keychain; the tests keep the keys in memory or in files.
 #
 # Security: no secrets, read-only token, no pull_request_target (code from a pull request never
 # runs with write access). Third-party actions are pinned to a commit SHA; Dependabot bumps them.
@@ -40,19 +37,11 @@ jobs:
   rust:
     name: rust (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.experimental }}
-    # an experimental leg may hang in a test (macOS does today): do not burn runner minutes on it
-    timeout-minutes: ${{ matrix.experimental && 30 || 60 }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: windows-latest
-            experimental: false
-          - os: ubuntu-latest
-            experimental: true # clippy and tests fail, see docs/releasing.md
-          - os: macos-latest
-            experimental: true # clippy fails, tests hang, see docs/releasing.md
+        os: [windows-latest, ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -86,16 +75,8 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
-      # Two tests are flaky on loaded runners (docs/releasing.md, "Flaky tests"): they fail now and then and pass on
-      # the next run. A failed run is repeated once; the warning shows in the summary. A test that fails twice fails
-      # the job. Remove the retry when those tests are fixed.
       - name: Tests
-        shell: bash
-        run: |
-          cargo test --workspace --locked --no-fail-fast || {
-            echo "::warning::tests failed, running them once more to tell a flaky test from a regression"
-            cargo test --workspace --locked --no-fail-fast
-          }
+        run: cargo test --workspace --locked --no-fail-fast
 
   audit:
     name: dependency audit
@@ -149,12 +130,40 @@ jobs:
         working-directory: ui
         run: npm run build
 
-      # Production dependencies only. Reported, not blocking, until the open findings are triaged;
-      # make it blocking by removing continue-on-error.
+      # Production dependencies only.
       - name: npm audit
         working-directory: ui
-        continue-on-error: true
         run: npm audit --omit=dev --audit-level=high
+
+  # The window against the mock daemon (ui/mock/server.mjs) in a real browser: light and dark theme, 360 and 1280 px, axe.
+  ui-e2e:
+    name: ui e2e
+    # not ubuntu-latest: Playwright supports a fixed list of distributions, and `latest` moves to a newer one
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Install
+        working-directory: ui
+        run: npm ci
+
+      - name: Install the browser
+        working-directory: ui
+        run: npx playwright install --with-deps chromium
+
+      # `e2e` builds the UI first: the mock serves ui/dist.
+      - name: End-to-end tests
+        working-directory: ui
+        run: npm run e2e
 
   release-scripts:
     name: release scripts

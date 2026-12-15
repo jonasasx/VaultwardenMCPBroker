@@ -71,7 +71,7 @@ async fn control(
             let view = body.get("view").and_then(Value::as_str).unwrap_or("status");
             reply(
                 StatusCode::OK,
-                &json!({"url": ctl.daemon_app.window.login_url(view)}),
+                &json!({"url": ctl.daemon_app.window.login_url(view).unwrap_or_default()}),
             )
         }
         (&Method::GET, "/state") => {
@@ -84,7 +84,7 @@ async fn control(
         (&Method::POST, "/resolve") => {
             let p = json!({
                 "client": body.get("client").and_then(Value::as_str).unwrap_or("claude-code"),
-                "item": body.get("item").and_then(Value::as_str).unwrap_or("spike-broker-test"),
+                "item": body.get("item").and_then(Value::as_str).unwrap_or("test-item"),
                 "field": body.get("field").and_then(Value::as_str).unwrap_or("password"),
                 "call_id": body.get("call_id").and_then(Value::as_u64).unwrap_or(1),
                 "action": body.get("action").and_then(Value::as_str).unwrap_or("exec"),
@@ -230,7 +230,7 @@ async fn main() {
         q.notify_one();
     });
 
-    let first_login = daemon.app.window.login_url("status");
+    let first_login = daemon.app.window.login_url("status").unwrap_or_default();
     println!(
         "{}",
         json!({

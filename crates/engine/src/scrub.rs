@@ -523,10 +523,10 @@ mod tests {
     #[test]
     fn mask_label() {
         let s = Scrubber::new();
-        s.add(TOKEN.as_bytes(), "spike:token");
+        s.add(TOKEN.as_bytes(), "sample-item:token");
         assert_eq!(
             s.scrub_string(&format!("a {TOKEN}")),
-            "a [REDACTED:spike:token]"
+            "a [REDACTED:sample-item:token]"
         );
     }
 

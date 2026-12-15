@@ -1,5 +1,5 @@
 //! `vaultwarden-mcp-broker send` and `receive`: the key of the unlocked vault goes from a laptop to a machine without a
-//! screen, over SSH, without the password from the vault. The scheme is in docs/cli.md ("Передача ключа").
+//! screen, over SSH, without the password from the vault. The scheme is in docs/cli.md ("Transfer encryption scheme").
 //!
 //! ```text
 //! laptop: send                                      remote machine: ssh <target> vaultwarden-mcp-broker receive
@@ -30,7 +30,9 @@ use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWr
 use zeroize::Zeroizing;
 
 use crate::text::{Style, human_time, para, styled};
-use crate::{EXIT_FAIL, EXIT_OK, EXIT_USAGE, Fail, Line, Term, call, report, require_terminal};
+use crate::{
+    EXIT_FAIL, EXIT_OK, EXIT_USAGE, Fail, Line, Term, call, call_verified, report, require_terminal,
+};
 
 /// Prefix of every protocol line: whatever else the remote shell prints to its standard output is skipped.
 const PREFIX: &str = "SBX1 ";
@@ -74,11 +76,12 @@ const KDF_CEIL_MEM: u32 = 256 * 1024;
 
 fn derive(code_digits: &str, salt: &[u8], k: Kdf) -> Result<Zeroizing<[u8; 32]>, String> {
     use argon2::{Algorithm, Argon2, Params, Version};
-    let params = Params::new(k.m_kib, k.t, k.p, Some(32)).map_err(|_| "параметры".to_string())?;
+    let params =
+        Params::new(k.m_kib, k.t, k.p, Some(32)).map_err(|_| i18n::t!("cli.transfer.errParams"))?;
     let mut out = Zeroizing::new([0u8; 32]);
     Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
         .hash_password_into(code_digits.as_bytes(), salt, &mut *out)
-        .map_err(|_| "ключ".to_string())?;
+        .map_err(|_| i18n::t!("cli.transfer.errKey"))?;
     Ok(out)
 }
 
@@ -105,13 +108,14 @@ pub fn seal(
 ) -> Result<(Vec<u8>, Vec<u8>), String> {
     let key = derive(code_digits, salt, k)?;
     let nonce_bytes =
-        daemon::fsutil::random_bytes(NONCE_LEN).map_err(|_| "случайные числа".to_string())?;
-    let unbound = UnboundKey::new(&AES_256_GCM, &*key).map_err(|_| "ключ".to_string())?;
+        daemon::fsutil::random_bytes(NONCE_LEN).map_err(|_| i18n::t!("cli.transfer.errRandom"))?;
+    let unbound =
+        UnboundKey::new(&AES_256_GCM, &*key).map_err(|_| i18n::t!("cli.transfer.errKey"))?;
     let key = LessSafeKey::new(unbound);
     let nonce = Nonce::try_assume_unique_for_key(&nonce_bytes).map_err(|_| "nonce".to_string())?;
     let mut buf = plain.to_vec();
     key.seal_in_place_append_tag(nonce, Aad::from(aad(PROTOCOL, salt, k)), &mut buf)
-        .map_err(|_| "шифрование".to_string())?;
+        .map_err(|_| i18n::t!("cli.transfer.errEncrypt"))?;
     Ok((nonce_bytes, buf))
 }
 
@@ -151,7 +155,7 @@ pub fn code_digits(typed: &str) -> Option<String> {
 fn new_code() -> Result<String, String> {
     let mut digits = String::new();
     while digits.len() < CODE_DIGITS {
-        let b = daemon::fsutil::random_bytes(16).map_err(|_| "случайные числа".to_string())?;
+        let b = daemon::fsutil::random_bytes(16).map_err(|_| i18n::t!("cli.transfer.errRandom"))?;
         for x in b {
             // 250 is the largest multiple of 10 below 256
             if x < 250 && digits.len() < CODE_DIGITS {
@@ -182,17 +186,17 @@ async fn read_frame<R: AsyncBufRead + Unpin>(r: &mut R) -> Result<Value, String>
         let mut line = String::new();
         let n = tokio::time::timeout(STEP_TIMEOUT, r.take(MAX_FRAME as u64).read_line(&mut line))
             .await
-            .map_err(|_| "ответа нет слишком долго".to_string())?
-            .map_err(|_| "обрыв связи".to_string())?;
+            .map_err(|_| i18n::t!("cli.transfer.errTimeout"))?
+            .map_err(|_| i18n::t!("cli.transfer.errBroken"))?;
         if n == 0 {
-            return Err("связь закрыта".into());
+            return Err(i18n::t!("cli.transfer.errClosed"));
         }
         if let Some(rest) = line.trim_end().strip_prefix(PREFIX) {
-            return serde_json::from_str(rest).map_err(|_| "ответ не распознан".to_string());
+            return serde_json::from_str(rest).map_err(|_| i18n::t!("cli.transfer.errUnparsed"));
         }
         noise += 1;
         if noise > MAX_NOISE {
-            return Err("на другом конце запущено не то, что нужно".into());
+            return Err(i18n::t!("cli.transfer.errWrongPeer"));
         }
     }
 }
@@ -226,8 +230,10 @@ fn s_of<'a>(v: &'a Value, k: &str) -> &'a str {
 async fn send_frame<W: AsyncWrite + Unpin>(w: &mut W, v: &Value) -> Result<(), String> {
     w.write_all(&frame(v))
         .await
-        .map_err(|_| "обрыв связи".to_string())?;
-    w.flush().await.map_err(|_| "обрыв связи".to_string())
+        .map_err(|_| i18n::t!("cli.transfer.errBroken"))?;
+    w.flush()
+        .await
+        .map_err(|_| i18n::t!("cli.transfer.errBroken"))
 }
 
 /// `vaultwarden-mcp-broker receive`, on the machine that gets the key. `input` and `output` are the standard input and
@@ -252,7 +258,7 @@ where
     let code = match new_code() {
         Ok(c) => c,
         Err(e) => {
-            term.err(&para(&format!("Не удалось подготовить передачу: {e}"), w));
+            term.err(&para(&i18n::t!("cli.transfer.prepareFailed", error = e), w));
             return EXIT_FAIL;
         }
     };
@@ -270,26 +276,27 @@ where
     }
     term.err(&format!(
         "{}{}",
-        styled(&format!("Код подтверждения: {}", show_code(&code)), w, |l| st.bold(l)),
-        para(
-            "Введите его на машине, с которой передаёте вход: команда `vaultwarden-mcp-broker send` спросит код. Код действует один раз.",
-            w
-        )
+        styled(
+            &i18n::t!("cli.transfer.code", code = show_code(&code)),
+            w,
+            |l| st.bold(l)
+        ),
+        para(&i18n::t!("cli.transfer.codeHint"), w)
     ));
     let msg = match read_frame(input).await {
         Ok(m) => m,
         Err(e) => {
-            term.err(&para(&format!("Вход не получен: {e}."), w));
+            term.err(&para(&i18n::t!("cli.transfer.inputMissing", error = e), w));
             return EXIT_FAIL;
         }
     };
     let (Some(nonce), Some(ct)) = (b64(&msg, "nonce"), b64(&msg, "ct")) else {
         let _ = send_frame(
             output,
-            &json!({"t": "result", "ok": false, "message": "Передача повреждена"}),
+            &json!({"t": "result", "ok": false, "message": i18n::t!("cli.transfer.peerDamaged")}),
         )
         .await;
-        term.err(&para("Передача повреждена.", w));
+        term.err(&para(&i18n::t!("cli.transfer.damaged"), w));
         return EXIT_FAIL;
     };
     if s_of(&msg, "t") != "blob"
@@ -297,26 +304,21 @@ where
     {
         let _ = send_frame(
             output,
-            &json!({"t": "result", "ok": false, "message": "Версия передачи не поддерживается"}),
+            &json!({"t": "result", "ok": false, "message": i18n::t!("cli.transfer.peerVersion")}),
         )
         .await;
-        term.err(&para(
-            "Версия передачи не поддерживается: обновите брокер на обеих машинах.",
-            w,
-        ));
+        term.err(&para(&i18n::t!("cli.transfer.version"), w));
         return EXIT_FAIL;
     }
     let Some(plain) = open(&code, &salt, k, &nonce, &ct) else {
         let _ = send_frame(
             output,
-            &json!({"t": "result", "ok": false, "message": "Код не подошёл"}),
+            &json!({"t": "result", "ok": false, "message": i18n::t!("cli.transfer.peerWrongCode")}),
         )
         .await;
-        term.err(&styled(
-            "Код не подошёл или передача изменена по дороге: вход не принят. Запустите передачу заново.",
-            w,
-            |l| st.alarm(l),
-        ));
+        term.err(&styled(&i18n::t!("cli.transfer.wrongCode"), w, |l| {
+            st.alarm(l)
+        }));
         return EXIT_FAIL;
     };
     let blob_b64 = Zeroizing::new(STANDARD.encode(&*plain));
@@ -331,20 +333,22 @@ where
     .await;
     match r {
         Ok(r) => {
-            let until = match r.get("expires_at").and_then(Value::as_str) {
-                Some(t) => format!("до {}", human_time(t)),
-                None => "до перезапуска брокера".to_string(),
+            let (peer, done) = match r.get("expires_at").and_then(Value::as_str) {
+                Some(t) => (
+                    i18n::t!("cli.transfer.peerUnlocked", time = human_time(t)),
+                    i18n::t!("cli.unlock.done", time = human_time(t)),
+                ),
+                None => (
+                    i18n::t!("cli.transfer.peerUnlockedRestart"),
+                    i18n::t!("cli.unlock.doneRestart"),
+                ),
             };
             let _ = send_frame(
                 output,
-                &json!({"t": "result", "ok": true, "expires_at": r.get("expires_at"), "message": format!("Хранилище разблокировано {until}")}),
+                &json!({"t": "result", "ok": true, "expires_at": r.get("expires_at"), "message": peer}),
             )
             .await;
-            term.err(&styled(
-                &format!("Разблокировано {until}"),
-                w,
-                |l| st.good(l),
-            ));
+            term.err(&styled(&done, w, |l| st.good(l)));
             if let Some(wn) = r.get("warning").and_then(Value::as_str) {
                 term.err(&styled(wn, w, |l| st.warn(l)));
             }
@@ -353,11 +357,8 @@ where
         Err(f) => {
             let text = match &f {
                 Fail::Refused { message, .. } if !message.is_empty() => message.clone(),
-                Fail::Human => {
-                    "Это действие выполняет человек: запустите команду в своём терминале"
-                        .to_string()
-                }
-                _ => "Брокер не принял вход".to_string(),
+                Fail::Human => i18n::t!("cli.transfer.humanShort"),
+                _ => i18n::t!("cli.transfer.brokerRejected"),
             };
             let _ = send_frame(
                 output,
@@ -394,7 +395,10 @@ where
     let hello = match read_frame(input).await {
         Ok(m) => m,
         Err(e) => {
-            term.err(&para(&format!("Удалённая сторона не ответила: {e}. Проверьте, что на ней установлен брокер и команда `vaultwarden-mcp-broker` находится в PATH."), w));
+            term.err(&para(
+                &i18n::t!("cli.transfer.remoteNoAnswer", error = e),
+                w,
+            ));
             return EXIT_FAIL;
         }
     };
@@ -403,10 +407,7 @@ where
         s_of(&hello, "t") == "hello"
             && hello.get("v").and_then(Value::as_u64) == Some(u64::from(PROTOCOL)),
     ) else {
-        term.err(&para(
-            "Удалённая сторона ответила не так, как ожидалось: версии брокера не совпадают.",
-            w,
-        ));
+        term.err(&para(&i18n::t!("cli.transfer.remoteUnexpected"), w));
         return EXIT_FAIL;
     };
     let get = |k: &str| {
@@ -416,7 +417,7 @@ where
             .and_then(|n| u32::try_from(n).ok())
     };
     let (Some(m), Some(it), Some(p)) = (get("m"), get("it"), get("p")) else {
-        term.err(&para("Удалённая сторона прислала неполные параметры.", w));
+        term.err(&para(&i18n::t!("cli.transfer.remoteIncomplete"), w));
         return EXIT_FAIL;
     };
     let k = Kdf { m_kib: m, t: it, p };
@@ -429,36 +430,39 @@ where
             && (1..=4).contains(&k.p)
             && k.t <= 10);
     if salt.len() != 16 || !cost_ok {
-        term.err(&para(
-            "Удалённая сторона прислала недопустимые параметры шифрования: передача остановлена.",
-            w,
-        ));
+        term.err(&para(&i18n::t!("cli.transfer.remoteBadParams"), w));
         return EXIT_FAIL;
     }
     // the code is on the screen: ssh brings the standard error of `receive` to this terminal
-    term.out(&para(
-        "На удалённой машине показан код подтверждения (8 цифр, строка «Код подтверждения» выше).",
-        w,
-    ));
+    term.out(&para(&i18n::t!("cli.transfer.codeShown"), w));
     let mut tries = 0;
     let digits = loop {
-        term.out("Введите код: ");
+        term.out(&i18n::t!("cli.transfer.enterCode"));
         match term.read_line(None) {
             Line::Text(t) => match code_digits(&t) {
                 Some(d) => break d,
                 None => {
                     tries += 1;
                     if tries >= 3 {
-                        term.err(&para("Код — 8 цифр. Передача остановлена.", w));
+                        term.err(&para(&i18n::t!("cli.transfer.code8"), w));
                         return EXIT_USAGE;
                     }
-                    term.out("Код — 8 цифр, например 1234 5678.\n");
+                    term.out(&format!("{}\n", i18n::t!("cli.transfer.code8Example")));
                 }
             },
             _ => return EXIT_FAIL,
         }
     };
-    let mut r = match call(client, term, "cli_export", json!({"days": opts.days})).await {
+    // the saved sign-in leaves only after the operating system has asked the person on the screen
+    let mut r = match call_verified(
+        client,
+        term,
+        "cli_export",
+        json!({"days": opts.days}),
+        crate::commands::VERIFY_WAIT,
+    )
+    .await
+    {
         Ok(r) => r,
         Err(f) => return report(term, &f),
     };
@@ -467,7 +471,7 @@ where
         .and_then(Value::as_str)
         .map(|s| Zeroizing::new(s.to_string()))
     else {
-        term.err(&para("Брокер не отдал вход.", w));
+        term.err(&para(&i18n::t!("cli.transfer.noBlob"), w));
         return EXIT_FAIL;
     };
     crate::wipe(&mut r);
@@ -477,14 +481,14 @@ where
     let (nonce, ct) = match seal(&digits, &salt, k, &plain) {
         Ok(x) => x,
         Err(e) => {
-            term.err(&para(&format!("Не удалось зашифровать: {e}."), w));
+            term.err(&para(&i18n::t!("cli.transfer.encryptFailed", error = e), w));
             return EXIT_FAIL;
         }
     };
     drop(plain);
     let msg = json!({"t": "blob", "v": PROTOCOL, "nonce": STANDARD.encode(&nonce), "ct": STANDARD.encode(&ct)});
     if send_frame(output, &msg).await.is_err() {
-        term.err(&para("Связь оборвалась до передачи.", w));
+        term.err(&para(&i18n::t!("cli.transfer.linkLost"), w));
         return EXIT_FAIL;
     }
     match read_frame(input).await {
@@ -494,16 +498,19 @@ where
         }
         Ok(res) => {
             term.err(&para(
-                &format!(
-                    "Удалённая сторона не приняла вход: {}.",
-                    s_of(&res, "message")
+                &i18n::t!(
+                    "cli.transfer.remoteRejected",
+                    message = s_of(&res, "message")
                 ),
                 w,
             ));
             EXIT_FAIL
         }
         Err(e) => {
-            term.err(&para(&format!("Ответа удалённой стороны нет: {e}. Проверьте состояние командой `vaultwarden-mcp-broker status` на ней."), w));
+            term.err(&para(
+                &i18n::t!("cli.transfer.noRemoteAnswer", error = e),
+                w,
+            ));
             EXIT_FAIL
         }
     }
@@ -556,7 +563,7 @@ pub async fn send_over_ssh(
     match call(client, term, "cli_send_begin", json!({})).await {
         Ok(s) if s_of(&s, "state") == "unlocked" => {}
         Ok(_) => {
-            term.err(&para("На этом компьютере хранилище заблокировано: передавать нечего. Сначала `vaultwarden-mcp-broker unlock`.", w));
+            term.err(&para(&i18n::t!("cli.transfer.lockedHere"), w));
             return EXIT_FAIL;
         }
         Err(f) => return report(term, &f),
@@ -571,10 +578,10 @@ pub async fn send_over_ssh(
         Ok(c) => c,
         Err(e) => {
             term.err(&para(
-                &format!(
-                    "Не удалось запустить {}: {}. Установите клиент OpenSSH.",
-                    spec.program,
-                    io_text(&e)
+                &i18n::t!(
+                    "cli.transfer.sshStart",
+                    program = spec.program,
+                    reason = io_text(&e)
                 ),
                 w,
             ));
@@ -599,8 +606,8 @@ pub async fn send_over_ssh(
 
 fn io_text(e: &io::Error) -> String {
     match e.kind() {
-        io::ErrorKind::NotFound => "программа не найдена".to_string(),
-        _ => "запуск не удался".to_string(),
+        io::ErrorKind::NotFound => i18n::t!("cli.transfer.ioNotFound"),
+        _ => i18n::t!("cli.transfer.ioFailed"),
     }
 }
 

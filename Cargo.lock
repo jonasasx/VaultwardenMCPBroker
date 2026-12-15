@@ -356,12 +356,13 @@ dependencies = [
 
 [[package]]
 name = "broker"
-version = "0.1.1"
+version = "0.2.2"
 dependencies = [
  "aws-lc-rs",
  "cli",
  "daemon",
  "engine",
+ "i18n",
  "installer",
  "reqwest",
  "serde_json",
@@ -465,7 +466,7 @@ dependencies = [
 
 [[package]]
 name = "cli"
-version = "0.1.1"
+version = "0.2.2"
 dependencies = [
  "argon2",
  "aws-lc-rs",
@@ -473,6 +474,8 @@ dependencies = [
  "cli",
  "daemon",
  "engine",
+ "i18n",
+ "libc",
  "reqwest",
  "rpassword",
  "serde_json",
@@ -635,7 +638,7 @@ dependencies = [
 
 [[package]]
 name = "daemon"
-version = "0.1.1"
+version = "0.2.2"
 dependencies = [
  "aes 0.9.4",
  "async-trait",
@@ -650,8 +653,10 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "i18n",
  "keyring",
  "libc",
+ "linux-keyutils",
  "reqwest",
  "serde",
  "serde_json",
@@ -659,6 +664,8 @@ dependencies = [
  "tokio",
  "tracing",
  "vwclient",
+ "windows",
+ "windows-future",
  "windows-sys 0.61.2",
  "zeroize",
 ]
@@ -779,12 +786,13 @@ checksum = "66b7e2430c6dff6a955451e2cfc438f09cea1965a9d6f87f7e3b90decc014099"
 
 [[package]]
 name = "engine"
-version = "0.1.1"
+version = "0.2.2"
 dependencies = [
  "aho-corasick",
  "async-trait",
  "dunce",
  "engine",
+ "i18n",
  "libc",
  "reqwest",
  "serde",
@@ -1184,6 +1192,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "i18n"
+version = "0.2.2"
+dependencies = [
+ "serde_json",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "icu_collections"
 version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1319,14 +1335,16 @@ dependencies = [
 
 [[package]]
 name = "installer"
-version = "0.1.1"
+version = "0.2.2"
 dependencies = [
  "async-trait",
  "aws-lc-rs",
  "daemon",
  "dunce",
  "engine",
+ "i18n",
  "installer",
+ "reqwest",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -1453,6 +1471,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "328c4789d42200f1eeec05bd86c9c13c7f091d2ba9a6ea35acdf51f31bc0f043"
 dependencies = [
  "pkg-config",
+]
+
+[[package]]
+name = "linux-keyutils"
+version = "0.2.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c4d249d0a1e4ca042bc7e1689de82ce7b9756cbea5e75a079e5b3093932816d7"
+dependencies = [
+ "bitflags",
+ "libc",
 ]
 
 [[package]]
@@ -2626,7 +2654,6 @@ dependencies = [
  "signal-hook-registry",
  "socket2",
  "tokio-macros",
- "tracing",
  "windows-sys 0.61.2",
 ]
 
@@ -2900,7 +2927,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vwclient"
-version = "0.1.1"
+version = "0.2.2"
 dependencies = [
  "aes 0.9.4",
  "argon2",
@@ -3421,7 +3448,6 @@ dependencies = [
  "serde_repr",
  "sha1 0.10.7",
  "static_assertions",
- "tokio",
  "tracing",
  "uds_windows",
  "windows-sys 0.52.0",

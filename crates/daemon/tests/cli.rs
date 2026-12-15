@@ -9,6 +9,7 @@ use std::time::Duration;
 use common::{Env, Opts, wait_until};
 use daemon::proto::ResolveResult;
 use daemon::sys::ProcInfo;
+use daemon::verify::Outcome;
 use daemon::{CallError, DaemonClient};
 use serde_json::{Value, json};
 
@@ -60,7 +61,7 @@ fn ask_exec(
     tokio::spawn(async move {
         c.call(
             "resolve",
-            json!({"client": "alpha", "item": "spike-broker-test", "field": "password",
+            json!({"client": "alpha", "item": "test-item", "field": "password",
                    "call_id": call, "action": "exec", "host": ""}),
         )
         .await
@@ -179,7 +180,7 @@ async fn an_agent_among_the_parents_is_refused_and_journalled() {
         assert_eq!(code_of(&r), "human_required", "{m}: {r:?}");
         if let Err(CallError::Detail { message, .. }) = &r {
             assert!(
-                message.starts_with("Это действие выполняет человек: откройте терминал сами"),
+                message.starts_with("This action is for a person."),
                 "{message}"
             );
         }
@@ -325,7 +326,7 @@ async fn approvals_are_answered_once_always_and_deny() {
     let card = &cards[0];
     assert_eq!(card["action"], "exec");
     assert_eq!(card["always_allowed"], false);
-    assert_eq!(card["item"], "spike-broker-test");
+    assert_eq!(card["item"], "test-item");
     // the same state the window shows
     let w = e.web_login().await;
     let (_, v, _) = w.req("GET", "/api/approvals", None).await;
@@ -392,7 +393,7 @@ async fn always_is_stored_listed_and_revoked_from_the_terminal() {
         tokio::spawn(async move {
             c.call::<ResolveResult>(
                 "resolve",
-                json!({"client": "alpha", "item": "spike-broker-test", "field": "token", "call_id": call,
+                json!({"client": "alpha", "item": "test-item", "field": "token", "call_id": call,
                        "action": "http_request", "host": "api.other.test",
                        "details": {"scheme": "https", "method": "GET", "path": "/v1/x"}}),
             )
@@ -547,9 +548,9 @@ async fn the_log_is_filtered_by_agent_result_time_and_limit() {
 // ---------------------------------------------------------------- settings
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn weakening_the_protection_needs_the_key_phrase() {
+async fn weakening_the_protection_needs_the_risk_read_and_the_system_to_ask_the_person() {
     let (e, c) = unlocked(Opts::default()).await;
-    // no phrase: the daemon says which one and why
+    // the risk has not been read yet: the daemon says what it costs, and hands out no phrase to type
     let r = cli(
         &c,
         "cli_settings_set",
@@ -558,60 +559,67 @@ async fn weakening_the_protection_needs_the_key_phrase() {
     .await;
     assert_eq!(code_of(&r), "confirmation_required");
     let d = data_of(&r);
-    assert_eq!(d["kind"], "phrase");
-    assert_eq!(d["phrase"], "отключить подтверждения");
-    assert!(d["risk"].as_str().unwrap().contains("без вашего вопроса"));
+    assert_eq!(d["kind"], "risk");
+    assert!(d["risk"].as_str().unwrap().contains("without asking you"));
+    assert!(d.get("phrase").is_none(), "nothing to type: {d}");
     assert!(e.app().settings.get().ask_on_first_use, "nothing changed");
-    // a wrong phrase
+    assert!(
+        e.verifier.prompts().is_empty(),
+        "the person is asked after the risk is read, not before"
+    );
+    // a phrase of the old kind buys nothing
     let r = cli(
         &c,
         "cli_settings_set",
-        json!({"key": "ask_on_first_use", "value": "false", "confirm_phrase": "ну давай"}),
+        json!({"key": "ask_on_first_use", "value": "false", "confirm_phrase": "turn off confirmations"}),
     )
     .await;
-    assert_eq!(code_of(&r), "invalid_confirm_phrase");
+    assert_eq!(code_of(&r), "confirmation_required");
     assert!(e.app().settings.get().ask_on_first_use);
-    // the phrase of the other protection does not do
-    let r = cli(
-        &c,
-        "cli_settings_set",
-        json!({"key": "ask_on_first_use", "value": "false", "confirm_phrase": "отключить привязку к адресу"}),
-    )
-    .await;
-    assert_eq!(code_of(&r), "invalid_confirm_phrase");
-    // the right one, in any case and spacing
-    let r = cli(
-        &c,
-        "cli_settings_set",
-        json!({"key": "ask_on_first_use", "value": "выкл", "confirm_phrase": "  Отключить   ПОДТВЕРЖДЕНИЯ "}),
-    )
-    .await
-    .unwrap();
+    // the risk is read, the system asks, the person says no: nothing changes
+    let weaken = json!({"key": "ask_on_first_use", "value": "выкл", "confirm_risk": true});
+    e.verifier.set_outcome(Outcome::Denied);
+    let r = cli(&c, "cli_settings_set", weaken.clone()).await;
+    assert_eq!(code_of(&r), "verification_denied");
+    assert!(e.app().settings.get().ask_on_first_use);
+    // yes
+    e.verifier.set_outcome(Outcome::Granted);
+    let r = cli(&c, "cli_settings_set", weaken).await.unwrap();
     assert_eq!(r["settings"]["ask_on_first_use"], false);
     assert!(!e.app().settings.get().ask_on_first_use);
+    assert!(
+        e.verifier
+            .prompts()
+            .last()
+            .unwrap()
+            .contains("turn off questions on first use"),
+        "the question names what is asked: {:?}",
+        e.verifier.prompts()
+    );
     let ev = e.app().audit.read(None, 1000);
     assert!(
         ev.iter().any(
             |v| v["tool"] == "settings" && v["note"] == "ask_on_first_use=false bind_host=true"
         )
     );
-    // the second protection has its own phrase
-    let r = cli(
-        &c,
-        "cli_settings_set",
-        json!({"key": "bind_host", "value": "false"}),
-    )
-    .await;
-    assert_eq!(data_of(&r)["phrase"], "отключить привязку к адресу");
+    assert!(
+        ev.iter().any(|v| v["tool"] == "verify"
+            && v["note"] == "settings"
+            && v["via"] == "cli"
+            && v["status"] == "ok"),
+        "the verification is journalled"
+    );
+    // the second protection
     cli(
         &c,
         "cli_settings_set",
-        json!({"key": "bind_host", "value": "false", "confirm_phrase": "отключить привязку к адресу"}),
+        json!({"key": "bind_host", "value": "false", "confirm_risk": true}),
     )
     .await
     .unwrap();
     assert!(!e.app().settings.get().bind_host);
-    // turning a protection on needs nothing
+    // turning a protection on needs nothing: no question, no risk
+    let before = e.verifier.prompts().len();
     let r = cli(
         &c,
         "cli_settings_set",
@@ -620,6 +628,7 @@ async fn weakening_the_protection_needs_the_key_phrase() {
     .await
     .unwrap();
     assert_eq!(r["settings"]["ask_on_first_use"], true);
+    assert_eq!(e.verifier.prompts().len(), before);
     // other settings: validated
     for (k, v, field) in [
         ("retention_days", "5", "retention_days"),
@@ -644,8 +653,9 @@ async fn weakening_the_protection_needs_the_key_phrase() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn the_server_changes_only_while_the_vault_is_locked_and_with_a_confirmation() {
-    let (_e, c) = unlocked(Opts::default()).await;
+async fn the_server_changes_only_while_the_vault_is_locked_with_a_confirmation_and_the_system_asking()
+ {
+    let (e, c) = unlocked(Opts::default()).await;
     let r = cli(
         &c,
         "cli_settings_set",
@@ -678,13 +688,21 @@ async fn the_server_changes_only_while_the_vault_is_locked_and_with_a_confirmati
     let d = data_of(&r);
     assert_eq!(d["kind"], "server_change");
     assert!(d["old"].as_str().unwrap().starts_with("http"));
-    let r = cli(
-        &c,
-        "cli_settings_set",
-        json!({"key": "server", "value": "https://other.example.test/", "confirm_server_change": true}),
-    )
-    .await
-    .unwrap();
+    // where the vault password goes is a weakening too: the risk is read, then the system asks
+    let p = json!({"key": "server", "value": "https://other.example.test/", "confirm_server_change": true});
+    let r = cli(&c, "cli_settings_set", p.clone()).await;
+    assert_eq!(code_of(&r), "confirmation_required");
+    assert_eq!(data_of(&r)["kind"], "risk");
+    let mut p = p;
+    p["confirm_risk"] = json!(true);
+    e.verifier.set_outcome(Outcome::Denied);
+    assert_eq!(
+        code_of(&cli(&c, "cli_settings_set", p.clone()).await),
+        "verification_denied"
+    );
+    assert_ne!(e.app().settings.get().server, "https://other.example.test");
+    e.verifier.set_outcome(Outcome::Granted);
+    let r = cli(&c, "cli_settings_set", p).await.unwrap();
     assert_eq!(r["settings"]["server"], "https://other.example.test");
 }
 
@@ -805,7 +823,7 @@ async fn set_headless(c: &DaemonClient, v: &str) {
     cli(
         c,
         "cli_settings_set",
-        json!({"key": "headless", "value": v}),
+        json!({"key": "headless", "value": v, "confirm_risk": true}),
     )
     .await
     .unwrap();
@@ -827,7 +845,7 @@ async fn a_locked_vault_on_a_machine_without_a_screen_opens_no_browser_and_tells
     let r: Result<ResolveResult, _> = c
         .call(
             "resolve",
-            json!({"client": "alpha", "item": "spike-broker-test", "field": "password", "call_id": 1, "action": "exec"}),
+            json!({"client": "alpha", "item": "test-item", "field": "password", "call_id": 1, "action": "exec"}),
         )
         .await;
     assert_eq!(code_of(&r), "locked_headless");
@@ -838,7 +856,7 @@ async fn a_locked_vault_on_a_machine_without_a_screen_opens_no_browser_and_tells
     let r: Result<ResolveResult, _> = c
         .call(
             "resolve",
-            json!({"client": "alpha", "item": "spike-broker-test", "field": "password", "call_id": 2, "action": "exec"}),
+            json!({"client": "alpha", "item": "test-item", "field": "password", "call_id": 2, "action": "exec"}),
         )
         .await;
     assert_eq!(code_of(&r), "locked");
@@ -853,7 +871,12 @@ async fn a_locked_vault_on_a_machine_without_a_screen_opens_no_browser_and_tells
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_request_without_a_viewer_on_a_machine_without_a_screen_tells_the_agent_to_ask_for_watch()
 {
-    let (e, c) = unlocked(Opts::default()).await;
+    // a machine without a screen answers its requests only with the administrator's policy (docs/user-verification.md)
+    let (e, c) = unlocked(Opts {
+        policy_json: Some(r#"{"user_verification": "off"}"#.into()),
+        ..Opts::default()
+    })
+    .await;
     // the window that logged in a moment ago is not open any more
     e.clock.advance(Duration::from_secs(60));
     set_headless(&c, "true").await;
@@ -898,7 +921,7 @@ async fn the_agent_sees_the_words_for_the_machine_without_a_screen() {
     let err = resolver
         .resolve_in(
             &Ref {
-                item: "spike-broker-test".into(),
+                item: "test-item".into(),
                 field: "password".into(),
             },
             &CallContext {
@@ -1005,7 +1028,7 @@ async fn the_key_moves_to_another_daemon_and_works_there() {
     let v: ResolveResult = b
         .call(
             "resolve",
-            json!({"client": "a", "item": "spike-broker-test", "field": "password", "call_id": 1, "action": "exec"}),
+            json!({"client": "a", "item": "test-item", "field": "password", "call_id": 1, "action": "exec"}),
         )
         .await
         .unwrap();

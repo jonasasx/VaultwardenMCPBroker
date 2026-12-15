@@ -2,7 +2,7 @@ import { useId, useState, type ReactNode } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
-/** Раскрывающаяся подсказка («Где это взять?», «Забыли пароль?»): кнопка с aria-expanded и текст под ней. */
+/** A collapsible hint ("Where do I get this?", "Forgot the password?"): a button with aria-expanded and the text under it. */
 export function Hint({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
   const [open, setOpen] = useState(false);
   const id = useId();

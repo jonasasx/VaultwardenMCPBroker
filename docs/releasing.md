@@ -24,7 +24,7 @@ git tag vX.Y.Z && git push origin vX.Y.Z
         - download the published release and verify it again
 ```
 
-`ci.yml` runs on every push and pull request: `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace --no-fail-fast`, `cargo audit`, `cargo deny`, UI lint, unit tests and build, and the tests of the release scripts. It also runs weekly, because advisories appear without code changes.
+`ci.yml` runs on every push and pull request: `cargo fmt --check`, `clippy -D warnings`, `cargo test --workspace --no-fail-fast`, `cargo audit`, `cargo deny`, UI lint, unit tests and build, the UI end-to-end tests (Playwright against the mock daemon), and the tests of the release scripts. It also runs weekly, because advisories appear without code changes.
 
 A release build is made only one way: UI first (`cd ui && npm ci && npm run build`), then `cargo build --release --locked -p broker`. Never `--workspace`, `--all-targets` or `--features`: the debug switches of the `dev-env` feature must not reach a shipped binary. The workflow stops if `build-info` does not print `release`.
 
@@ -71,6 +71,8 @@ Create it once: Settings -> Environments -> `release`:
 - Secret `UPDATE_SIGNING_KEY`: the Ed25519 private key in PEM (PKCS#8), see "Signing key".
 - Prevent self-review if there are two or more reviewers.
 
+The same applies to the environment that `REFRESH_ENVIRONMENT` names (it may be `release`): it needs **required reviewers** and a **deployment branch or tag policy** (a signing key must not be reachable from a branch that anyone can push, or without a person who approves the run). The weekly refresh therefore needs an approval each time. The check is `release/check_environment.py` (tests: `release/tests/test_check_environment.py`): it reads `GET /repos/{repo}/environments/{name}` and refuses the run unless both are shown.
+
 On GitHub Free a private repository has no required reviewers: make the repository public or use a paid plan before the first release.
 
 ## Update manifest
@@ -110,7 +112,7 @@ On GitHub Free a private repository has no required reviewers: make the reposito
 | `assets[].url` | `https://`, no query or fragment, the last path segment equals `name`. |
 | `assets[].sha256`, `size` | hash and size in bytes of the file. |
 
-Unknown fields are ignored by validation, so schema 1 can grow optional fields. The workflow lists only the platforms that were built and are allowed to be published: a failed experimental leg leaves its entry out, a missing Windows build stops the release. While the Linux and macOS port is not ready (`PUBLISH_EXPERIMENTAL` is not `true`) the manifest has the Windows entry only.
+Unknown fields are ignored by validation, so schema 1 can grow optional fields. The workflow requires all four builds (`--require` for every platform): a failed leg stops the release, and the manifest always has an entry for each of them.
 
 ### Signature
 
@@ -120,6 +122,8 @@ Trusted public keys are committed to the repository:
 
 - `release/update-public.key`: one key, base64 of the 32 raw bytes. Current value: `SCoHZy7YHFMBF4iiBDLqMIH8L8udWBkMuGXtCbFsjcY=`.
 - `release/update-public-keys.json`: the list the client trusts (`{"schema": 1, "keys": [{"id": "…", "public_key": "…"}]}`); several entries during a rotation.
+
+One schema: the client (`crates/installer/src/release.rs`) and the scripts (`release/make_manifest.py`, `verify_manifest.py`) both use `assets[]`. An earlier client expected a map `files`; that is gone. `release/testdata/` holds one manifest, its signature and a test key; `release/tests` (Python) and a unit test of the Rust client both verify it, so the two cannot drift apart.
 
 ### What the client must do (`release/verify_manifest.py` is the reference)
 
@@ -142,7 +146,7 @@ Exit code 0 and a JSON line on success; 1 and `FAIL: <reason>` otherwise. Requir
 
 ### Freshness
 
-The manifest expires after 90 days. It is re-signed with a new expiry in two cases: a new release (new manifest), and the scheduled job `refresh` of `release.yml` (every Monday; it renews `latest.json` of the latest release when less than 45 days of validity are left, keeping version, assets and notes). The job also runs on demand: Run workflow -> `refresh_manifest`. It needs the same signing key, so it waits for approval in `release` each time; for an unattended refresh create a second environment without reviewers (deployment only from the default branch), put a copy of `UPDATE_SIGNING_KEY` there and set the repository variable `REFRESH_ENVIRONMENT` to its name. If nobody refreshes the manifest, clients stop updating after the expiry and show an error. They keep working.
+The manifest expires after 90 days. It is re-signed with a new expiry in two cases: a new release (new manifest), and the scheduled job `refresh` of `release.yml` (every Monday; it renews `latest.json` of the latest release when less than 45 days of validity are left, keeping version, assets and notes). The job also runs on demand: Run workflow -> `refresh_manifest`. It needs the same signing key, so it waits for the approval of a reviewer each time, in the environment that the repository variable `REFRESH_ENVIRONMENT` names (set it to `release`, or to a second environment with its own copy of the key). **There is no fallback and no unattended run**: the job `refresh-gate` refuses the run when the variable is not set, and both it and the `refresh` job (before the key is read) run `release/check_environment.py`, which accepts the environment only when the API shows required reviewers with at least one reviewer and a deployment branch or tag policy; an environment without them, an unreadable answer and an empty name all fail closed. If nobody refreshes the manifest, clients stop updating after the expiry and show an error. They keep working.
 
 ## Signing key
 
@@ -166,6 +170,35 @@ python release/sign_manifest.py --key-file update-signing.pem --print-public-key
 4. Release a version that drops the old public key. Remove it from `update-public-keys.json` after that.
 
 Clients that skipped step 2 cannot verify manifests signed by the new key and must be updated by hand.
+
+## The client (the automatic update)
+
+Code: `crates/installer/src/update.rs` (fetch, verify, download, state), `release.rs` (the checks), `lifecycle.rs` (replace, restart, health check, rollback), `crates/daemon/src/updates.rs` (policy, the conditions of an install, the background task, the window routes).
+
+```text
+daemon (every 6 h, or "check now", or the command)
+  GET <release address>/latest.json and latest.json.sig       follows https redirects, at most 5
+  verify signature -> schema -> dates -> version -> asset for this os/arch
+  GET asset                                                      at most `size` bytes
+  compare size and SHA-256 with the manifest
+  conditions: no request waits for an answer; key in memory only -> consent
+  helper (the running program file, in a process group of its own):
+      update --from <file> --sha256 <h> --expect-version <v>
+      copy to a private folder, compare the hash again, run `version` (must equal the manifest)
+      rename the program aside, put the new one in place, stop the daemon, start the new one
+      health check: it answers, serves `status` to its own program, reports the expected version
+      failure -> stop it, put the old file back, start the daemon from it
+      success -> keep the old file in <data>/previous for `rollback`, delete the leftovers
+```
+
+- **Address.** `https://github.com/<owner>/<repo>/releases/latest/download/latest.json` (`DEFAULT_MANIFEST_URL`). A development build reads `VW_MCP_BROKER_UPDATE_URL` instead and, without it, checks nothing; a release build ignores the variable. A file URL in the manifest must be `https` (a development build also takes `http://127.0.0.1`), end with the file name and carry no query.
+- **What reaches GitHub.** An HTTPS request with the user agent `vaultwarden-mcp-broker/<version>` and the IP address, as for any download. Nothing about the vault, the machine or the user.
+- **Policy** (`update_policy`): `notify` (the default) reports a new version (the banner on the home page with the button "Install update", the Updates section, `update --check`, exit code 10) and installs nothing by itself; the install is a click or the command `update`. `auto` installs by itself when nothing is in the way; it is an explicit choice (the setting, `setup --update-policy auto`, the "Updates" step of the first-run window) and a weakening, so the person is asked on the screen of the computer ([user-verification.md](user-verification.md)). `off` does not look. A manifest with `min_version` above the installed version is a forced update: it is **shown** under `notify` (the banner says it is required) and installed without asking only under `auto`, and still not while a request waits and not without consent when the key is in memory only. `off` switches even that off. An existing `settings.json` that says `auto` keeps `auto`; a file without the field gets the default.
+- **Conditions of an install.** A request waiting for an answer postpones the install (the daemon checks again every minute; the helper checks once more right before it stops the daemon). When the key is kept in memory only (retention 0), a restart locks the vault: the window asks for consent (`allow_lock`), `update --yes` gives it, the timer never does.
+- **Rollback on failure.** The old program file is not deleted until the new daemon has answered. A failed install is recorded in `update.json` (`last_apply.outcome: rolled_back`); the automatic update does not try the same version again for a day. `rollback` puts back the file that the last update replaced and the automatic update then skips the version it rolled back from, until a newer one is published.
+- **Leftovers.** `<program>.old-<digits>` and `<program>.new-<digits>` are removed after a healthy start. Windows cannot delete the file of a program that is still running, such as the one that ran the update command itself: a helper deletes it a few seconds later; whatever remains goes at the next update.
+- **Sessions on Windows.** The helper starts in the session of the daemon it replaces, with the same flags as the daemon (`DETACHED_PROCESS`, new process group, no window), and so does the new daemon: it stays in the session where the old one ran ([sessions.md](sessions.md)). The helper runs from the old file, renamed aside as `<name>.old-<digits>`: the daemon accepts it as a client of an outdated image, which is what that rule is for. On Linux the unit has `KillMode=process` so that the stop of the daemon does not kill the helper.
+- **The state file** `update.json` in the data directory caches the last check, the last install, the kept previous version and the version to skip. An install never trusts it: it fetches and verifies again.
 
 ### Compromise (unplanned)
 
@@ -205,7 +238,7 @@ Set the variable `MACOS_SIGNING` to `true`. The job `sign-macos` imports the cer
 | secret | `APPLE_API_KEY_ID`, `APPLE_API_ISSUER` | key ID and issuer ID |
 | variable | `MACOS_SIGNING_IDENTITY` | `Developer ID Application: Name (TEAMID)` |
 
-The Apple Developer Program membership is required. None of this was tested: the macOS port does not build yet (below).
+The Apple Developer Program membership is required. None of this was tested: no signing secrets exist yet. Until the binaries are signed and notarized, Gatekeeper asks the user to confirm a downloaded file (clear the quarantine mark with `xattr -d com.apple.quarantine <file>` after checking the SHA-256).
 
 ## Verifying a download
 
@@ -243,39 +276,40 @@ Replace `<owner>/<repo>` and the file name. All commands are for a person with t
 | Freeze: an attacker serves an old, valid manifest so clients never see updates | `expires_at` (90 days) and the weekly refresh. A client refuses an expired manifest and reports it. The window of a freeze is bounded by the validity period. |
 | Rollback: an old, still valid manifest or binary offers a vulnerable version | The client rejects a manifest whose version is lower than the installed one; `update` with an older file needs `--force`. A manifest for a version with a known hole is replaced by a new release; `min_version` forces clients up. |
 | Mix-and-match: a valid manifest with swapped files | Every file is checked against the hash and size in the signed manifest before it runs. The URL must end with the file name from the same entry. |
-| Compromise of the signing key | See "Compromise". Reduces to: keep the key out of the repository and the laptops, two reviewers, a backup held by a second person, rotation without a flag day. |
+| Compromise of the signing key | See "Compromise". Reduces to: keep the key out of the repository and the laptops, two reviewers, a backup held by a second person, rotation without a flag day. What the key can then do to an installation is limited by the policy: the default `notify` shows a new or a required version and installs it only on the user's click; only `auto`, an explicit choice that needed the verification of the person, installs it by itself. |
+| The refresh job signs without a reviewer | `refresh-gate` and `refresh` refuse unless `REFRESH_ENVIRONMENT` names an environment with required reviewers and a branch or tag policy; an unset variable runs nothing. |
 | Compromise of a CI action or a dependency | Actions pinned to commit SHAs, bumped by Dependabot; `cargo audit`, `cargo deny` and `npm audit` on every push and weekly; `--locked` builds; secrets only in jobs with a protected environment; `permissions: contents: read` everywhere else; no `pull_request_target`. The build job holds no secret, so a compromised build step cannot sign. It can, however, change the binary that `publish` then signs: the reviewer's approval and the provenance attestation are the controls. |
 | A clock set far back on the client | Expiry is only checked against the local clock. A client whose clock is wrong can accept an expired manifest. Rollback protection still applies. |
 
-## Platform status and the port
+## Platforms
 
-The code is written and tested on Windows only. `ci.yml` and `release.yml` already contain the Linux and macOS legs, marked `experimental: true` / `continue-on-error`; their checks fail today and do not block a release.
+Windows, Linux and macOS are equal: `ci.yml` runs format, `clippy -D warnings` and the whole test suite on `windows-latest`, `ubuntu-latest` and `macos-latest`, and `release.yml` builds all four files (`windows-x64`, `linux-x64`, `macos-arm64`, `macos-x64`). A leg that fails fails the run: there is no half release, and `latest.json` is built with `--require` for every platform.
 
-What was observed on 2026-12-13 (Rust 1.94.1). The code compiles and the release binaries build on all four runners; what fails is the quality gate.
+What each system gets from the tests, and what a person still has to try:
 
-| Platform | Result |
-|---|---|
-| Linux (ubuntu-22.04, ubuntu-latest) | `cargo build --release` and `cargo check --workspace --all-targets` pass. `clippy -D warnings` fails. Tests: 210 passed, 67 failed. |
-| macOS (macos-15 arm64, macos-15-intel x64) | Release builds pass on both. `clippy -D warnings` fails. Tests do not finish: some hang (below). |
-| Windows | Passes `clippy` and the tests in the first full run. Two flaky points below. |
+| | Checked by the CI | Checked by hand |
+|---|---|---|
+| Windows | everything, including DPAPI, named pipe, registry, shortcut | Windows 11 |
+| Linux | everything, including the kernel keyring, the Unix socket, the systemd unit and launcher files of the installer (written into a sandbox; `systemctl` is never called) | Ubuntu 24.04 (WSL): the same suite |
+| macOS | everything that does not need a window server: the Unix socket, `proc_pidpath`, the LaunchAgent file, the installer in a sandbox | nothing |
+| none of them | | the real macOS Keychain, a real Secret Service, the browser opened from a desktop session (`xdg-open`, `open`), the start at login through `systemd --user`, XDG autostart and launchd, `systemctl --user enable` on a real user manager |
 
-Tasks for the Linux and macOS port, in the order they block the gate:
+The CI runners have neither a Secret Service nor an interactive Keychain, so the tests never ask for them: a test or a development build keeps the keys in memory (`VW_MCP_BROKER_KEY_STORE`, see [daemon.md](daemon.md#the-key-of-the-stored-session-linux-and-macos)). The tests of the real stores are `#[ignore]`; run `cargo test -p daemon --lib keystore -- --ignored` in a desktop session before a release that touches the key store.
 
-1. `crates/engine/src/exec.rs:17`: `unused import: Zeroize` outside Windows (the trait is only used under `cfg(windows)`). First error of `clippy -D warnings` on both systems; it stops clippy before the other crates are checked, so more lints may follow.
-2. `crates/broker/tests/wrap.rs:6`: `unused import: Instant` outside Windows.
-3. `crates/installer/src/console.rs:99`, `:102`, `:105`: three `missing documentation for a function` outside Windows.
-4. Linux key store: 66 of the 67 failed tests panic in `zbus-4.4.0/src/utils.rs:49` with "Cannot start a runtime from within a runtime". The cause is the dependency `keyring` with `async-secret-service` and `tokio` (`crates/daemon/Cargo.toml:71`): a blocking call into zbus is made on a Tokio worker thread. It needs `spawn_blocking` or the async API at the call site. A runner has no Secret Service and no D-Bus session either, so the store must fall back or be replaceable in tests.
-5. `crates/broker/tests/daemon.rs:509` (`the_client_starts_the_daemon_and_the_key_survives_its_death`): the client reports that the secret source is unavailable, the daemon did not start. Fails on Linux and macOS; probably the same key store.
-6. macOS: `crates/broker/tests/hardening.rs`, tests `sb01_*` and `sb03_*` ran longer than 60 seconds without finishing (a 15-minute wait was cancelled). Not diagnosed. The `apple-native` keychain backend in a session without a user interface is the first suspect.
-7. Not checked: the installer, autostart, "Installed apps" entry, Start-menu shortcut and `update` flow are described for Windows only; their Linux and macOS counterparts (XDG autostart, systemd user unit or LaunchAgent, `.app`/`.pkg`) need a decision.
-8. Flaky tests, Windows runners (unrelated to the port):
-   - `vwclient` `tests::flow::session_lock_during_restore_discards_it` (`crates/vwclient/src/tests/flow.rs:942`): the assertion gets `Ok(())`. A 100 ms sleep races a 300 ms server delay; failed in 2 of 3 full runs.
-   - `daemon` `hardening` `sb04_decisions_for_exec_and_write_file_left_by_an_older_version_are_dropped` (`crates/daemon/tests/common/mod.rs:181`): `daemon starts: AlreadyRunning`, tests share a lock or endpoint when they run in parallel; failed in 1 of 3 full runs.
-   - The shortcut tests (`crates/installer/tests/shortcut.rs`, 4 tests) failed when `VW_MCP_BROKER_TMP` pointed into the runner's temp folder (`D:\a\_temp\...`) and passed with the previous default location. The cause is not understood; the default is now the system temporary directory, check this on the next run.
+### Paths in the binaries
 
-   `ci.yml` repeats a failed `cargo test` once and prints a warning; a test that fails twice fails the job. Remove the retry when the first two are fixed.
+The release build replaces the paths of the runner (the checkout, the cargo and rustup homes) with `/build`, `/cargo` and `/rustup` (`RUSTFLAGS=--remap-path-prefix=...` in the step "Build the binary"), so that a binary carries no user name and no directory of the machine that built it. The step "No build paths in the binary" fails the leg when the binary still contains the checkout, a cargo or rustup home, the runner's temporary directory or the home directory of the user, in the Windows form or with slashes. A release that fails there is not a reason to loosen the check: find the path (`strings` and `grep`) and remap it.
 
-Both legs are `experimental` in `ci.yml` and `release.yml`. In the release workflow their binaries are also built but **left out of the release** until the repository variable `PUBLISH_EXPERIMENTAL` is `true`, so that a binary that only compiled is not shipped. The ready path for a platform: fix the tasks above, remove `experimental` for the leg in both workflows, add its `OS-ARCH` to `--require` of the step "Build the update manifest", and drop the variable.
+### Flaky tests
+
+Two tests failed now and then on Windows runners; both were fixed:
+
+- `vwclient` `session_lock_during_restore_discards_it` locked the client after a pause of 100 ms and expected the restore to be waiting at the token endpoint; on a loaded machine the lock could come before the restore had started. The test now waits until the fake server reports that the token request has arrived, and the server holds it for 600 ms.
+- `daemon` `approval_scope_decisions_for_exec_and_write_file_left_by_an_older_version_are_dropped` (and any test that restarts a daemon at once) failed with `AlreadyRunning`: Windows releases the lock of a file that was only closed when it has the resources, so a daemon started right after the previous one found the data directory still locked. The daemon now unlocks the file explicitly before it closes it (`File::unlock`, synchronous).
+
+Each was run 40 times in a row after the fix without a failure (see the pull request). `ci.yml` no longer repeats a failed `cargo test`.
+
+The shortcut tests (`crates/installer/tests/shortcut.rs`) failed when `VW_MCP_BROKER_TMP` pointed into the runner's `_temp` folder on drive D and pass with the system temporary directory. The default is the system one; do not set `VW_MCP_BROKER_TMP` in the workflow.
 
 ## Secrets and variables to create
 
@@ -284,9 +318,8 @@ Both legs are `experimental` in `ci.yml` and `release.yml`. In the release workf
 | environment `release` | secret | `UPDATE_SIGNING_KEY` | yes | Ed25519 key (PEM) for the manifest |
 | environment `release` | protection | required reviewers, tags `v*` only | yes | gate before secrets are exposed |
 | repository | variable | `BIN_NAME` (and `CARGO_BIN`, `CARGO_PACKAGE` if they differ) | no | file names |
-| repository | variable | `PUBLISH_EXPERIMENTAL` = `true` | no | publish the Linux and macOS files too (only after the port is ready) |
 | repository | variable | `SKIP_ATTESTATION` = `true` | never on the real repository | only for a private test repository, where GitHub offers no attestations |
-| repository | variable | `REFRESH_ENVIRONMENT` | optional | environment of the unattended manifest refresh |
+| repository | variable | `REFRESH_ENVIRONMENT` | yes, for the weekly refresh | the environment of the manifest refresh (`release`, or one with its own copy of the key); it needs required reviewers and a deployment branch or tag policy, otherwise the refresh refuses to run |
 | repository | variable | `UPDATE_PUBLIC_KEYS_FILE` | no | alternative key list for tests; default `release/update-public-keys.json` |
 | repository | variable | `WINDOWS_SIGNING` = `true` and the Azure items above | optional | Authenticode |
 | repository | variable | `MACOS_SIGNING` = `true` and the Apple items above | optional | Developer ID, notarization |

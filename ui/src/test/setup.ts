@@ -4,7 +4,7 @@ import { afterEach } from 'vitest';
 
 afterEach(() => cleanup());
 
-// jsdom не реализует matchMedia и ResizeObserver; Base UI и ThemeToggle их используют.
+// jsdom does not implement matchMedia and ResizeObserver; Base UI and ThemeToggle use them.
 if (!window.matchMedia) {
   window.matchMedia = ((query: string) => ({
     matches: false,

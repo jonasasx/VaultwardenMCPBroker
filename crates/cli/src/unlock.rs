@@ -44,10 +44,7 @@ fn str_of<'a>(v: &'a Value, k: &str) -> &'a str {
 /// Picks the retention from the list the policy allows; the recommended one is the default.
 fn choose_days(term: &mut dyn Term, choices: &[u32], recommended: u32) -> Option<u32> {
     let w = term.width();
-    term.out(&para(
-        "Как долго не спрашивать пароль на этом компьютере? Ключ доступа хранится зашифрованным, по истечении срока пароль нужно ввести снова.",
-        w,
-    ));
+    term.out(&para(&i18n::t!("cli.unlock.retentionQuestion"), w));
     let rec = if choices.contains(&recommended) {
         recommended
     } else {
@@ -55,14 +52,14 @@ fn choose_days(term: &mut dyn Term, choices: &[u32], recommended: u32) -> Option
     };
     for (i, d) in choices.iter().enumerate() {
         let mark = if *d == rec {
-            " (рекомендуем)"
+            format!(" {}", i18n::t!("cli.unlock.recommended"))
         } else {
-            ""
+            String::new()
         };
         term.out(&format!("  {}) {}{}\n", i + 1, retention_label(*d), mark));
     }
     loop {
-        term.out("Номер из списка (Enter: рекомендуемый): ");
+        term.out(&i18n::t!("cli.unlock.pickNumber"));
         match term.read_line(None) {
             Line::Text(s) => {
                 let s = s.trim();
@@ -77,7 +74,7 @@ fn choose_days(term: &mut dyn Term, choices: &[u32], recommended: u32) -> Option
                 {
                     return Some(d);
                 }
-                term.out("Нужен номер из списка.\n");
+                term.out(&format!("{}\n", i18n::t!("cli.unlock.pickInvalid")));
             }
             _ => return None,
         }
@@ -85,11 +82,11 @@ fn choose_days(term: &mut dyn Term, choices: &[u32], recommended: u32) -> Option
 }
 
 /// How a second factor is named for the person.
-fn factor_label(f: &str) -> &'static str {
+fn factor_label(f: &str) -> String {
     match f {
-        "authenticator" => "код из приложения-аутентификатора",
-        "email" => "код из письма",
-        _ => "код",
+        "authenticator" => i18n::t!("cli.unlock.factorAuthenticator"),
+        "email" => i18n::t!("cli.unlock.factorEmail"),
+        _ => i18n::t!("cli.unlock.factorOther"),
     }
 }
 
@@ -101,10 +98,7 @@ pub async fn run(client: &Arc<DaemonClient>, term: &mut dyn Term, opts: &UnlockO
     // the person when the standard input is not a terminal
     if opts.password_stdin {
         if term.is_input_tty() {
-            term.err(&para(
-                "С терминала пароль вводится без флага --password-stdin: уберите флаг, пароль спросит команда и не покажет его на экране.",
-                w,
-            ));
+            term.err(&para(&i18n::t!("cli.unlock.stdinTerminal"), w));
             return EXIT_USAGE;
         }
     } else if !(term.is_input_tty() && term.is_output_tty()) {
@@ -116,17 +110,11 @@ pub async fn run(client: &Arc<DaemonClient>, term: &mut dyn Term, opts: &UnlockO
         Err(f) => return report(term, &f),
     };
     if str_of(&status, "state") == "unlocked" {
-        let until = status
-            .get("expires_at")
-            .and_then(Value::as_str)
-            .map_or_else(
-                || "до перезапуска брокера".to_string(),
-                |t| format!("до {}", human_time(t)),
-            );
-        term.out(&para(
-            &format!("Хранилище уже разблокировано {until}. Чтобы ввести пароль заново и продлить срок, сначала выполните `vaultwarden-mcp-broker lock`."),
-            w,
-        ));
+        let msg = match status.get("expires_at").and_then(Value::as_str) {
+            Some(t) => i18n::t!("cli.unlock.alreadyUnlocked", time = human_time(t)),
+            None => i18n::t!("cli.unlock.alreadyUnlockedRestart"),
+        };
+        term.out(&para(&msg, w));
         return EXIT_OK;
     }
     let saved_server = str_of(&status, "server").to_string();
@@ -136,7 +124,7 @@ pub async fn run(client: &Arc<DaemonClient>, term: &mut dyn Term, opts: &UnlockO
         .map(|p| str_of(p, "default_server").to_string())
         .unwrap_or_default();
 
-    term.out(&format!("{}\n", st.bold("Подключение к хранилищу паролей")));
+    term.out(&format!("{}\n", st.bold(&i18n::t!("cli.unlock.title"))));
     // 1. the address: the flag, the saved one, the one the administrator offers, or typed
     let mut server = opts.server.clone().unwrap_or_default();
     if server.is_empty() {
@@ -147,15 +135,15 @@ pub async fn run(client: &Arc<DaemonClient>, term: &mut dyn Term, opts: &UnlockO
     }
     if opts.password_stdin {
         if server.is_empty() {
-            term.err(&para("Укажите адрес хранилища: --server https://…", w));
+            term.err(&para(&i18n::t!("cli.unlock.needServer"), w));
             return EXIT_USAGE;
         }
     } else if opts.server.is_none() {
         let offer = server.clone();
         let q = if offer.is_empty() {
-            "Адрес хранилища (https://…)".to_string()
+            i18n::t!("cli.unlock.askServer")
         } else {
-            format!("Адрес хранилища (Enter: {offer})")
+            i18n::t!("cli.unlock.askServerDefault", offer = offer)
         };
         let Some(typed) = ask(term, &q) else {
             return EXIT_FAIL;
@@ -165,7 +153,7 @@ pub async fn run(client: &Arc<DaemonClient>, term: &mut dyn Term, opts: &UnlockO
         }
     }
     if server.is_empty() {
-        term.err(&para("Адрес хранилища не указан.", w));
+        term.err(&para(&i18n::t!("cli.unlock.noServer"), w));
         return EXIT_USAGE;
     }
     // 2. the e-mail
@@ -175,14 +163,14 @@ pub async fn run(client: &Arc<DaemonClient>, term: &mut dyn Term, opts: &UnlockO
     }
     if opts.password_stdin {
         if email.is_empty() {
-            term.err(&para("Укажите почту учётной записи: --email имя@домен", w));
+            term.err(&para(&i18n::t!("cli.unlock.needEmail"), w));
             return EXIT_USAGE;
         }
     } else if opts.email.is_none() {
         let q = if email.is_empty() {
-            "Почта учётной записи".to_string()
+            i18n::t!("cli.unlock.askEmail")
         } else {
-            format!("Почта учётной записи (Enter: {email})")
+            i18n::t!("cli.unlock.askEmailDefault", email = email)
         };
         let Some(typed) = ask(term, &q) else {
             return EXIT_FAIL;
@@ -192,7 +180,7 @@ pub async fn run(client: &Arc<DaemonClient>, term: &mut dyn Term, opts: &UnlockO
         }
     }
     if email.is_empty() {
-        term.err(&para("Почта не указана.", w));
+        term.err(&para(&i18n::t!("cli.unlock.noEmail"), w));
         return EXIT_USAGE;
     }
     // 3. does the server answer, and is it a vault: before the password goes anywhere
@@ -208,8 +196,7 @@ pub async fn run(client: &Arc<DaemonClient>, term: &mut dyn Term, opts: &UnlockO
                     term.out(&styled(&msg, w, |l| st.good(l)));
                 } else {
                     term.out(&styled(&msg, w, |l| st.warn(l)));
-                    if !confirm(term, "Всё равно ввести пароль для этого адреса?", false)
-                    {
+                    if !confirm(term, &i18n::t!("cli.unlock.confirmAnyway"), false) {
                         return EXIT_FAIL;
                     }
                 }
@@ -245,10 +232,7 @@ pub async fn run(client: &Arc<DaemonClient>, term: &mut dyn Term, opts: &UnlockO
         Some(_) => {
             let list: Vec<String> = choices.iter().map(u32::to_string).collect();
             term.err(&para(
-                &format!(
-                    "Срок хранения пароля: {} дн. (0: до перезапуска брокера).",
-                    list.join(", ")
-                ),
+                &i18n::t!("cli.unlock.daysInvalid", list = list.join(", ")),
                 w,
             ));
             return EXIT_USAGE;
@@ -264,16 +248,15 @@ pub async fn run(client: &Arc<DaemonClient>, term: &mut dyn Term, opts: &UnlockO
         match term.read_line(None) {
             Line::Text(s) if !s.is_empty() => Zeroizing::new(s),
             _ => {
-                term.err(&para("Пароль на стандартном вводе не получен.", w));
+                term.err(&para(&i18n::t!("cli.unlock.noStdinPassword"), w));
                 return EXIT_FAIL;
             }
         }
     } else {
-        match term.read_secret("Пароль от хранилища (ввод не виден): ")
-        {
+        match term.read_secret(&i18n::t!("cli.unlock.passwordPrompt")) {
             Ok(p) if !p.is_empty() => p,
             Ok(_) => {
-                term.err(&para("Пароль не введён.", w));
+                term.err(&para(&i18n::t!("cli.unlock.noPassword"), w));
                 return EXIT_FAIL;
             }
             Err(_) => return report(term, &Fail::Human),
@@ -313,30 +296,21 @@ pub async fn run(client: &Arc<DaemonClient>, term: &mut dyn Term, opts: &UnlockO
                     term.out(&styled(wn, w, |l| st.warn(l)));
                 }
                 let s = r.get("status").cloned().unwrap_or(Value::Null);
-                let until = match s.get("expires_at").and_then(Value::as_str) {
-                    Some(t) => format!("до {}", human_time(t)),
-                    None => "до перезапуска брокера".to_string(),
+                let done = match s.get("expires_at").and_then(Value::as_str) {
+                    Some(t) => i18n::t!("cli.unlock.done", time = human_time(t)),
+                    None => i18n::t!("cli.unlock.doneRestart"),
                 };
-                term.out(&format!(
-                    "{}\n",
-                    st.good(&format!("Разблокировано {until}"))
-                ));
+                term.out(&format!("{}\n", st.good(&done)));
                 return EXIT_OK;
             }
             Ok(r) if str_of(&r, "result") == "twofactor_required" => {
                 attempts += 1;
                 if attempts > 3 {
-                    term.err(&para(
-                        "Код не подошёл три раза. Начните заново: vaultwarden-mcp-broker unlock",
-                        w,
-                    ));
+                    term.err(&para(&i18n::t!("cli.unlock.codeFailed"), w));
                     return EXIT_FAIL;
                 }
                 if opts.password_stdin {
-                    term.err(&para(
-                        "Для этой учётной записи нужен код подтверждения: запустите `vaultwarden-mcp-broker unlock` в терминале без --password-stdin.",
-                        w,
-                    ));
+                    term.err(&para(&i18n::t!("cli.unlock.needCodeStdin"), w));
                     return EXIT_FAIL;
                 }
                 let providers: Vec<String> = r
@@ -350,15 +324,12 @@ pub async fn run(client: &Arc<DaemonClient>, term: &mut dyn Term, opts: &UnlockO
                     })
                     .unwrap_or_default();
                 if providers.is_empty() {
-                    term.err(&para(
-                        "Способ подтверждения этой учётной записи не поддерживается брокером.",
-                        w,
-                    ));
+                    term.err(&para(&i18n::t!("cli.unlock.factorUnsupported"), w));
                     return EXIT_FAIL;
                 }
                 if r.get("retry").and_then(Value::as_bool) == Some(true) {
                     term.out(&styled(
-                        &format!("Код не подошёл. Попытка {attempts} из 3."),
+                        &i18n::t!("cli.unlock.codeWrong", attempt = attempts),
                         w,
                         |l| st.warn(l),
                     ));
@@ -366,12 +337,12 @@ pub async fn run(client: &Arc<DaemonClient>, term: &mut dyn Term, opts: &UnlockO
                 let provider = if providers.len() == 1 {
                     providers[0].clone()
                 } else {
-                    term.out("Как подтвердить вход:\n");
+                    term.out(&format!("{}\n", i18n::t!("cli.unlock.howVerify")));
                     for (i, p) in providers.iter().enumerate() {
                         term.out(&format!("  {}) {}\n", i + 1, factor_label(p)));
                     }
                     loop {
-                        let Some(n) = ask(term, "Номер способа") else {
+                        let Some(n) = ask(term, &i18n::t!("cli.unlock.methodNumber")) else {
                             return EXIT_FAIL;
                         };
                         if let Some(p) = n
@@ -382,19 +353,19 @@ pub async fn run(client: &Arc<DaemonClient>, term: &mut dyn Term, opts: &UnlockO
                         {
                             break p;
                         }
-                        term.out("Нужен номер из списка.\n");
+                        term.out(&format!("{}\n", i18n::t!("cli.unlock.pickInvalid")));
                     }
                 };
                 if provider == "email" && !waited_code {
                     waited_code = true;
                     match call(client, term, "cli_unlock_email", json!({})).await {
                         Ok(_) => {
-                            term.out("Код отправлен на почту.\n");
+                            term.out(&format!("{}\n", i18n::t!("cli.unlock.codeSent")));
                         }
                         Err(f) => return report(term, &f),
                     }
                 }
-                let prompt = format!("Введите {} (ввод не виден): ", factor_label(&provider));
+                let prompt = i18n::t!("cli.unlock.codePrompt", factor = factor_label(&provider));
                 let code_text = match term.read_secret(&prompt) {
                     Ok(c) if !c.trim().is_empty() => Zeroizing::new(c.trim().to_string()),
                     _ => return EXIT_FAIL,
@@ -404,7 +375,7 @@ pub async fn run(client: &Arc<DaemonClient>, term: &mut dyn Term, opts: &UnlockO
                 send_password = false;
             }
             Ok(_) => {
-                term.err(&para("Брокер ответил неожиданно. Повторите команду.", w));
+                term.err(&para(&i18n::t!("cli.unlock.unexpected"), w));
                 return EXIT_FAIL;
             }
             Err(Fail::Refused { code: c, data, .. }) if c == code::CONFIRMATION_REQUIRED => {
@@ -413,12 +384,11 @@ pub async fn run(client: &Arc<DaemonClient>, term: &mut dyn Term, opts: &UnlockO
                     data.get("new").and_then(Value::as_str).unwrap_or(""),
                 );
                 term.out(&styled(
-                    &format!("Пароль от хранилища будет отправлен на «{new}», а сохранённый адрес сервера — «{old}»."),
+                    &i18n::t!("cli.unlock.serverChange", new = new, old = old),
                     w,
                     |l| st.warn(l),
                 ));
-                if !confirm(term, "Отправить пароль на новый адрес?", false)
-                {
+                if !confirm(term, &i18n::t!("cli.unlock.sendToNew"), false) {
                     return EXIT_FAIL;
                 }
                 confirm_server = true;

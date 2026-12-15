@@ -142,17 +142,15 @@ fn is_short_name(name: &str) -> bool {
 }
 
 /// A Windows file name the system would read differently from how it is spelled, or that is a device.
-fn windows_name_problem(name: &str) -> Option<&'static str> {
+fn windows_name_problem(name: &str) -> Option<String> {
     if name.ends_with('.') || name.ends_with(' ') {
-        return Some(
-            "имя заканчивается точкой или пробелом (Windows отбросит их и запишет другой файл)",
-        );
+        return Some(i18n::t!("engine.write.reason.nameTrailing"));
     }
     if name
         .chars()
         .any(|c| c.is_control() || "<>\"|?*".contains(c))
     {
-        return Some("недопустимый символ в имени");
+        return Some(i18n::t!("engine.write.reason.nameCharacter"));
     }
     let stem = name
         .split('.')
@@ -161,10 +159,10 @@ fn windows_name_problem(name: &str) -> Option<&'static str> {
         .trim_end()
         .to_lowercase();
     if DEVICE_NAMES.contains(&stem.as_str()) {
-        return Some("имя зарезервировано Windows (устройство CON, NUL, COM1 и подобные)");
+        return Some(i18n::t!("engine.write.reason.nameReserved"));
     }
     if is_short_name(name) {
-        return Some("короткие имена 8.3 не допускаются: назови файл полным именем");
+        return Some(i18n::t!("engine.write.reason.shortName"));
     }
     None
 }
@@ -209,33 +207,34 @@ impl PathPolicy {
         if let Some(base) = comps.last()
             && NAMES_DENY.contains(&base.as_str())
         {
-            return Some(
-                "имя файла в списке запрета (профиль оболочки, настройка агента или ssh)".into(),
-            );
+            return Some(i18n::t!("engine.write.reason.nameDenied"));
         }
         for run in RUNS_DENY {
             if comps
                 .windows(run.len())
                 .any(|w| w.iter().zip(run.iter()).all(|(a, b)| a == b))
             {
-                return Some(format!("каталог в списке запрета ({})", run.join("/")));
+                return Some(i18n::t!(
+                    "engine.write.reason.folderDenied",
+                    folder = run.join("/")
+                ));
             }
         }
         if comps
             .iter()
             .any(|c| c == "windows" || c == "programdata" || c.starts_with("program files"))
         {
-            return Some("системный каталог (Windows, Program Files, ProgramData)".into());
+            return Some(i18n::t!("engine.write.reason.systemFolder"));
         }
         let norm = format!("{}/", norm_path(real));
         for o in &self.own {
             if norm.starts_with(&format!("{o}/")) {
-                return Some("путь — собственные файлы или каталог брокера".into());
+                return Some(i18n::t!("engine.write.reason.ownFiles"));
             }
         }
         for o in &self.sync_roots {
             if norm.starts_with(&format!("{o}/")) {
-                return Some("путь внутри папки синхронизации (OneDrive)".into());
+                return Some(i18n::t!("engine.write.reason.syncFolder"));
             }
         }
         None
@@ -249,10 +248,10 @@ impl Engine {
         let policy = PathPolicy::new(self.own_paths());
         let path = Path::new(p);
         if p.is_empty() || !path.is_absolute() {
-            return (Some("путь должен быть абсолютным".into()), policy);
+            return (Some(i18n::t!("engine.write.reason.notAbsolute")), policy);
         }
         if p.starts_with(r"\\") || p.starts_with("//") {
-            return (Some("UNC и служебные пути не допускаются".into()), policy);
+            return (Some(i18n::t!("engine.write.reason.uncPath")), policy);
         }
         let rest = if cfg!(windows) && p.len() >= 2 && p.as_bytes()[1] == b':' {
             &p[2..]
@@ -260,10 +259,7 @@ impl Engine {
             p
         };
         if has_stream(rest) {
-            return (
-                Some("альтернативные потоки данных не допускаются".into()),
-                policy,
-            );
+            return (Some(i18n::t!("engine.write.reason.dataStreams")), policy);
         }
         let real = realish(path);
         if cfg!(windows) {
@@ -272,7 +268,7 @@ impl Engine {
                 if let Component::Normal(n) = c
                     && let Some(why) = windows_name_problem(&n.to_string_lossy())
                 {
-                    return (Some(why.into()), policy);
+                    return (Some(why), policy);
                 }
             }
         }
@@ -302,13 +298,10 @@ impl Engine {
             match c.status().await {
                 Ok(s) if s.success() => {}
                 Ok(s) if s.code() == Some(1) => {
-                    return (Some("путь в рабочем дереве git и не закрыт .gitignore (коммит опубликует секрет)".into()), policy);
+                    return (Some(i18n::t!("engine.write.reason.gitNotIgnored")), policy);
                 }
                 _ => {
-                    return (
-                        Some("не удалось проверить .gitignore (git недоступен)".into()),
-                        policy,
-                    );
+                    return (Some(i18n::t!("engine.write.reason.gitUnavailable")), policy);
                 }
             }
         }
@@ -318,25 +311,23 @@ impl Engine {
     pub(crate) async fn write_file(&self, raw: &[u8]) -> Result<String, ToolErr> {
         let a = decode_args(raw)?;
         let Some(Json::Str(tpl)) = a.get("template") else {
-            return Err(fail("template обязателен и должен быть строкой"));
+            return Err(fail!("engine.write.templateRequired"));
         };
         let path = match a.get("path") {
             None | Some(Json::Null) => String::new(),
             Some(Json::Str(s)) => s.clone(),
-            Some(_) => return Err(fail("некорректные аргументы: path должен быть строкой")),
+            Some(_) => return Err(fail!("engine.err.argNotString", key = "path")),
         };
         let overwrite = match a.get("overwrite") {
             None | Some(Json::Null) => false,
             Some(Json::Bool(b)) => *b,
             Some(_) => {
-                return Err(fail(
-                    "некорректные аргументы: overwrite должен быть булевым",
-                ));
+                return Err(fail!("engine.err.argNotBoolean", key = "overwrite"));
             }
         };
         let (bad, policy) = self.guard_path(&path).await;
         if let Some(bad) = bad {
-            return Err(fail(format!("путь отклонён: {bad}")));
+            return Err(fail!("engine.write.pathRejected", reason = bad));
         }
         let mut l = self.lease();
         l.set_context(ACTION_WRITE, "", "");
@@ -365,10 +356,10 @@ impl Engine {
         };
         let existed = std::fs::symlink_metadata(&path).is_ok();
         if existed && !overwrite {
-            return Err(fail("файл существует; передай overwrite: true"));
+            return Err(fail!("engine.write.exists"));
         }
         if existed && std::fs::metadata(&path).is_ok_and(|m| m.is_dir()) {
-            return Err(fail("путь — каталог"));
+            return Err(fail!("engine.write.isDirectory"));
         }
         let size = content.len();
         // the hash of a file that consists of a secret is the hash of the secret: not given out
@@ -384,8 +375,8 @@ impl Engine {
         .await;
         match res {
             Ok(Ok(())) => {}
-            Ok(Err(msg)) => return Err(fail(msg)),
-            Err(_) => return Err(fail("не удалось записать файл")),
+            Ok(Err(key)) => return Err(fail!(key)),
+            Err(_) => return Err(fail!("engine.write.writeFailed")),
         }
         self.audit(Event {
             tool: ACTION_WRITE.into(),
@@ -425,7 +416,7 @@ fn write_blocking(
     policy: &PathPolicy,
 ) -> Result<(), &'static str> {
     let (Some(dir), Some(name)) = (target.parent(), target.file_name()) else {
-        return Err("путь не годится для записи");
+        return Err("engine.write.pathNotWritable");
     };
     let mut b = std::fs::DirBuilder::new();
     b.recursive(true);
@@ -434,12 +425,12 @@ fn write_blocking(
         use std::os::unix::fs::DirBuilderExt;
         b.mode(0o700);
     }
-    b.create(dir).map_err(|_| "не удалось создать каталог")?;
+    b.create(dir).map_err(|_| "engine.write.mkdirFailed")?;
     // the folder exists now: a junction or a link in the path shows up in its real path
-    let real_dir = dunce::canonicalize(dir).map_err(|_| "не удалось проверить каталог")?;
+    let real_dir = dunce::canonicalize(dir).map_err(|_| "engine.write.checkFolderFailed")?;
     let final_path = real_dir.join(name);
     if policy.deny_reason(&final_path).is_some() {
-        return Err("путь отклонён: каталог оказался ссылкой на запрещённое место");
+        return Err("engine.write.linkRejected");
     }
     let open_new = |p: &Path| -> std::io::Result<std::fs::File> {
         let mut oo = std::fs::OpenOptions::new();
@@ -459,11 +450,11 @@ fn write_blocking(
     };
     if overwrite && std::fs::symlink_metadata(&final_path).is_ok() {
         let tmp = real_dir.join(temp_name());
-        let mut f = open_new(&tmp).map_err(|_| "не удалось открыть файл для записи")?;
+        let mut f = open_new(&tmp).map_err(|_| "engine.write.openFailed")?;
         let done = f
             .write_all(content)
             .and_then(|()| f.flush())
-            .map_err(|_| "не удалось записать файл");
+            .map_err(|_| "engine.write.writeFailed");
         drop(f);
         if let Err(e) = done {
             let _ = std::fs::remove_file(&tmp);
@@ -471,14 +462,14 @@ fn write_blocking(
         }
         if std::fs::rename(&tmp, &final_path).is_err() {
             let _ = std::fs::remove_file(&tmp);
-            return Err("не удалось заменить файл");
+            return Err("engine.write.replaceFailed");
         }
         return Ok(());
     }
-    let mut f = open_new(&final_path).map_err(|_| "не удалось открыть файл для записи")?;
+    let mut f = open_new(&final_path).map_err(|_| "engine.write.openFailed")?;
     f.write_all(content)
-        .map_err(|_| "не удалось записать файл")?;
-    f.flush().map_err(|_| "не удалось записать файл")
+        .map_err(|_| "engine.write.writeFailed")?;
+    f.flush().map_err(|_| "engine.write.writeFailed")
 }
 
 #[cfg(test)]
@@ -601,7 +592,7 @@ mod tests {
         write_blocking(&f, &c, false, &policy()).unwrap();
         let err =
             write_blocking(&f, &Zeroizing::new(b"two".to_vec()), false, &policy()).unwrap_err();
-        assert!(err.contains("открыть"), "{err}");
+        assert_eq!(err, "engine.write.openFailed");
         assert_eq!(std::fs::read(&f).unwrap(), b"one");
         // an overwrite goes through a temporary file that does not stay
         write_blocking(&f, &Zeroizing::new(b"three".to_vec()), true, &policy()).unwrap();
@@ -635,7 +626,7 @@ mod tests {
             &p,
         )
         .unwrap_err();
-        assert!(err.contains("путь отклонён"), "{err}");
+        assert_eq!(err, "engine.write.linkRejected");
         assert!(
             !target.join("settings.json").exists(),
             "nothing may be written through the junction"

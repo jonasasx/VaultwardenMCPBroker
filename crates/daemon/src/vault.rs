@@ -43,7 +43,7 @@ pub struct ImportOutcome {
     /// The end of the retention here, RFC 3339 (`None`: the key stays in memory until the daemon stops).
     pub expires_at: Option<String>,
     /// Set when the key could not be stored and lives in memory only.
-    pub warning: Option<&'static str>,
+    pub warning: Option<String>,
 }
 
 const PENDING_TTL: Duration = Duration::from_secs(120);
@@ -146,7 +146,7 @@ pub enum UnlockOutcome {
     /// The vault is unlocked.
     Unlocked {
         /// Set when the key could not be stored and lives in memory only.
-        warning: Option<&'static str>,
+        warning: Option<String>,
     },
     /// A code is needed.
     TwoFactor {
@@ -250,11 +250,11 @@ fn map_err(e: &vwclient::Error) -> VaultError {
         E::Decrypt(_) => VaultError::BadResponse,
         E::Config(_) => VaultError::Invalid(Invalid {
             field: "server",
-            message: "Адрес сервера записан неверно".into(),
+            message: i18n::t!("daemon.settings.serverInvalid"),
         }),
         E::WeakKdf => VaultError::Invalid(Invalid {
             field: "server",
-            message: "Сервер задал слабые параметры шифрования пароля от хранилища (PBKDF2 меньше 100 000 проходов или Argon2id меньше 2 проходов и 16 МиБ). Так выглядит подмена сервера: проверьте его адрес. Если сервер ваш и параметры слабые намеренно, администратор может разрешить их политикой allow_weak_kdf".into(),
+            message: i18n::t!("daemon.vault.weakKdf"),
         }),
         _ => VaultError::Internal("unsupported"),
     }
@@ -407,25 +407,30 @@ impl Vault {
     }
 
     fn new_client(&self, server: &str) -> Result<Arc<Client>, VaultError> {
-        let mut s = self.settings.get();
-        if s.device_id.is_empty() {
-            s.device_id = crate::fsutil::random_hex(16)
-                .map(|h| {
-                    format!(
-                        "{}-{}-4{}-8{}-{}",
-                        &h[0..8],
-                        &h[8..12],
-                        &h[13..16],
-                        &h[17..20],
-                        &h[20..32]
-                    )
-                })
-                .map_err(|_| VaultError::Internal("random"))?;
-            let _ = self.settings.set(s.clone());
-        }
+        let device_id = {
+            // one read-modify-write at a time: a stale copy must not undo a change of the approval mode
+            let _txn = self.settings.txn();
+            let mut s = self.settings.get();
+            if s.device_id.is_empty() {
+                s.device_id = crate::fsutil::random_hex(16)
+                    .map(|h| {
+                        format!(
+                            "{}-{}-4{}-8{}-{}",
+                            &h[0..8],
+                            &h[8..12],
+                            &h[13..16],
+                            &h[17..20],
+                            &h[20..32]
+                        )
+                    })
+                    .map_err(|_| VaultError::Internal("random"))?;
+                let _ = self.settings.set(s.clone());
+            }
+            s.device_id
+        };
         let mut cfg = Config::new(server.trim());
         cfg.timeout = Duration::from_secs(30);
-        cfg.device_id = Some(s.device_id);
+        cfg.device_id = Some(device_id);
         cfg.device_name = "vaultwarden-mcp-broker".into();
         // a server that announces a cheap key derivation is refused unless the administrator allows it
         cfg.allow_weak_kdf = self.policy.allow_weak_kdf;
@@ -474,9 +479,9 @@ impl Vault {
         if !self.policy.allows(req.retention_days) {
             return Err(VaultError::Invalid(Invalid {
                 field: "retention_days",
-                message: format!(
-                    "Срок хранения не больше {} дн. (ограничение администратора)",
-                    self.policy.max_retention_days
+                message: i18n::t!(
+                    "daemon.vault.retentionMax",
+                    count = self.policy.max_retention_days
                 ),
             }));
         }
@@ -562,7 +567,7 @@ impl Vault {
         if !offered {
             return Err(VaultError::Invalid(Invalid {
                 field: "twofactor",
-                message: "Этот способ подтверждения для учётной записи не включён".into(),
+                message: i18n::t!("daemon.vault.twofactorNotEnabled"),
             }));
         }
         p.challenge = None;
@@ -662,7 +667,7 @@ impl Vault {
         expires_at: Option<SystemTime>,
         days: u32,
         event: &str,
-    ) -> Option<&'static str> {
+    ) -> Option<String> {
         let now = self.clock.now();
         let mut warning = None;
         let mut stored_expiry = expires_at;
@@ -673,9 +678,7 @@ impl Vault {
                     .map_err(|_| ())
             });
             if saved.is_err() {
-                warning = Some(
-                    "Не удалось сохранить вход на диск: хранилище разблокировано до остановки брокера",
-                );
+                warning = Some(i18n::t!("daemon.vault.saveSignInFailed"));
                 stored_expiry = None;
                 self.store.wipe();
                 self.vault_event("save_failed");
@@ -703,6 +706,7 @@ impl Vault {
         {
             o.lock();
         }
+        let _txn = self.settings.txn();
         let mut s = self.settings.get();
         if s.server != server || s.email != email {
             s.server = server.to_string();
@@ -731,9 +735,9 @@ impl Vault {
         {
             return Err(VaultError::Invalid(Invalid {
                 field: "days",
-                message: format!(
-                    "Срок передачи: от 1 до {} дн. (ограничение администратора)",
-                    self.policy.max_retention_days
+                message: i18n::t!(
+                    "daemon.vault.transferDaysRange",
+                    count = self.policy.max_retention_days
                 ),
             }));
         }
@@ -797,14 +801,12 @@ impl Vault {
             })
         };
         if blob.len() > MAX_TRANSFER {
-            return Err(bad("Переданный вход слишком велик"));
+            return Err(bad(&i18n::t!("daemon.vault.transferTooLarge")));
         }
-        let t: TransferBlob =
-            serde_json::from_slice(blob).map_err(|_| bad("Переданный вход не распознан"))?;
+        let t: TransferBlob = serde_json::from_slice(blob)
+            .map_err(|_| bad(&i18n::t!("daemon.vault.transferUnrecognized")))?;
         if t.kind != TRANSFER_KIND || t.v != TRANSFER_VERSION {
-            return Err(bad(
-                "Версия или формат переданного входа не поддерживается: обновите брокер на обеих машинах",
-            ));
+            return Err(bad(&i18n::t!("daemon.vault.transferUnsupported")));
         }
         if let Err(message) = check_server(&t.server) {
             return Err(VaultError::Invalid(Invalid {
@@ -823,9 +825,9 @@ impl Vault {
         {
             return Err(VaultError::Invalid(Invalid {
                 field: "days",
-                message: format!(
-                    "Срок хранения: от 1 до {} дн. (ограничение администратора)",
-                    self.policy.max_retention_days
+                message: i18n::t!(
+                    "daemon.vault.transferRetentionRange",
+                    count = self.policy.max_retention_days
                 ),
             }));
         }
@@ -836,23 +838,22 @@ impl Vault {
         if !saved.server.is_empty() && norm(&saved.server) != norm(&t.server) {
             return Err(VaultError::Invalid(Invalid {
                 field: "server",
-                message: format!(
-                    "Здесь сохранён другой сервер: «{}», а передан «{}». Смените адрес командой `vaultwarden-mcp-broker settings set server …` при заблокированном хранилище",
-                    saved.server, t.server
+                message: i18n::t!(
+                    "daemon.vault.transferOtherServer",
+                    saved = saved.server,
+                    given = t.server
                 ),
             }));
         }
         if !saved.email.is_empty() && !saved.email.eq_ignore_ascii_case(t.email.trim()) {
             return Err(VaultError::Invalid(Invalid {
                 field: "email",
-                message: "Здесь сохранена другая почта: смените её командой `vaultwarden-mcp-broker settings set email …` при заблокированном хранилище".into(),
+                message: i18n::t!("daemon.vault.transferOtherEmail"),
             }));
         }
         let now = self.clock.now();
         if t.unlocked_at > unix_secs(now) + 300 {
-            return Err(bad(
-                "Время ввода пароля в переданном входе лежит в будущем: проверьте часы на машинах",
-            ));
+            return Err(bad(&i18n::t!("daemon.vault.transferFuture")));
         }
         let unlocked_at = from_unix_secs(t.unlocked_at);
         let ceiling =
@@ -867,12 +868,12 @@ impl Vault {
         }
         let end = end.map(|e| e.min(ceiling));
         if end.is_some_and(|e| e <= now) {
-            return Err(bad("Срок переданного входа уже вышел"));
+            return Err(bad(&i18n::t!("daemon.vault.transferExpired")));
         }
         let session = Zeroizing::new(
             STANDARD
                 .decode(t.session_b64.as_bytes())
-                .map_err(|_| bad("Переданный вход не распознан"))?,
+                .map_err(|_| bad(&i18n::t!("daemon.vault.transferUnrecognized")))?,
         );
         let client = self.new_client(&t.server)?;
         let r = client.unlock_from_session(&session).await;
@@ -1028,7 +1029,7 @@ impl Vault {
         if !self.policy.allows(days) {
             return Err(VaultError::Invalid(Invalid {
                 field: "days",
-                message: "Такого срока хранения нет".into(),
+                message: i18n::t!("daemon.vault.retentionUnknown"),
             }));
         }
         let now = self.clock.now();
@@ -1053,14 +1054,13 @@ impl Vault {
             None => {
                 return Err(VaultError::Invalid(Invalid {
                     field: "days",
-                    message: "Ключ хранится только в памяти: срок нельзя продлить без ввода пароля"
-                        .into(),
+                    message: i18n::t!("daemon.vault.retentionMemoryOnly"),
                 }));
             }
             Some(old) if new_exp >= old => {
                 return Err(VaultError::Invalid(Invalid {
                     field: "days",
-                    message: "Срок можно только сократить; чтобы продлить, разблокируйте хранилище заново".into(),
+                    message: i18n::t!("daemon.vault.retentionShortenOnly"),
                 }));
             }
             Some(_) => {}
