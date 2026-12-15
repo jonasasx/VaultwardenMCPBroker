@@ -165,6 +165,7 @@ impl Engine {
         if url.is_empty() {
             return Err(fail!("engine.http.urlRequired"));
         }
+        let dest_item = arg_str(&a, "destination_item")?.trim().to_string();
         let auth_end = url_authority_end(&url);
         if parse_placeholders(&url).iter().any(|p| p.start < auth_end) {
             return Err(fail!("engine.http.placeholderInHost"));
@@ -198,6 +199,12 @@ impl Engine {
         }
         if u.scheme() != "http" && u.scheme() != "https" {
             return Err(fail!("engine.http.schemeOnly"));
+        }
+        if !dest_item.is_empty() {
+            // the address the policy sees is the one that will be called, not the one typed before substitution
+            l.set_context(ACTION_HTTP, &host_port(&u), "");
+            l.set_scheme(u.scheme());
+            l.resolve_destination(&dest_item).await?;
         }
 
         if let Some(q) = arg_obj(&a, "query")?.filter(|q| !q.is_empty()) {
@@ -306,17 +313,18 @@ impl Engine {
             Ok(d) => d,
             Err(err) => {
                 if let ToolErr::Denied(reason) = &err {
-                    self.audit(Event {
+                    let mut ev = Event {
                         tool: ACTION_HTTP.into(),
                         method: method.clone(),
                         host: start_host.clone(),
                         path: path_tpl.clone(),
-                        placeholders: l.used(),
                         status: "denied".into(),
                         decision: "deny".into(),
                         error: format!("denied {reason}"),
                         ..Event::default()
-                    });
+                    };
+                    l.tag(&mut ev);
+                    self.audit(ev);
                 }
                 return Err(err);
             }
@@ -376,6 +384,12 @@ impl Engine {
                 notes.push(i18n::t!("engine.http.redirectBadAddress"));
                 break resp;
             }
+            if l.has_destination() && !l.destination_admits(next.scheme(), &host_port(&next)) {
+                // the URIs of the `destination_item` record are the only authority: a header the agent typed
+                // by hand (a token it got from the server) is not tracked, so it is never sent anywhere else
+                notes.push(i18n::t!("engine.http.redirectNotAdmitted"));
+                break resp;
+            }
             chain.push(format!("{status} {}{}", origin_of(&next), next.path()));
             let cross = origin_of(&next) != origin_of(&cur);
             if matches!(status, 301..=303) && m != "GET" && m != "HEAD" {
@@ -388,6 +402,10 @@ impl Engine {
                 if b.is_some() && body_secret {
                     notes.push(i18n::t!("engine.http.redirectSecretBody"));
                     break resp;
+                }
+                if l.has_destination() {
+                    // headers typed by hand (a token the server gave) are not tracked as secrets: none goes on
+                    h.clear();
                 }
                 notes.push(i18n::t!("engine.http.redirectCrossOrigin"));
             }
@@ -481,17 +499,18 @@ impl Engine {
             truncated,
             body_omitted: omitted,
         };
-        self.audit(Event {
+        let mut ev = Event {
             tool: ACTION_HTTP.into(),
             method: method.clone(),
             host: start_host,
             path: path_tpl.clone(),
-            placeholders: l.used(),
             decision,
             status: "ok".into(),
             http_status: status.as_u16(),
             ..Event::default()
-        });
+        };
+        l.tag(&mut ev);
+        self.audit(ev);
         Ok(format!(
             "{}\n--- body ---\n{}",
             marshal_indent(&meta),
@@ -522,12 +541,11 @@ impl Engine {
                     NetError::Blocked => ("denied destination", "engine.http.destinationClosed"),
                     NetError::NoHost => ("request failed", "engine.http.failedDns"),
                 };
-                self.audit(Event {
+                let mut ev = Event {
                     tool: ACTION_HTTP.into(),
                     method: method.into(),
                     host: start_host.into(),
                     path: path.into(),
-                    placeholders: l.used(),
                     status: if e == NetError::Blocked {
                         "denied"
                     } else {
@@ -537,7 +555,9 @@ impl Engine {
                     decision: if e == NetError::Blocked { "deny" } else { "" }.into(),
                     error: error.into(),
                     ..Event::default()
-                });
+                };
+                l.tag(&mut ev);
+                self.audit(ev);
                 return Err(fail!(key));
             }
             Err(_) => return Err(fail!("engine.http.resolveTimeout")),

@@ -162,6 +162,8 @@ export interface AuditEvent {
   host?: string;
   path?: string;
   placeholders?: string[];
+  /** http_request: the item whose address admitted the call; no value of it was substituted. */
+  destination_item?: string;
   decision?: string;
   status?: string;
   http_status?: number;

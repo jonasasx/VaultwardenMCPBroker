@@ -11,7 +11,7 @@ use zeroize::Zeroizing;
 pub struct Request {
     /// Echoed in the answer.
     pub id: u64,
-    /// `hello`, `resolve`, `approve`, `audit`, `status`, `lock`, `open_window` (and `login_token` in a dev build).
+    /// `hello`, `resolve`, `destination`, `approve`, `audit`, `status`, `lock`, `open_window` (and `login_token` in a dev build).
     pub method: String,
     /// Method parameters.
     #[serde(default)]
@@ -282,6 +282,33 @@ pub struct ResolveParams {
     pub scope_name: String,
     /// What the call does.
     pub details: WireDetails,
+}
+
+/// Parameters of `destination` (the URIs of a record for `http_request` with `destination_item`).
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DestinationParams {
+    /// Agent name.
+    pub client: String,
+    /// Record name.
+    pub item: String,
+    /// Call id.
+    pub call_id: u64,
+    /// Request host.
+    pub host: String,
+    /// What the call does.
+    pub details: WireDetails,
+}
+
+/// Result of `destination`.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct DestinationResult {
+    /// URIs of the record.
+    pub uris: Vec<String>,
+    /// What admitted the address.
+    pub note: String,
+    /// Settings now.
+    pub settings: WireSettings,
 }
 
 /// Result of `resolve`. The value is base64; the frame buffer is wiped by the reader.

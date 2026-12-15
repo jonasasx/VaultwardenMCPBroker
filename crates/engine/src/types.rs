@@ -252,6 +252,23 @@ pub trait Resolver: Send + Sync {
     async fn resolve_in(&self, r: &Ref, _ctx: &CallContext) -> Result<Secret, SecretError> {
         self.resolve(r).await
     }
+
+    /// The URIs of a record, for `http_request` with `destination_item`: no value of the record leaves the
+    /// source, only the addresses that name where the call may go. A source that enforces policy itself (the
+    /// daemon) applies to this request the rules of a placeholder of that record at the same address: the
+    /// address must be one the URIs admit, and the question, if the policy asks one, is the same. The default
+    /// refuses, so a source that does not know the call never opens a destination.
+    ///
+    /// # Errors
+    /// Every [`ErrorKind`] a placeholder of the record can give; [`ErrorKind::HostDenied`] when no URI admits the
+    /// request address.
+    async fn destination_uris(
+        &self,
+        _item: &str,
+        _ctx: &CallContext,
+    ) -> Result<Vec<String>, SecretError> {
+        Err(SecretError(ErrorKind::Unavailable))
+    }
 }
 
 /// The user's answer to an approval request.
@@ -403,6 +420,10 @@ pub struct Event {
     /// `record:field` names as the agent wrote them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub placeholders: Vec<String>,
+    /// `http_request`: the record named by `destination_item`, whose URIs admitted the address of the call (no
+    /// value of it was substituted).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub destination_item: String,
     /// `uri_match`, `allow_once`, `allow_always_stored`, `ask_off`, `deny`, `no_secrets`.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub decision: String,

@@ -177,6 +177,11 @@ describe('log', () => {
     expect(JSON.stringify(v)).not.toContain('ENOENT');
     expect(v.result).toBe('Error');
   });
+  it('a call that names an item only for its address shows the item without a field', () => {
+    const v = describeEvent({ t: '2026-12-12T09:00:00Z', tool: 'http_request', client: 'codex', method: 'GET', host: 'metabase.corp.example', path: '/api/card/254', destination_item: 'Metabase (prod)', decision: 'uri_match', status: 'ok' });
+    expect(v.record).toBe('Metabase (prod)');
+    expect(v.haystack).toContain('metabase (prod)');
+  });
   it('an item with a colon in its name', () => {
     expect(describeEvent({ t: '2026-12-12T09:00:00Z', tool: 'exec', client: 'codex', placeholders: ['a:b:token'] }).record).toBe('a:b (field "token")');
   });

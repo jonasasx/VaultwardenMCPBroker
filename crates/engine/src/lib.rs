@@ -20,6 +20,8 @@ pub mod types;
 pub mod wrap;
 pub mod writefile;
 
+#[cfg(test)]
+mod destination_tests;
 mod engine;
 mod exec;
 mod http;

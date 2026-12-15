@@ -25,8 +25,8 @@ use zeroize::Zeroizing;
 use crate::gate::scope_of;
 use crate::ipc::{self, IoStream, PROTOCOL_VERSION, read_frame, write_frame};
 use crate::proto::{
-    ApproveParams, ApproveResult, HelloParams, HelloResult, ResolveParams, ResolveResult,
-    StatusResult, WireSettings,
+    ApproveParams, ApproveResult, DestinationParams, DestinationResult, HelloParams, HelloResult,
+    ResolveParams, ResolveResult, StatusResult, WireSettings,
 };
 
 /// How long a call may take: the approval wait plus a margin.
@@ -538,6 +538,48 @@ impl Resolver for DaemonResolver {
             value: SecretBytes::new(bytes),
             uris: res.uris,
         })
+    }
+
+    async fn destination_uris(
+        &self,
+        item: &str,
+        ctx: &CallContext,
+    ) -> Result<Vec<String>, SecretError> {
+        self.destination(item, ctx).await
+    }
+}
+
+impl DaemonResolver {
+    /// `destination`: the URIs of a record for `http_request` with `destination_item`, no value.
+    async fn destination(&self, item: &str, ctx: &CallContext) -> Result<Vec<String>, SecretError> {
+        let c = &self.0;
+        let params = serde_json::to_value(DestinationParams {
+            client: ctx.client.clone(),
+            item: item.to_string(),
+            call_id: ctx.call_id,
+            host: ctx.host.clone(),
+            details: (&ctx.details).into(),
+        })
+        .map_err(|_| SecretError(ErrorKind::Unavailable))?;
+        let res: DestinationResult = c.call("destination", params).await.map_err(|e| {
+            if matches!(e, CallError::NoDaemon) {
+                eprintln!(
+                    "{}",
+                    i18n::t!(
+                        "daemon.client.noDaemon",
+                        seconds = c.cfg.start_wait.as_secs()
+                    )
+                );
+            }
+            SecretError(e.kind())
+        })?;
+        c.set_settings(res.settings);
+        // the answer to a question the daemon asked is remembered like the one to a value: the engine asks the
+        // approval window again after the fact and this answers it
+        let scope = scope_of(&ctx.action, &ctx.host, &ctx.scope_name);
+        c.grants
+            .record(DaemonClient::key(&ctx.client, item, &scope), &res.note);
+        Ok(res.uris)
     }
 }
 

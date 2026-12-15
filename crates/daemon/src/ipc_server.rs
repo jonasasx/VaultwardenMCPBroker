@@ -16,11 +16,11 @@ use zeroize::Zeroizing;
 use crate::agent::detect_agent;
 use crate::app::{App, ClientInfo};
 use crate::clock::rfc3339;
-use crate::gate::{ApproveReq, ConnCtx, GateError, ResolveReq};
+use crate::gate::{ApproveReq, ConnCtx, DestinationReq, GateError, ResolveReq};
 use crate::ipc::{IoStream, Listener, PROTOCOL_VERSION, PeerInfo, read_frame, write_frame};
 use crate::proto::{
-    ApproveParams, ApproveResult, HelloParams, HelloResult, Request, ResolveParams, StatusResult,
-    WireSettings, code, message,
+    ApproveParams, ApproveResult, DestinationParams, DestinationResult, HelloParams, HelloResult,
+    Request, ResolveParams, StatusResult, WireSettings, code, message,
 };
 use crate::sys;
 use crate::sys::ProcInfo;
@@ -225,6 +225,7 @@ async fn dispatch(
     let r: Result<Zeroizing<Vec<u8>>, IpcError> = match req.method.as_str() {
         "hello" => hello(app, st, peer, conn_id, &req.params),
         "resolve" => resolve(app, st, &req.params).await,
+        "destination" => destination(app, st, &req.params).await,
         "approve" => approve(app, st, &req.params).await,
         "audit" => audit(app, st, &req.params),
         "status" => status(app),
@@ -456,6 +457,45 @@ async fn resolve(
     out.extend_from_slice(&serde_json::to_vec(&s).unwrap_or_default());
     out.push(b'}');
     Ok(out)
+}
+
+async fn destination(
+    app: &Arc<App>,
+    st: &ConnState,
+    params: &Value,
+) -> Result<Zeroizing<Vec<u8>>, IpcError> {
+    let p: DestinationParams = serde_json::from_value(params.clone()).map_err(|_| IpcError {
+        code: code::BAD_REQUEST,
+    })?;
+    let Some(ctx) = st.ctx.as_ref() else {
+        return Err(IpcError {
+            code: code::HELLO_REQUIRED,
+        });
+    };
+    if p.item.is_empty() {
+        return Err(IpcError {
+            code: code::BAD_REQUEST,
+        });
+    }
+    let ok = app
+        .gate
+        .destination(
+            ctx,
+            &DestinationReq {
+                client: p.client,
+                item: p.item,
+                call_id: p.call_id,
+                host: p.host,
+                details: p.details,
+            },
+        )
+        .await
+        .map_err(|e| IpcError { code: gate_code(e) })?;
+    to_bytes(&DestinationResult {
+        uris: ok.uris,
+        note: ok.note.to_string(),
+        settings: wire_settings(app),
+    })
 }
 
 async fn approve(

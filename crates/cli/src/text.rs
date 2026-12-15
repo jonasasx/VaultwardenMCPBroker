@@ -542,6 +542,13 @@ pub fn event_line(e: &Value) -> String {
     let mut line = format!("{when}  {who}  {what}");
     if !placeholders.is_empty() {
         line.push_str(&format!("  [{}]", placeholders.join(", ")));
+    } else if let Some(item) = e
+        .get("destination_item")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    {
+        // an address admitted by an item, no value of it used
+        line.push_str(&format!("  [{item}]"));
     }
     if !decision.is_empty() && tool != "approval" {
         line.push_str(&format!(
@@ -574,6 +581,20 @@ mod tests {
                 assert!(l.chars().count() <= w, "{w}: {l:?}");
             }
         }
+    }
+
+    #[test]
+    fn an_event_that_names_an_item_only_for_its_address_shows_the_item() {
+        let e = serde_json::json!({"t": "2026-12-19T18:10:00Z", "tool": "http_request", "client": "agent",
+            "host": "metabase.corp.example", "destination_item": "Metabase (prod)", "status": "ok"});
+        assert!(
+            event_line(&e).contains("[Metabase (prod)]"),
+            "{}",
+            event_line(&e)
+        );
+        let used = serde_json::json!({"t": "2026-12-19T18:10:00Z", "tool": "http_request", "client": "agent",
+            "placeholders": ["Metabase (prod):password"], "destination_item": "Other", "status": "ok"});
+        assert!(!event_line(&used).contains("Other"));
     }
 
     #[test]

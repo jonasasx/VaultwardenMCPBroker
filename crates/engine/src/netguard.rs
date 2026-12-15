@@ -230,12 +230,27 @@ pub async fn resolve_checked(u: &Url, allow_private: bool) -> Result<Vec<SocketA
     let addrs: Vec<SocketAddr> = match u.host() {
         Some(url::Host::Ipv4(a)) => vec![SocketAddr::new(IpAddr::V4(a), port)],
         Some(url::Host::Ipv6(a)) => vec![SocketAddr::new(IpAddr::V6(a), port)],
-        Some(url::Host::Domain(d)) => tokio::net::lookup_host((d, port))
-            .await
-            .map_err(|_| NetError::NoHost)?
-            .collect(),
+        Some(url::Host::Domain(d)) => {
+            #[cfg(test)]
+            if let Some(ips) = scripted_dns::answer(d) {
+                return filter_addrs(
+                    ips.into_iter()
+                        .map(|ip| SocketAddr::new(ip, port))
+                        .collect(),
+                    allow_private,
+                );
+            }
+            tokio::net::lookup_host((d, port))
+                .await
+                .map_err(|_| NetError::NoHost)?
+                .collect()
+        }
         None => return Err(NetError::NoHost),
     };
+    filter_addrs(addrs, allow_private)
+}
+
+fn filter_addrs(addrs: Vec<SocketAddr>, allow_private: bool) -> Result<Vec<SocketAddr>, NetError> {
     if addrs.is_empty() {
         return Err(NetError::NoHost);
     }
@@ -247,6 +262,51 @@ pub async fn resolve_checked(u: &Url, allow_private: bool) -> Result<Vec<SocketA
         Err(NetError::Blocked)
     } else {
         Ok(ok)
+    }
+}
+
+/// Answers of a name server that the tests of the engine script: each lookup of a name takes the next answer, so a
+/// test can make a name resolve to one address when it is checked and to another when it is used (DNS rebinding).
+#[cfg(test)]
+pub(crate) mod scripted_dns {
+    use std::collections::HashMap;
+    use std::net::IpAddr;
+    use std::sync::{Mutex, PoisonError};
+
+    #[derive(Default)]
+    struct Script {
+        answers: Vec<Vec<IpAddr>>,
+        lookups: usize,
+    }
+
+    static SCRIPTS: Mutex<Option<HashMap<String, Script>>> = Mutex::new(None);
+
+    /// The next answers for `name`; the last one repeats.
+    pub(crate) fn script(name: &str, answers: Vec<Vec<IpAddr>>) {
+        let mut g = SCRIPTS.lock().unwrap_or_else(PoisonError::into_inner);
+        g.get_or_insert_with(HashMap::new).insert(
+            name.to_string(),
+            Script {
+                answers,
+                lookups: 0,
+            },
+        );
+    }
+
+    /// How many times the name was looked up.
+    pub(crate) fn lookups(name: &str) -> usize {
+        let g = SCRIPTS.lock().unwrap_or_else(PoisonError::into_inner);
+        g.as_ref()
+            .and_then(|m| m.get(name))
+            .map_or(0, |s| s.lookups)
+    }
+
+    pub(super) fn answer(name: &str) -> Option<Vec<IpAddr>> {
+        let mut g = SCRIPTS.lock().unwrap_or_else(PoisonError::into_inner);
+        let s = g.as_mut()?.get_mut(name)?;
+        let i = s.lookups.min(s.answers.len().saturating_sub(1));
+        s.lookups += 1;
+        s.answers.get(i).cloned()
     }
 }
 

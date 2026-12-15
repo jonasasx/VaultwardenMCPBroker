@@ -67,6 +67,29 @@ pub struct ResolveReq {
     pub details: WireDetails,
 }
 
+/// A request for the URIs of a record (`http_request` with `destination_item`): no value is asked for.
+#[derive(Clone, Debug, Default)]
+pub struct DestinationReq {
+    /// Agent name the client reports (may be empty).
+    pub client: String,
+    /// Record name.
+    pub item: String,
+    /// Call id of the engine.
+    pub call_id: u64,
+    /// Request host.
+    pub host: String,
+    /// What the call does (the scheme goes into the host binding).
+    pub details: WireDetails,
+}
+
+/// The URIs of a record that admit the address of a call.
+pub struct DestinationOk {
+    /// URIs of the record.
+    pub uris: Vec<String>,
+    /// What admitted the address: `uri_match`, `allow_always_stored`, `allow_once`, `allow_always`.
+    pub note: &'static str,
+}
+
 /// A released value.
 pub struct ResolveOk {
     /// The value.
@@ -295,7 +318,9 @@ impl Gate {
         }
         // "always" exists for an HTTP request to a host only; a stored decision for exec, write_file or a
         // wrapped MCP tool (left by an older version) is not honoured
-        let may_remember = always_allowed(action);
+        // a question with no field is a `destination_item` call (an address, no value): it is never remembered, so
+        // an "always" answered for it cannot release a value of the same item to the same host
+        let may_remember = always_allowed(action) && !fields.is_empty();
         let stored = || {
             may_remember && self.decisions.get(client, item, scope) == Some(Decision::AllowAlways)
         };
@@ -436,6 +461,83 @@ impl Gate {
         }
         Ok(ResolveOk {
             secret,
+            uris: item.uris,
+            note,
+        })
+    }
+
+    /// The URIs of a record for a call that names it by `destination_item`, or refuses. The policy is that of a
+    /// placeholder of the record at the same address: the record must have URIs and one must admit the address
+    /// (a refusal without a question, whatever the binding setting: the URIs are all this call takes from the
+    /// record); then, with the binding on or in unattended mode, nothing more is asked; with the binding off the
+    /// user is asked on the first use, as for a value. No value of the record is read.
+    ///
+    /// # Errors
+    /// See [`GateError`].
+    pub async fn destination(
+        &self,
+        conn: &ConnCtx,
+        r: &DestinationReq,
+    ) -> Result<DestinationOk, GateError> {
+        self.require_unlocked()?;
+        self.vault.touch();
+        let item = self
+            .vault
+            .find_item(&r.item)
+            .await
+            .map_err(|e| GateError::from(&e))?;
+        // a record without URIs has nothing to bind the address to: the engine refuses with its own text
+        if item.uris.iter().all(|u| u.trim().is_empty()) {
+            return Ok(DestinationOk {
+                uris: item.uris,
+                note: "no_uri",
+            });
+        }
+        let client = if r.client.is_empty() {
+            conn.agent.as_deref().unwrap_or("unknown")
+        } else {
+            r.client.as_str()
+        };
+        let scheme = details_scheme(&r.details);
+        if !uri_binding_matches(&item.uris, scheme, &r.host) {
+            self.audit.daemon_event(
+                "approval",
+                &[
+                    ("client", json!(client)),
+                    ("agent", json!(conn.agent)),
+                    ("action", json!(ACTION_HTTP)),
+                    ("host", json!(r.host)),
+                    ("placeholders", json!([])),
+                    ("destination_item", json!(r.item)),
+                    ("decision", json!("deny")),
+                    ("status", json!("denied")),
+                    ("error", json!("denied host")),
+                ],
+            );
+            return Err(GateError::HostDenied);
+        }
+        let note = if self.settings.get().bind_host || self.allow_all.is_on() {
+            "uri_match"
+        } else {
+            let scope = scope_of(ACTION_HTTP, &r.host, "");
+            self.admit(
+                conn,
+                Question {
+                    client,
+                    call: Some(r.call_id),
+                    item: &r.item,
+                    fields: &[],
+                    host: &r.host,
+                    action: ACTION_HTTP,
+                    scope: &scope,
+                    details: &r.details,
+                    host_mismatch: false,
+                    record_hosts: &uri_hosts(&item.uris),
+                },
+            )
+            .await?
+        };
+        Ok(DestinationOk {
             uris: item.uris,
             note,
         })

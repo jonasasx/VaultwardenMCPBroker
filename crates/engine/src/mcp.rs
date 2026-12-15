@@ -35,6 +35,7 @@ pub fn tools() -> serde_json::Value {
                 "body": {"type": "string", "description": i18n::t!("engine.mcp.httpRequest.body")},
                 "json": {"type": "object", "description": i18n::t!("engine.mcp.httpRequest.json")},
                 "basic_auth": {"type": "object", "required": ["username", "password"], "properties": {"username": s, "password": s}},
+                "destination_item": {"type": "string", "description": i18n::t!("engine.mcp.httpRequest.destinationItem")},
                 "timeout_ms": {"type": "integer", "description": i18n::t!("engine.mcp.httpRequest.timeoutMs")},
                 "max_bytes": {"type": "integer", "description": i18n::t!("engine.mcp.httpRequest.maxBytes")}
             }}
@@ -286,6 +287,48 @@ mod tests {
     fn tools_list_size() {
         let t = tools();
         assert_eq!(t.as_array().unwrap().len(), 3);
+        assert!(t.to_string().len() <= 6000);
+    }
+
+    #[test]
+    fn destination_item_is_in_the_schema_and_in_every_language() {
+        let t = tools();
+        let props = &t[0]["inputSchema"]["properties"];
+        assert_eq!(props["destination_item"]["type"], "string");
+        assert!(
+            !props["destination_item"]["description"]
+                .as_str()
+                .unwrap()
+                .is_empty()
+        );
+        // not a required argument, and only `http_request` has it
+        assert!(
+            !t[0]["inputSchema"]["required"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r == "destination_item")
+        );
+        assert!(!t[1]["inputSchema"]["properties"]["destination_item"].is_object());
+        assert!(!t[2]["inputSchema"]["properties"]["destination_item"].is_object());
+        // the text of every language names the parameter, keeps its placeholder literal and is not left in English
+        let en_param = i18n::tl!(i18n::Lang::En, "engine.mcp.httpRequest.destinationItem");
+        for lang in i18n::Lang::ALL {
+            let desc = i18n::tl!(lang, "engine.mcp.httpRequest.description");
+            assert!(desc.contains("destination_item"), "{}: {desc}", lang.id());
+            let param = i18n::tl!(lang, "engine.mcp.httpRequest.destinationItem");
+            assert!(!param.is_empty(), "{}", lang.id());
+            if lang != i18n::Lang::En {
+                assert_ne!(param, en_param, "{} is not translated", lang.id());
+            }
+            for key in [
+                "engine.http.destinationNoUri",
+                "engine.http.redirectNotAdmitted",
+            ] {
+                let m = i18n::tl!(lang, key);
+                assert!(m.contains("destination_item"), "{} {key}: {m}", lang.id());
+            }
+        }
         assert!(t.to_string().len() <= 6000);
     }
 

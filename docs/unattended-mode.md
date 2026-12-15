@@ -16,6 +16,7 @@ An optional end (`allow_all_until`) makes the mode temporary: 1 hour, 24 hours o
 | Vault locked | kept: refused (`locked`) |
 | Item or field not found, name ambiguous | kept: refused |
 | Host binding of an item that has URIs | kept as a hard check: a request to a host that no URI admits is refused (`host_denied`), without a question. This holds even when the person turned `bind_host` off: nobody is there to look at the host |
+| `destination_item` (an address admitted by the URIs of an item, no value substituted) | the same rule as for a value: no question, and an address that no URI admits is refused whatever `bind_host` says. An item with no URIs is refused (there is nothing to bind to; a value of such an item would be released) |
 | Item with no URIs | nothing to bind to: the value goes to any host the agent names. This is the accepted limit of the mode |
 | Output scrubbing | kept, always on |
 | Private ranges, cloud metadata, redirects, `write_file` deny lists | kept (they are in the engine, not in the question) |

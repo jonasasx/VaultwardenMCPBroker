@@ -233,7 +233,9 @@ function vaultAction(note: string | undefined): string {
 export function describeEvent(e: AuditEvent): EventView {
   const system = ['vault', 'daemon', 'settings', 'ipc', 'verify', 'policy'].includes(e.tool);
   const agent = system ? t('format.broker') : agentName(e.client && e.client !== 'unknown' ? e.client : e.agent);
-  const record = (e.placeholders ?? []).map(placeholderLabel).join(', ');
+  const used = (e.placeholders ?? []).map(placeholderLabel);
+  // a call that names an item only for its address (`destination_item`) uses no value: the item, no field
+  const record = (used.length > 0 ? used : e.destination_item ? [e.destination_item] : []).join(', ');
   let address = '';
   if (e.host) address = `${e.host}${e.path ?? ''}`;
   else if (e.tool === 'approval' && e.note) address = scopeLabel(e.note);
@@ -301,7 +303,7 @@ export function lastUsed(d: StoredDecision, events: AuditEvent[]): string | null
   let best: string | null = null;
   for (const e of events) {
     if (e.decision !== 'allow_always_stored' || e.client !== d.client) continue;
-    if (!(e.placeholders ?? []).some((p) => p === d.item || p.startsWith(`${d.item}:`))) continue;
+    if (e.destination_item !== d.item && !(e.placeholders ?? []).some((p) => p === d.item || p.startsWith(`${d.item}:`))) continue;
     const sameScope = d.scope.startsWith('http:') ? e.tool === 'http_request' && `http:${(e.host ?? '').toLowerCase()}` === d.scope : d.scope.startsWith('mcp:') ? e.tool === d.scope.slice(4) : e.tool === d.scope;
     if (!sameScope) continue;
     if (!best || Date.parse(e.t) > Date.parse(best)) best = e.t;

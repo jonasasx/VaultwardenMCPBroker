@@ -10,8 +10,8 @@ use std::sync::{Mutex, PoisonError};
 use async_trait::async_trait;
 
 use crate::types::{
-    ApprovalRequest, ApproveError, Approver, Auditor, Decision, DecisionStore, ErrorKind, Event,
-    Ref, Resolver, Secret, SecretBytes, SecretError,
+    ApprovalRequest, ApproveError, Approver, Auditor, CallContext, Decision, DecisionStore,
+    ErrorKind, Event, Ref, Resolver, Secret, SecretBytes, SecretError,
 };
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -131,6 +131,7 @@ pub struct FakeResolver {
     ambiguous: Mutex<HashSet<String>>,
     err: Mutex<Option<ErrorKind>>,
     calls: AtomicUsize,
+    dest_calls: AtomicUsize,
 }
 
 impl FakeResolver {
@@ -163,6 +164,14 @@ impl FakeResolver {
         self
     }
 
+    /// Replaces the URIs of a record on a resolver that is already in use.
+    pub fn set_uris(&self, item: &str, uris: &[&str]) {
+        lock(&self.uris).insert(
+            item.to_string(),
+            uris.iter().map(|s| (*s).to_string()).collect(),
+        );
+    }
+
     /// Drops all URIs.
     pub fn clear_uris(&self) {
         lock(&self.uris).clear();
@@ -182,6 +191,12 @@ impl FakeResolver {
     #[must_use]
     pub fn calls(&self) -> usize {
         self.calls.load(Ordering::SeqCst)
+    }
+
+    /// Number of requests for the URIs of a record (`destination_item`) so far; they never read a value.
+    #[must_use]
+    pub fn destination_calls(&self) -> usize {
+        self.dest_calls.load(Ordering::SeqCst)
     }
 }
 
@@ -212,6 +227,24 @@ impl Resolver for FakeResolver {
             }),
             _ => Err(SecretError(ErrorKind::NotFound)),
         }
+    }
+
+    async fn destination_uris(
+        &self,
+        item: &str,
+        _ctx: &CallContext,
+    ) -> Result<Vec<String>, SecretError> {
+        self.dest_calls.fetch_add(1, Ordering::SeqCst);
+        if let Some(k) = *lock(&self.err) {
+            return Err(SecretError(k));
+        }
+        if lock(&self.ambiguous).contains(item) {
+            return Err(SecretError(ErrorKind::Ambiguous));
+        }
+        if !lock(&self.items).contains_key(item) {
+            return Err(SecretError(ErrorKind::NotFound));
+        }
+        Ok(lock(&self.uris).get(item).cloned().unwrap_or_default())
     }
 }
 
@@ -345,5 +378,25 @@ impl Resolver for FileResolver {
             value: SecretBytes::from_slice(v.as_bytes()),
             uris,
         })
+    }
+
+    async fn destination_uris(
+        &self,
+        item: &str,
+        _ctx: &CallContext,
+    ) -> Result<Vec<String>, SecretError> {
+        let raw = tokio::fs::read(&self.path)
+            .await
+            .map_err(|_| SecretError(ErrorKind::Unavailable))?;
+        let table: HashMap<String, HashMap<String, serde_json::Value>> =
+            serde_json::from_slice(&raw).map_err(|_| SecretError(ErrorKind::BadResponse))?;
+        let rec = table.get(item).ok_or(SecretError(ErrorKind::NotFound))?;
+        let mut uris = Vec::new();
+        for key in ["_uris", "_hosts"] {
+            if let Some(arr) = rec.get(key).and_then(serde_json::Value::as_array) {
+                uris.extend(arr.iter().filter_map(|x| x.as_str().map(str::to_string)));
+            }
+        }
+        Ok(uris)
     }
 }

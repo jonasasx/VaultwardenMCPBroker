@@ -194,6 +194,7 @@ impl Engine {
             cache: HashMap::new(),
             order: Vec::new(),
             uris: HashMap::new(),
+            dest: Vec::new(),
             ctx: CallContext {
                 call_id: self.calls.fetch_add(1, Ordering::Relaxed) + 1,
                 client: self.client(),
@@ -413,6 +414,8 @@ pub(crate) struct Lease<'a> {
     cache: HashMap<Ref, Secret>,
     order: Vec<Ref>,
     uris: HashMap<String, Vec<String>>,
+    /// Records named by `destination_item`: their URIs admit the address of the call, no value was taken.
+    dest: Vec<String>,
     ctx: CallContext,
 }
 
@@ -422,6 +425,11 @@ impl Lease<'_> {
         self.ctx.action = action.to_string();
         self.ctx.host = host.to_string();
         self.ctx.scope_name = scope_name.to_string();
+    }
+
+    /// Sets the scheme of the request address (the host binding compares it).
+    pub(crate) fn set_scheme(&mut self, scheme: &str) {
+        self.ctx.details.scheme = scheme.to_string();
     }
 
     /// Tells the resolver and the approval card what the call does (call before the first resolve).
@@ -437,6 +445,64 @@ impl Lease<'_> {
             .any(|u| uri_names_endpoint(u, scheme, host))
     }
 
+    /// The record named by `destination_item` (empty when none).
+    pub(crate) fn destination_item(&self) -> String {
+        self.dest.first().cloned().unwrap_or_default()
+    }
+
+    /// The call names a record by `destination_item`.
+    pub(crate) fn has_destination(&self) -> bool {
+        !self.dest.is_empty()
+    }
+
+    /// Whether the URIs of the `destination_item` record admit this origin (`false` without such a record).
+    pub(crate) fn destination_admits(&self, scheme: &str, host: &str) -> bool {
+        self.dest.iter().any(|d| {
+            self.uris
+                .get(d)
+                .is_some_and(|u| uri_binding_matches(u, scheme, host))
+        })
+    }
+
+    /// Fills the fields of an audit record that tell how the address of the call was admitted.
+    pub(crate) fn tag(&self, ev: &mut Event) {
+        ev.placeholders = self.used();
+        if self.has_destination() {
+            ev.destination_item = self.destination_item();
+            if self.order.is_empty() {
+                ev.note = "destination_item, no secret substituted".to_string();
+            } else {
+                ev.note = "destination_item".to_string();
+            }
+        }
+    }
+
+    /// Asks the source for the URIs of `item` (no value): they become the authority for the address of this
+    /// call. Call after `set_context`.
+    pub(crate) async fn resolve_destination(&mut self, item: &str) -> Result<(), ToolErr> {
+        let r = Ref::new(item, "uri");
+        let err = |kind| ToolErr::Placeholder {
+            kind,
+            where_: "destination_item".to_string(),
+            reference: r.clone(),
+        };
+        let Some(res) = &self.e.resolver else {
+            return Err(err(ErrorKind::Unavailable));
+        };
+        let uris = res
+            .destination_uris(item, &self.ctx)
+            .await
+            .map_err(|e| err(e.0))?;
+        if uris.iter().all(|u| u.trim().is_empty()) {
+            return Err(fail!("engine.http.destinationNoUri"));
+        }
+        self.uris.entry(item.to_string()).or_default().extend(uris);
+        if !self.dest.iter().any(|d| d == item) {
+            self.dest.push(item.to_string());
+        }
+        Ok(())
+    }
+
     /// `record:field` of every value used, in order of first use.
     pub(crate) fn used(&self) -> Vec<String> {
         self.order.iter().map(ToString::to_string).collect()
@@ -447,6 +513,11 @@ impl Lease<'_> {
         for r in &self.order {
             if !out.contains(&r.item) {
                 out.push(r.item.clone());
+            }
+        }
+        for d in &self.dest {
+            if !out.contains(d) {
+                out.push(d.clone());
             }
         }
         out
@@ -606,7 +677,7 @@ impl Lease<'_> {
         } else {
             self.ctx.details.scheme.as_str()
         };
-        let may_remember = crate::types::always_allowed(action);
+        let always_ok = crate::types::always_allowed(action);
         let mut note = String::new();
         let mut set_note = |n: &str| {
             if note.is_empty() {
@@ -620,6 +691,18 @@ impl Lease<'_> {
                 _ => action.to_string(),
             };
             let uris = self.uris.get(&item).map_or(&[][..], Vec::as_slice);
+            // a record named by `destination_item` is the authority for the address and nothing else: the URIs
+            // must admit it whatever the binding setting says (there is no value to hold back and ask about, the
+            // address is all it gives); then the rules are those of a placeholder of the record
+            if action == ACTION_HTTP && self.dest.contains(&item) {
+                if !uri_binding_matches(uris, scheme, host) {
+                    return Err(ToolErr::Denied("host"));
+                }
+                if st.bind_host || st.allow_all {
+                    set_note("uri_match");
+                    continue;
+                }
+            }
             // unattended mode keeps the binding a hard check even when the person turned it off: nobody is there to
             // look at a host that the record does not list
             if action == ACTION_HTTP && (st.bind_host || st.allow_all) && !uris.is_empty() {
@@ -638,6 +721,8 @@ impl Lease<'_> {
                 continue;
             }
             let client = e.client();
+            // an item named only by `destination_item` is never remembered (see the gate)
+            let may_remember = always_ok && !self.fields_of(&item).is_empty();
             let stored = || {
                 may_remember
                     && e.decisions.get(&client, &item, &scope) == Some(Decision::AllowAlways)

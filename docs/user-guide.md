@@ -47,6 +47,17 @@ The window remembers its sign-in only in the open tab. After refreshing the page
 
 A secret is bound to the addresses stored in its vault item. Open the item in your vault, add the needed address to the "Website" (URI) field, and repeat the request.
 
+## Log in, then use the token on an internal host
+
+Many internal services (Metabase, Jira, GitLab, Grafana) answer a login with a session token that is not stored in the vault. The login uses the item's placeholders; the token is not a placeholder, so the next call has nothing that ties it to an address, and the broker refuses a local or private address that no item names (`the destination address is closed`).
+
+Name the item whose URI is the service address in the `destination_item` argument of `http_request`. Example with a Metabase item whose URI is `https://metabase.corp.example`:
+
+1. Login, with placeholders: `http_request` `POST https://metabase.corp.example/api/session` with the JSON `{"username": "{{vw:Metabase (prod):username}}", "password": "{{vw:Metabase (prod):password}}"}`. The answer holds the session token.
+2. The work, with the token and the item's name: `http_request` `GET https://metabase.corp.example/api/card/254`, header `X-Metabase-Session: <token>`, `destination_item: "Metabase (prod)"`.
+
+What the broker does with the second call: it asks the vault for the **addresses** of the item (no value is read or sent), checks that the address of the call (scheme, host and port) is one of them, and lifts the block on private addresses for exactly that host and port. Nothing else changes: the response is scrubbed of the values the session knows, a redirect to an address the item does not name is not followed, the cloud metadata addresses stay closed unless the item names them, and the activity log records the call with the item, the decision `uri_match` and the note that no secret was substituted. The questions are those of a placeholder of the item at that address (none by default). An item without a URI cannot be used this way: add the service address to its "Website" field. The argument exists in `http_request` only; `exec`, `write_file` and wrapped MCP tools do not take a destination from an item.
+
 ## What next
 
 - The broker starts together with Windows. When the retention period expires, the page asks for the vault password again. While the vault is locked, agents cannot use items; the top of the page shows "Vault locked".
