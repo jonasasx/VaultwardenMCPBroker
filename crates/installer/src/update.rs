@@ -229,7 +229,31 @@ impl From<Refuse> for UpdateError {
     }
 }
 
-fn http() -> Result<reqwest::Client, UpdateError> {
+/// The certificates the update client trusts: the roots of the operating system (a company CA of a proxy that
+/// inspects traffic included) and, next to them, the Mozilla list built into the program, for a machine whose
+/// store is empty (a minimal container).
+fn trusted_roots() -> Vec<reqwest::Certificate> {
+    let native = rustls_native_certs::load_native_certs().certs;
+    native
+        .iter()
+        .map(|c| c.as_ref())
+        .chain(
+            webpki_root_certs::TLS_SERVER_ROOT_CERTS
+                .iter()
+                .map(|c| c.as_ref()),
+        )
+        // the client refuses to start when one root is not usable as a trust anchor (an old algorithm in the store of
+        // the system), so each is tried first and the unusable ones are left out
+        .filter(|der| {
+            rustls::RootCertStore::empty()
+                .add(rustls::pki_types::CertificateDer::from(*der))
+                .is_ok()
+        })
+        .filter_map(|der| reqwest::Certificate::from_der(der).ok())
+        .collect()
+}
+
+fn build_client() -> Result<reqwest::Client, UpdateError> {
     let policy = reqwest::redirect::Policy::custom(|attempt| {
         let u = attempt.url();
         let loopback_http = cfg!(any(test, feature = "dev-env"))
@@ -243,12 +267,32 @@ fn http() -> Result<reqwest::Client, UpdateError> {
             attempt.error("redirect to a non-https address")
         }
     });
+    // `tls_certs_only` makes the client verify the chain itself (rustls, no revocation lookups). The default is the
+    // verifier of the operating system, which on Windows asks the CRL and OCSP servers of the certificate for every
+    // new host (github.com, then the download host it redirects to) and waits up to 10 s each when those servers
+    // answer slowly or not at all: a check took 12 s on a machine where the manifest itself loads in 0.7 s. What
+    // the program installs is protected by the signature of the manifest and the hash of the file, not by the
+    // connection (docs/releasing.md, "The client")
     reqwest::Client::builder()
         .redirect(policy)
+        .tls_certs_only(trusted_roots())
         .connect_timeout(Duration::from_secs(15))
         .user_agent(format!("vaultwarden-mcp-broker/{VERSION}"))
         .build()
         .map_err(|_| UpdateError::Transport(text::network()))
+}
+
+/// The client of the update: built once per process (the roots are read from the system once), so the checks of a
+/// long-running daemon share it, and its connections while they are open.
+async fn http() -> Result<reqwest::Client, UpdateError> {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    if let Some(c) = CLIENT.get() {
+        return Ok(c.clone());
+    }
+    let c = tokio::task::spawn_blocking(build_client)
+        .await
+        .map_err(|_| UpdateError::Transport(text::network()))??;
+    Ok(CLIENT.get_or_init(|| c).clone())
 }
 
 async fn get(
@@ -312,9 +356,14 @@ pub struct Checked {
 /// [`UpdateError`]: the network, a bad signature, an expired or malformed manifest, a version older than the
 /// installed one, no file for this system.
 pub async fn check(env: &Env, now: SystemTime) -> Result<Checked, UpdateError> {
-    let c = http()?;
-    let manifest = get_bytes(&c, &env.url, release::MAX_MANIFEST_BYTES).await?;
-    let sig = get_bytes(&c, &format!("{}.sig", env.url), 4096).await?;
+    let c = http().await?;
+    // both files at once: the first connection is the slow part, the second request does not wait for the first
+    let sig_url = format!("{}.sig", env.url);
+    let (manifest, sig) = tokio::join!(
+        get_bytes(&c, &env.url, release::MAX_MANIFEST_BYTES),
+        get_bytes(&c, &sig_url, 4096)
+    );
+    let (manifest, sig) = (manifest?, sig?);
     let m = release::verify_manifest(&manifest, &sig, &env.keys, now)?;
     let verdict = m.verdict(&env.current)?;
     let asset = match verdict {
@@ -350,7 +399,7 @@ async fn download_into(asset: &Asset, file: &Path) -> Result<PathBuf, UpdateErro
     use std::io::Write;
     let disk = || UpdateError::Transport(text::disk());
     let limit = asset.size.min(release::MAX_ASSET_BYTES);
-    let c = http()?;
+    let c = http().await?;
     let mut r = get(&c, &asset.url, limit, Duration::from_secs(900)).await?;
     let mut f = std::fs::File::create(file).map_err(|_| disk())?;
     let mut total = 0u64;
@@ -591,6 +640,25 @@ impl Updater for UpdateService {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_client_builds_with_the_roots_of_the_system_and_of_mozilla_and_is_built_once() {
+        // a root of the system store that rustls cannot use as a trust anchor must not stop the client: it is left out
+        let roots = trusted_roots();
+        assert!(
+            roots.len() >= webpki_root_certs::TLS_SERVER_ROOT_CERTS.len() - 5,
+            "{} roots",
+            roots.len()
+        );
+        assert!(build_client().is_ok());
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            assert!(http().await.is_ok());
+            assert!(http().await.is_ok(), "the second call reuses the client");
+        });
+    }
 
     #[test]
     fn the_state_survives_a_round_trip_and_a_damaged_file_is_empty() {

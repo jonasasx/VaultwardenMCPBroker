@@ -29,6 +29,9 @@ toml = "0.9"
 sha2 = "0.11"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "system-proxy"] }
 aws-lc-rs = "1"
+rustls = { version = "0.23", default-features = false, features = ["std"] }
+rustls-native-certs = "0.8"
+webpki-root-certs = "1"
 dunce = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
 
