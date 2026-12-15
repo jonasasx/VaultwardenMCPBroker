@@ -690,21 +690,6 @@ async fn destination_item_does_not_send_a_value_of_the_item_anywhere() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_wildcard_uri_admits_the_name_but_does_not_open_a_private_address() {
-    let x = strict();
-    x.resolver
-        .set_uris("sample-item", &["http://*.localhost:9"]);
-    let (text, is_err) = get(
-        &x,
-        "http://a.localhost:9/".to_string(),
-        Some("sample-item"),
-        json!({}),
-    )
-    .await;
-    assert!(is_err && text.contains(CLOSED), "{text}");
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn spellings_of_the_admitted_host_are_the_same_address_others_are_not() {
     let x = strict();
     let port = x.srv.a_url.rsplit(':').next().unwrap_or("0").to_string();

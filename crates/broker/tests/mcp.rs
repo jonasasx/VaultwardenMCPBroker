@@ -50,6 +50,7 @@ fn initialize_and_list() {
                 "body",
                 "json",
                 "basic_auth",
+                "destination_item",
                 "max_bytes",
                 "timeout_ms",
             ],
