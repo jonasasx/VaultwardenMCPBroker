@@ -356,7 +356,7 @@ dependencies = [
 
 [[package]]
 name = "broker"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "aws-lc-rs",
  "cli",
@@ -466,7 +466,7 @@ dependencies = [
 
 [[package]]
 name = "cli"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "argon2",
  "aws-lc-rs",
@@ -638,7 +638,7 @@ dependencies = [
 
 [[package]]
 name = "daemon"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "aes 0.9.4",
  "async-trait",
@@ -786,7 +786,7 @@ checksum = "66b7e2430c6dff6a955451e2cfc438f09cea1965a9d6f87f7e3b90decc014099"
 
 [[package]]
 name = "engine"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "aho-corasick",
  "async-trait",
@@ -1193,7 +1193,7 @@ dependencies = [
 
 [[package]]
 name = "i18n"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "serde_json",
  "windows-sys 0.61.2",
@@ -1335,7 +1335,7 @@ dependencies = [
 
 [[package]]
 name = "installer"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "async-trait",
  "aws-lc-rs",
@@ -2927,7 +2927,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vwclient"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "aes 0.9.4",
  "argon2",
