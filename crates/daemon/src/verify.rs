@@ -15,7 +15,11 @@
 //!   This stops a process that cannot see the screen; it does not stop one that can read the dialog and type
 //!   (docs/user-verification.md, "Limits").
 //! * **Unavailable**: no screen, or the daemon is not in the session of the user. The operation is refused
-//!   (fail closed), unless the administrator wrote `"user_verification": "off"` in `policy.json`.
+//!   (fail closed).
+//!
+//! All of this is the opt-in strict mode (`user_verification = ask`, or pinned by the administrator's
+//! `policy.json`). In the default mode, `off`, nothing is asked: a process of the same operating system user can read
+//! the key store anyway, and the question would stop only the work of the person (docs/user-verification.md).
 //!
 //! The backends are behind [`UserVerifier`] so that tests drive the rest with a fake; the real dialogs do not run in
 //! CI.
@@ -197,8 +201,11 @@ struct Pending {
 pub struct Verifier {
     backend: Arc<dyn UserVerifier>,
     clock: Arc<dyn Clock>,
-    /// The administrator turned the check off (`policy.json`).
+    /// The strict mode is not on (the value when no source is set).
     off: bool,
+    /// Where "the strict mode is on" comes from (set once by the daemon: the setting or the pin of the policy), so
+    /// that turning it on or off takes effect at once.
+    strict: OnceLock<Arc<dyn Fn() -> bool + Send + Sync>>,
     /// Whether the daemon may put something on the screen of the user (set by the daemon).
     screen: OnceLock<Arc<dyn Fn() -> bool + Send + Sync>>,
     /// Why the session cannot show a prompt (for the text of the refusal only; the decision is `screen`).
@@ -236,13 +243,14 @@ fn ct_eq(a: &str, b: &str) -> bool {
 }
 
 impl Verifier {
-    /// A service over `backend`. `off`: the administrator's policy turned the check off.
+    /// A service over `backend`. `off`: the strict mode is not on (until [`Verifier::set_strict_source`]).
     #[must_use]
     pub fn new(backend: Arc<dyn UserVerifier>, clock: Arc<dyn Clock>, off: bool) -> Self {
         Verifier {
             backend,
             clock,
             off,
+            strict: OnceLock::new(),
             screen: OnceLock::new(),
             problem: OnceLock::new(),
             limiter: RateLimiter::new(PROMPTS_PER_WINDOW, PROMPT_WINDOW),
@@ -331,10 +339,15 @@ impl Verifier {
         }
     }
 
-    /// The administrator turned the check off: the hints of the terminal and the window are all that is left.
+    /// Where "the strict mode is on" comes from (set once by the daemon).
+    pub fn set_strict_source(&self, f: Arc<dyn Fn() -> bool + Send + Sync>) {
+        let _ = self.strict.set(f);
+    }
+
+    /// The strict mode is not on: nothing is asked, and who called is only written to the audit trail.
     #[must_use]
     pub fn is_off(&self) -> bool {
-        self.off
+        self.strict.get().map_or(self.off, |f| !f())
     }
 
     /// How a person can be asked now (`None`: not at all).
@@ -349,24 +362,24 @@ impl Verifier {
     /// `system`, `challenge`, `unavailable` or `off`, for the status of the window and of the terminal.
     #[must_use]
     pub fn state(&self) -> &'static str {
-        if self.off {
+        if self.is_off() {
             "off"
         } else {
             self.mode().map_or("unavailable", Mode::as_str)
         }
     }
 
-    /// The part of the status answers.
+    /// The part of the status answers: `mode` is what would ask now (`off` when the strict mode is not on).
     #[must_use]
     pub fn status_json(&self) -> Value {
-        json!({"mode": self.state()})
+        json!({"mode": self.state(), "strict": !self.is_off()})
     }
 
     /// Asks for a decision of the person, or checks the answer to a challenge.
     ///
     /// With no proof: a system prompt is shown and awaited; a challenge dialog is shown and [`Denied::Required`] is
     /// returned, then the caller asks the person for the code and calls again with the proof. With the check turned
-    /// off by the administrator the call succeeds at once. `owner` names the caller (the process of an IPC client, a
+    /// off (the default) the call succeeds at once. `owner` names the caller (the process of an IPC client, a
     /// window session): a challenge belongs to it, and another caller can neither answer it nor burn its tries.
     ///
     /// # Errors
@@ -378,7 +391,7 @@ impl Verifier {
         proof: Option<&Proof>,
         owner: &str,
     ) -> Result<(), Denied> {
-        if self.off {
+        if self.is_off() {
             return Ok(());
         }
         let mode = self.mode().ok_or_else(|| self.unavailable())?;
@@ -579,9 +592,11 @@ impl Denied {
     }
 }
 
-/// Asks the person for `purpose` and journals the outcome (`tool: verify`: the purpose, the way in, the result;
-/// never a code). `detail` says what is being done, in the language of the daemon. `via` is `cli`, `window` or
-/// `installer`; `owner` names the caller (see [`Verifier::require`]).
+/// Asks the person for `purpose` and journals the outcome (`tool: verify`: the purpose, the way in, the caller, what is
+/// being done, the result; never a code). `detail` says what is being done, in the language of the daemon. `via` is
+/// `cli`, `window` or `installer`; `owner` names the caller (see [`Verifier::require`]); `caller` is the agent that
+/// was seen among the ancestors of the caller or that opened the window, when there is one. With the strict mode off
+/// nothing is asked and the entry says so (`mode: off`): the action is journalled all the same, with its caller.
 ///
 /// # Errors
 /// See [`Denied`].
@@ -592,6 +607,7 @@ pub async fn require_user(
     proof: Option<&Proof>,
     via: &str,
     owner: &str,
+    caller: Option<&str>,
 ) -> Result<(), Denied> {
     let r = app
         .verifier
@@ -607,6 +623,8 @@ pub async fn require_user(
         &[
             ("note", json!(purpose.as_str())),
             ("via", json!(via)),
+            ("agent", json!(caller)),
+            ("detail", json!(detail)),
             ("status", json!(status)),
             ("error", json!(why)),
             (
@@ -674,6 +692,10 @@ pub fn weakening_detail(
                     i18n::t!("daemon.verify.weaken.headless"),
                     "headless=true".to_string(),
                 ),
+                W::UserVerification => (
+                    i18n::t!("daemon.verify.weaken.userVerification"),
+                    "user_verification=off".to_string(),
+                ),
             };
             format!("{text} [{value}]")
         })
@@ -724,10 +746,12 @@ pub fn challenge_text(reason: &str, code: &str) -> String {
 #[must_use]
 pub fn standalone(policy_file: &std::path::Path, data_dir: &std::path::Path) -> Verifier {
     let policy = crate::settings::Policy::load(policy_file);
+    let strict = policy.user_verification_ask
+        || crate::settings::strict_in(&data_dir.join("settings.json"), policy_file);
     let v = Verifier::new(
         system_backend(),
         Arc::new(crate::clock::SystemClock),
-        policy.user_verification_off,
+        !strict,
     )
     .with_lock_file(data_dir.join(LOCK_FILE));
     v.set_screen_source(Arc::new(|| {

@@ -173,5 +173,10 @@
   "daemon.verify.weaken.idleLock": "bloquear o cofre mais tarde ou nunca quando ocioso",
   "daemon.verify.riskUpdatesOff": "O broker deixará de procurar versões novas: nem as correções de segurança nem uma atualização obrigatória serão exibidas. Você terá de verificar manualmente.",
   "daemon.verify.riskIdleLock": "O cofre ficará desbloqueado por mais tempo enquanto ninguém usa o computador, ou até você bloqueá-lo. Tudo que chegar ao broker nesse período o encontrará aberto.",
-  "daemon.verify.reasonProgram": "Substituir o programa do broker por um arquivo cujo hash foi digitado"
+  "daemon.verify.reasonProgram": "Substituir o programa do broker por um arquivo cujo hash foi digitado",
+  "daemon.settings.userVerificationPinned": "O administrador exige a confirmação do sistema operacional neste computador (policy.json): ela não pode ser desativada aqui.",
+  "daemon.verify.riskUserVerification": "O sistema operacional deixará de perguntar a você na tela. A partir de agora, qualquer processo executado com o seu usuário neste computador poderá enviar o login salvo, reduzir a proteção e responder às solicitações dos agentes sem perguntar.",
+  "daemon.verify.weaken.userVerification": "desativar a confirmação do sistema operacional",
+  "daemon.cli.userVerificationValues": "Valor: off ou ask",
+  "daemon.http.userVerificationValues": "Confirmação do sistema operacional: off ou ask"
 }

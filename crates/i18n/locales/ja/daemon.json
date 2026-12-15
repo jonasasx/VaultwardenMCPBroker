@@ -169,5 +169,10 @@
   "daemon.verify.weaken.idleLock": "放置時の保管庫のロックを遅くする、またはなくす",
   "daemon.verify.riskUpdatesOff": "ブローカーは新しいバージョンの確認をやめます。セキュリティ修正や必須のアップデートも表示されなくなり、手動で確認する必要があります。",
   "daemon.verify.riskIdleLock": "コンピューターが使われていない間、保管庫のロックが解除されたままになる時間が長くなる（またはロックするまで続く）ため、その間にブローカーに届くものはすべて開いた状態を見つけます。",
-  "daemon.verify.reasonProgram": "ハッシュを手入力したファイルでブローカーのプログラムを置き換える"
+  "daemon.verify.reasonProgram": "ハッシュを手入力したファイルでブローカーのプログラムを置き換える",
+  "daemon.settings.userVerificationPinned": "管理者がこのコンピューターでオペレーティングシステムによる確認を必須にしています (policy.json)。ここではオフにできません。",
+  "daemon.verify.riskUserVerification": "オペレーティングシステムは画面であなたに確認しなくなります。今後は、このコンピューターであなたのユーザーとして動作するあらゆるプロセスが、確認なしで保存済みのサインインを送り出し、保護を弱め、エージェントのリクエストに回答できます。",
+  "daemon.verify.weaken.userVerification": "オペレーティングシステムによる確認をオフにする",
+  "daemon.cli.userVerificationValues": "値: off または ask",
+  "daemon.http.userVerificationValues": "オペレーティングシステムによる確認: off または ask"
 }

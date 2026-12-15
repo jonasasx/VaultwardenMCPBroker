@@ -233,7 +233,7 @@ pub async fn handle(
             Err(f) => fail(&f),
         },
         (&Method::POST, ["update", "apply"]) => {
-            if info.opened_by_agent.is_some() {
+            if app.strict() && info.opened_by_agent.is_some() {
                 return err(
                     StatusCode::FORBIDDEN,
                     "session_opened_by_agent",
@@ -267,7 +267,11 @@ pub async fn handle(
                 Ok(_) => {
                     app.audit.daemon_event(
                         "update",
-                        &[("note", json!("install started from the window"))],
+                        &[
+                            ("note", json!("install started from the window")),
+                            ("via", json!("window")),
+                            ("agent", json!(info.opened_by_agent)),
+                        ],
                     );
                     match view(app).await {
                         Some(v) => {

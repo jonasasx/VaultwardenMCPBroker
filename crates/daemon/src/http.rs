@@ -521,7 +521,9 @@ async fn handle(app: Arc<App>, port: u16, req: Request<Incoming>) -> Resp {
             // an answer that lets an agent in needs the person on the screen: "Allow once" once in a few minutes per window
             // session, "Always allow" every time (it outlives the session). A machine that cannot ask refuses it too
             // (docs/user-verification.md): the administrator's `policy.json` is the way out for a server
-            if d != Decision::Deny && (d == Decision::AllowAlways || !app.window.is_verified(&sid))
+            // (with the strict mode off nothing is asked, and every answer is still journalled with its caller)
+            if d != Decision::Deny
+                && (!app.strict() || d == Decision::AllowAlways || !app.window.is_verified(&sid))
             {
                 let proof = b.verify.as_ref().map(ProofBody::proof);
                 let detail = approval_detail(&app, &id);
@@ -532,10 +534,17 @@ async fn handle(app: Arc<App>, port: u16, req: Request<Incoming>) -> Resp {
                     proof.as_ref(),
                     "window",
                     &format!("sid:{sid}"),
+                    info.opened_by_agent.as_deref(),
                 )
                 .await
                 {
-                    Ok(()) => app.window.mark_verified(&sid),
+                    // only a question that was really asked makes the session verified (with the strict mode off
+                    // nothing was asked, and turning it on must not inherit that)
+                    Ok(()) => {
+                        if app.strict() {
+                            app.window.mark_verified(&sid);
+                        }
+                    }
                     Err(d) => return verify_resp(&d),
                 }
             }
@@ -559,7 +568,12 @@ async fn handle(app: Arc<App>, port: u16, req: Request<Incoming>) -> Resp {
             if app.decisions.revoke(id) {
                 app.audit.daemon_event(
                     "approval",
-                    &[("decision", json!("revoked")), ("note", json!(id))],
+                    &[
+                        ("decision", json!("revoked")),
+                        ("note", json!(id)),
+                        ("via", json!("window")),
+                        ("agent", json!(info.opened_by_agent)),
+                    ],
                 );
                 json_resp(StatusCode::OK, &json!({"result": "ok"}))
             } else {
@@ -655,7 +669,11 @@ fn status_json(app: &App, session: Option<&SessionInfo>) -> Value {
     let v = app.vault.status();
     let s = app.settings.get();
     json!({
-        "window_opened_by_agent": session.and_then(|i| i.opened_by_agent.clone()),
+        // a hint for the strict mode only: in the default mode nothing refuses a window an agent opened, so the page
+        // has nothing to warn about (the journal still names the agent)
+        "window_opened_by_agent": session
+            .filter(|_| app.strict())
+            .and_then(|i| i.opened_by_agent.clone()),
         "mode": {
             "headless": app.window.is_headless(),
             "setting": s.headless.as_str(),
@@ -682,7 +700,7 @@ fn status_json(app: &App, session: Option<&SessionInfo>) -> Value {
         "policy": policy_json(app),
         "window": {"port": app.window.port()},
         "protection": {"ask_on_first_use": s.ask_on_first_use, "bind_host": s.bind_host},
-        "verification": app.verifier.status_json(),
+        "verification": app.verification_json(),
         "approval": app.allow_all.state_json(),
         "approval_default": crate::settings::DEFAULT_APPROVAL_MODE.as_str(),
     })
@@ -714,18 +732,21 @@ fn settings_json(app: &App) -> Value {
             "language": s.language,
             "approval_mode": s.approval_mode.as_str(),
             "allow_all_until": s.allow_all_until,
+            "user_verification": s.user_verification.as_str(),
         },
         "approval": app.allow_all.state_json(),
+        "verification": app.verification_json(),
         "policy": policy_json(app),
         "retention_choices": RETENTION_CHOICES,
     })
 }
 
-/// The window that asks for a change that weakens the protection must not be one that an agent was seen to open.
-/// This is a hint (a detached process is not seen); the authority is the verification of the person
-/// (docs/user-verification.md). A refusal explains how to get a window of one's own.
-fn require_user_window(info: &SessionInfo) -> Result<(), Resp> {
-    if info.opened_by_agent.is_some() {
+/// In the strict mode, the window that asks for a change that weakens the protection must not be one that an agent was
+/// seen to open. This is a hint (a detached process is not seen); the authority is the verification of the person
+/// (docs/user-verification.md). A refusal explains how to get a window of one's own. In the default mode it refuses
+/// nobody: the agent is in the journal only.
+fn require_user_window(app: &App, info: &SessionInfo) -> Result<(), Resp> {
+    if app.strict() && info.opened_by_agent.is_some() {
         return Err(err(
             StatusCode::FORBIDDEN,
             "session_opened_by_agent",
@@ -775,6 +796,7 @@ struct PutSettings {
     language: Option<String>,
     approval_mode: Option<String>,
     allow_all_for: Option<String>,
+    user_verification: Option<String>,
     confirm_server_change: Option<bool>,
     verify: Option<ProofBody>,
 }
@@ -807,6 +829,17 @@ fn put_apply(app: &App, b: &PutSettings, old: &Settings) -> Result<Settings, Res
                 return Err(invalid_resp(&Invalid {
                     field: "headless",
                     message: i18n::t!("daemon.http.headlessValues"),
+                }));
+            }
+        }
+    }
+    if let Some(v) = &b.user_verification {
+        match crate::settings::UserVerification::parse(v) {
+            Some(m) => s.user_verification = m,
+            None => {
+                return Err(invalid_resp(&Invalid {
+                    field: "user_verification",
+                    message: i18n::t!("daemon.http.userVerificationValues"),
                 }));
             }
         }
@@ -888,7 +921,7 @@ async fn put_settings(
     }
     // a changed server address: the master password goes there from now on
     if !old.server.is_empty() && s.server != old.server {
-        if let Err(r) = require_user_window(info) {
+        if let Err(r) = require_user_window(app, info) {
             return r;
         }
         if !confirm_server {
@@ -905,7 +938,7 @@ async fn put_settings(
     // answer comes to the daemon, and a code, when there is one, is only in the dialog.
     let weak = weakenings(&old, &s);
     if !weak.is_empty() {
-        if let Err(r) = require_user_window(info) {
+        if let Err(r) = require_user_window(app, info) {
             return r;
         }
         let proof = b.verify.as_ref().map(ProofBody::proof);
@@ -916,6 +949,7 @@ async fn put_settings(
             proof.as_ref(),
             "window",
             &format!("sid:{sid}"),
+            info.opened_by_agent.as_deref(),
         )
         .await
         {
@@ -984,6 +1018,7 @@ async fn put_settings(
     }
     drop(txn);
     app.settings_changed(&old, &s, "window", info.opened_by_agent.as_deref());
+    app.journal_settings_diff(&old, &s, "window", info.opened_by_agent.as_deref());
     json_resp(StatusCode::OK, &settings_json(app))
 }
 
@@ -1064,8 +1099,10 @@ async fn unlock(app: &Arc<App>, req: Request<Incoming>, info: &SessionInfo) -> R
             && !saved.is_empty()
             && given != saved.trim_end_matches('/').to_lowercase()
         {
-            if info.opened_by_agent.is_some() {
-                return require_user_window(info).err().unwrap_or_else(forbidden);
+            if app.strict() && info.opened_by_agent.is_some() {
+                return require_user_window(app, info)
+                    .err()
+                    .unwrap_or_else(forbidden);
             }
             if !b.confirm_server_change.unwrap_or(false) {
                 return err_field(

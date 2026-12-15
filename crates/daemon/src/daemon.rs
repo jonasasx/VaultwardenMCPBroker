@@ -25,7 +25,7 @@ use crate::ipc_server;
 use crate::paths::{Paths, policy_path};
 use crate::protector::{Protector, Purpose, platform_protector};
 use crate::session_store::SessionStore;
-use crate::settings::{DecisionsFileStore, HeadlessMode, Policy, SettingsStore};
+use crate::settings::{DecisionsFileStore, HeadlessMode, Policy, SettingsStore, UserVerification};
 use crate::sys;
 use crate::vault::Vault;
 use crate::verify::{UserVerifier, Verifier};
@@ -223,18 +223,6 @@ impl Daemon {
         let policy = Policy::load(&cfg.policy_path);
         let audit = Arc::new(AuditLog::new(paths.audit_dir(), Arc::clone(&clock)));
         audit.prune();
-        if policy.user_verification_untrusted {
-            audit.daemon_event(
-                "policy",
-                &[
-                    (
-                        "note",
-                        json!("policy.json asks to turn the user verification off, but an administrator does not own it: ignored"),
-                    ),
-                    ("status", json!("error")),
-                ],
-            );
-        }
         // the files of settings and decisions are checked against the checksums of the daemon's own writes
         let integrity_protector = cfg.integrity_protector.unwrap_or_else(|| {
             platform_protector(&paths.dir.join("integrity.entropy"), Purpose::Integrity)
@@ -343,10 +331,20 @@ impl Daemon {
             Verifier::new(
                 cfg.verifier,
                 Arc::clone(&clock),
-                policy.user_verification_off,
+                !(policy.user_verification_ask
+                    || settings.get().user_verification == UserVerification::Ask),
             )
             .with_lock_file(paths.dir.join(crate::verify::LOCK_FILE)),
         );
+        {
+            // the strict mode is a setting (or the pin of the administrator's policy): turning it on or off takes
+            // effect at once
+            let st = Arc::clone(&settings);
+            let pinned = policy.user_verification_ask;
+            verifier.set_strict_source(Arc::new(move || {
+                pinned || st.get().user_verification == UserVerification::Ask
+            }));
+        }
         {
             // the prompt appears on the screen of the user: the daemon needs one, and a session that a
             // person sees (see `session.rs`)
@@ -613,9 +611,68 @@ pub fn update_settings_offline(
     let integrity = Arc::new(Integrity::open(paths, Some(protector)));
     let (store, _) = SettingsStore::load_checked(paths.settings(), &policy, Some(integrity));
     let _txn = store.txn();
-    let mut s = store.get();
+    let old = store.get();
+    let mut s = old.clone();
     change(&mut s);
-    store.set(s).map_err(io_err)
+    store.set(s.clone()).map_err(io_err)?;
+    journal_offline(paths, &old, &s);
+    Ok(())
+}
+
+/// Writes an action of an installer command (a program replacement, a rollback) to the audit trail with the agent
+/// seen among the parents of this process: nothing asks the person in the default mode, so the trail is where the
+/// action and its caller are recorded.
+pub fn journal_installer_action(
+    paths: &Paths,
+    note: &str,
+    ok: bool,
+    extra: &[(&str, serde_json::Value)],
+) {
+    let audit = AuditLog::new(paths.audit_dir(), Arc::new(SystemClock));
+    let chain = sys::parent_chain(std::process::id(), 10);
+    let mut fields: Vec<(&str, serde_json::Value)> = vec![
+        ("note", json!(note)),
+        ("status", json!(if ok { "ok" } else { "error" })),
+        ("initiator", json!("installer")),
+        ("agent", json!(crate::agent::detect_agent(&chain))),
+        ("pid", json!(std::process::id())),
+    ];
+    fields.extend(extra.iter().map(|(k, v)| (*k, v.clone())));
+    audit.daemon_event("update", &fields);
+}
+
+/// Writes the change of an installer run to the audit trail: nothing asks the person in the default mode, so the
+/// trail is where the action and its caller (the agent seen among the parents of this process) are recorded.
+fn journal_offline(
+    paths: &Paths,
+    old: &crate::settings::Settings,
+    new: &crate::settings::Settings,
+) {
+    let mut notes: Vec<String> = Vec::new();
+    if old.approval_mode != new.approval_mode || old.allow_all_until != new.allow_all_until {
+        notes.push(format!(
+            "approval_mode={} until={}",
+            new.approval_mode.as_str(),
+            new.allow_all_until.as_deref().unwrap_or("forever")
+        ));
+    }
+    if old.update_policy != new.update_policy {
+        notes.push(format!("update_policy={}", new.update_policy.as_str()));
+    }
+    if notes.is_empty() {
+        return;
+    }
+    let audit = AuditLog::new(paths.audit_dir(), Arc::new(SystemClock));
+    let chain = sys::parent_chain(std::process::id(), 10);
+    audit.daemon_event(
+        "settings",
+        &[
+            ("note", json!(notes.join(" "))),
+            ("status", json!("ok")),
+            ("initiator", json!("installer")),
+            ("agent", json!(crate::agent::detect_agent(&chain))),
+        ],
+    );
 }
 
 /// Sets the approval mode in the data of a program that is not running.

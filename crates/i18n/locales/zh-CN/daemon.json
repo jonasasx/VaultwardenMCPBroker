@@ -169,5 +169,10 @@
   "daemon.verify.weaken.idleLock": "延长或取消闲置自动锁定",
   "daemon.verify.riskUpdatesOff": "Broker 将不再检查新版本：安全修复和必需的更新甚至不会被显示。您需要手动检查。",
   "daemon.verify.riskIdleLock": "当无人使用电脑时，密码库将保持解锁更久，或直到您手动锁定。在此期间访问 Broker 的任何程序都会发现它处于打开状态。",
-  "daemon.verify.reasonProgram": "用手动输入哈希的文件替换 Broker 程序"
+  "daemon.verify.reasonProgram": "用手动输入哈希的文件替换 Broker 程序",
+  "daemon.settings.userVerificationPinned": "管理员要求在这台电脑上使用操作系统确认（policy.json）：无法在此处关闭。",
+  "daemon.verify.riskUserVerification": "操作系统将不再在屏幕上询问您。从现在起，这台电脑上以您的用户身份运行的任何程序都可以不经询问发送已保存的登录、削弱保护并答复代理的请求。",
+  "daemon.verify.weaken.userVerification": "关闭操作系统确认",
+  "daemon.cli.userVerificationValues": "值：off 或 ask",
+  "daemon.http.userVerificationValues": "操作系统确认：off 或 ask"
 }

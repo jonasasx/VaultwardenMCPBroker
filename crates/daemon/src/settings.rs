@@ -33,13 +33,11 @@ pub struct Policy {
     /// The server the connection form offers when none is saved yet (`policy.json`: `default_server`); empty
     /// when the administrator gave none or the value is not a valid address.
     pub default_server: String,
-    /// The administrator turned the user verification off (`policy.json`: `"user_verification": "off"`): a machine
-    /// without a screen, where nothing can ask a person (docs/user-verification.md). Only the word `off` does it,
-    /// and only in a file that an administrator owns (the user account cannot have written it); anything else, and a
-    /// damaged file, leave the check on.
-    pub user_verification_off: bool,
-    /// The file asks for `off`, but it is not owned by an administrator: the request is ignored (and journalled).
-    pub user_verification_untrusted: bool,
+    /// The administrator pins the strict mode (`policy.json`: `"user_verification": "ask"`): the operating system
+    /// asks the person before key material leaves and before a protection is weakened, and the setting
+    /// `user_verification` cannot be turned back to `off` (docs/user-verification.md). Any other word (the former
+    /// `off` included) leaves the choice to the setting, whose default is `off`.
+    pub user_verification_ask: bool,
 }
 
 impl Default for Policy {
@@ -49,8 +47,7 @@ impl Default for Policy {
             invalid: false,
             allow_weak_kdf: false,
             default_server: String::new(),
-            user_verification_off: false,
-            user_verification_untrusted: false,
+            user_verification_ask: false,
         }
     }
 }
@@ -63,16 +60,22 @@ struct PolicyFile {
     user_verification: Option<String>,
 }
 
-fn wants_off(p: &PolicyFile) -> bool {
-    p.user_verification
-        .as_ref()
-        .is_some_and(|v| v.trim().eq_ignore_ascii_case("off"))
+/// Whether the text of a policy file that cannot be parsed says `"user_verification": "ask"`.
+fn damaged_policy_pins_ask(bytes: &[u8]) -> bool {
+    let compact: String = String::from_utf8_lossy(bytes)
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect::<String>()
+        .to_ascii_lowercase();
+    compact.contains("\"user_verification\":\"ask\"")
 }
 
-/// Whether a policy file may turn the verification off: an administrator owns it (a development build, which runs in
-/// folders of the user, believes any file).
-fn trusted(path: &Path) -> bool {
-    crate::DEV_ENV || crate::sys::owned_by_administrator(path)
+/// Whether a policy file pins the strict mode. Pinning only strengthens, so a file of any owner may do it: a process
+/// that writes `ask` there makes the machine ask more, not less.
+fn wants_ask(p: &PolicyFile) -> bool {
+    p.user_verification
+        .as_ref()
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("ask"))
 }
 
 impl Policy {
@@ -82,7 +85,7 @@ impl Policy {
         match std::fs::read(path) {
             Ok(b) => match serde_json::from_slice::<PolicyFile>(&b) {
                 Ok(p) => {
-                    let off = wants_off(&p);
+                    let ask = wants_ask(&p);
                     Policy {
                         max_retention_days: p
                             .max_retention_days
@@ -94,13 +97,15 @@ impl Policy {
                             .map(|u| u.trim().trim_end_matches('/').to_string())
                             .filter(|u| check_server(u).is_ok())
                             .unwrap_or_default(),
-                        user_verification_off: off && trusted(path),
-                        user_verification_untrusted: off && !trusted(path),
+                        user_verification_ask: ask,
                     }
                 }
                 Err(_) => Policy {
                     max_retention_days: 0,
                     invalid: true,
+                    // a file that cannot be parsed still pins the strict mode when it plainly says so: damage
+                    // must not turn a stricter setting off
+                    user_verification_ask: damaged_policy_pins_ask(&b),
                     ..Policy::default()
                 },
             },
@@ -268,6 +273,41 @@ impl ApprovalMode {
     }
 }
 
+/// Whether the operating system asks the person before key material leaves and before a protection is weakened
+/// (docs/user-verification.md). The default is that nobody asks: a process of the same operating system user can read
+/// the key store anyway, so the question would stop only the work of the person.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UserVerification {
+    /// Nothing is asked (the default). Who called is still written to the audit trail.
+    #[default]
+    #[serde(rename = "off")]
+    Off,
+    /// Strict mode, opt-in: Windows Hello, the password prompt, polkit or a dialog with a code on the screen.
+    #[serde(rename = "ask")]
+    Ask,
+}
+
+impl UserVerification {
+    /// Parses `off` or `ask`.
+    #[must_use]
+    pub fn parse(s: &str) -> Option<UserVerification> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "off" => Some(UserVerification::Off),
+            "ask" => Some(UserVerification::Ask),
+            _ => None,
+        }
+    }
+
+    /// The name used in `settings.json`, the API and the CLI.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            UserVerification::Off => "off",
+            UserVerification::Ask => "ask",
+        }
+    }
+}
+
 /// The approval mode a fresh installation starts with. One line to change it; the first-run step of the window
 /// preselects it (`approval_default` in the status) and shows the notice `wizard.requests.defaultNotice` when it is
 /// not `ask`.
@@ -298,8 +338,9 @@ pub fn parse_allow_all_for(s: &str) -> Result<Option<std::time::Duration>, ()> {
 /// not written by it.
 pub const ALLOW_ALL_MAX: std::time::Duration = std::time::Duration::from_secs(604_800);
 
-/// A change of the settings that takes protection away. Each needs the verification of the person
-/// (docs/user-verification.md) from every way in: the window, the terminal and the installer.
+/// A change of the settings that takes protection away. Each needs the verification of the person from every way in
+/// (the window, the terminal and the installer) while the strict mode is on; in the default mode nothing is asked
+/// (docs/user-verification.md).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Weakening {
     /// Questions on the first use are turned off.
@@ -320,6 +361,8 @@ pub enum Weakening {
     ServerAddress,
     /// The machine is declared to have no screen: the verification itself would no longer find one.
     Headless,
+    /// The strict mode is turned back to `off`: nothing asks the person from now on.
+    UserVerification,
 }
 
 impl Weakening {
@@ -336,6 +379,7 @@ impl Weakening {
             Weakening::IdleLock => "idleLock",
             Weakening::ServerAddress => "serverAddress",
             Weakening::Headless => "headless",
+            Weakening::UserVerification => "userVerification",
         }
     }
 }
@@ -378,6 +422,11 @@ pub fn weakenings(old: &Settings, new: &Settings) -> Vec<Weakening> {
     if old.headless != HeadlessMode::On && new.headless == HeadlessMode::On {
         v.push(Weakening::Headless);
     }
+    if old.user_verification == UserVerification::Ask
+        && new.user_verification == UserVerification::Off
+    {
+        v.push(Weakening::UserVerification);
+    }
     v
 }
 
@@ -393,6 +442,21 @@ pub fn headless_mode_in(path: &Path) -> HeadlessMode {
                 .and_then(|h| h.as_str().and_then(HeadlessMode::parse))
         })
         .unwrap_or_default()
+}
+
+/// Whether the strict mode is on for the data of a program that is not running (the installer reads it before a
+/// daemon exists): the administrator's policy pins it, or the settings file asks for it. Anything unreadable is the
+/// default, `off`.
+#[must_use]
+pub fn strict_in(settings: &Path, policy: &Path) -> bool {
+    if Policy::load(policy).user_verification_ask {
+        return true;
+    }
+    std::fs::read(settings)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .and_then(|v| v.get("user_verification")?.as_str().map(str::to_string))
+        .is_some_and(|v| v == "ask")
 }
 
 /// The user's settings.
@@ -426,6 +490,10 @@ pub struct Settings {
     /// The end of the unattended mode, RFC 3339 (`None`: until a person turns it off). Meaningful only with
     /// `allow_all`; once it has passed the daemon goes back to `ask` by itself.
     pub allow_all_until: Option<String>,
+    /// `off` (the default) or `ask`: whether the operating system asks the person before key material leaves and
+    /// before a protection is weakened. Turning it on needs nothing; turning it back off while it is on is
+    /// verified. An administrator's `policy.json` may pin `ask`.
+    pub user_verification: UserVerification,
 }
 
 impl Default for Settings {
@@ -444,6 +512,7 @@ impl Default for Settings {
             language: i18n::AUTO.to_string(),
             approval_mode: DEFAULT_APPROVAL_MODE,
             allow_all_until: None,
+            user_verification: UserVerification::Off,
         }
     }
 }
@@ -547,6 +616,12 @@ impl Settings {
                 ),
             });
         }
+        if policy.user_verification_ask && self.user_verification != UserVerification::Ask {
+            return Err(Invalid {
+                field: "user_verification",
+                message: i18n::t!("daemon.settings.userVerificationPinned"),
+            });
+        }
         if self.idle_lock_minutes > 1440 {
             return Err(Invalid {
                 field: "idle_lock_minutes",
@@ -583,6 +658,8 @@ pub struct SettingsStore {
 
 /// The file name the checksum is recorded under.
 const SETTINGS_FILE: &str = "settings.json";
+/// The name under which the strict mode is sealed in the integrity record (`ask` when it is on).
+const USER_VERIFICATION_MARK: &str = "user_verification";
 const DECISIONS_FILE: &str = "decisions.json";
 
 /// The text of a rejected `language`: the values that are accepted.
@@ -641,8 +718,25 @@ impl SettingsStore {
         }
         if tampered {
             notice = Some(settings_tampered_text());
+            // the strict mode survives an edit: the daemon recorded a checksum of the word `ask` when it saved it, so a
+            // file edited to `off`, damaged or deleted does not turn it off; an edited file that asks for more
+            // care is believed too (a limit: removing the key and the record together makes everything untrusted)
+            let sealed = integrity
+                .as_ref()
+                .is_some_and(|i| i.is_recorded(USER_VERIFICATION_MARK, b"ask"));
+            let asked = bytes
+                .as_deref()
+                .and_then(|b| serde_json::from_slice::<serde_json::Value>(b).ok())
+                .and_then(|v| v.get("user_verification")?.as_str().map(str::to_string))
+                .is_some_and(|v| v == "ask");
+            if sealed || asked {
+                s.user_verification = UserVerification::Ask;
+            }
         } else if let Some(b) = &bytes {
             s = serde_json::from_slice(b).unwrap_or_default();
+        }
+        if policy.user_verification_ask {
+            s.user_verification = UserVerification::Ask;
         }
         if !policy.allows(s.retention_days) {
             s.retention_days = policy.clamp(s.retention_days);
@@ -692,6 +786,10 @@ impl SettingsStore {
         fsutil::write_private(&self.path, &bytes)?;
         if let Some(i) = &self.integrity {
             i.record(SETTINGS_FILE, &bytes);
+            i.record(
+                USER_VERIFICATION_MARK,
+                s.user_verification.as_str().as_bytes(),
+            );
         }
         *self.cur.write().unwrap_or_else(PoisonError::into_inner) = s;
         Ok(())
@@ -901,6 +999,86 @@ mod tests {
         assert!(s.validate(&pol).is_ok());
         s.retention_days = 5;
         assert_eq!(s.validate(&pol).unwrap_err().field, "retention_days");
+    }
+
+    #[test]
+    fn user_verification_is_off_by_default_and_turning_it_off_is_a_weakening() {
+        let off = Settings::default();
+        assert_eq!(off.user_verification, UserVerification::Off);
+        let ask = Settings {
+            user_verification: UserVerification::Ask,
+            ..Settings::default()
+        };
+        // strengthening asks nothing; going back asks
+        assert!(weakenings(&off, &ask).is_empty());
+        assert_eq!(weakenings(&ask, &off), vec![Weakening::UserVerification]);
+        assert!(weakenings(&ask, &ask).is_empty() && weakenings(&off, &off).is_empty());
+        for (text, want) in [
+            ("off", Some(UserVerification::Off)),
+            (" ASK ", Some(UserVerification::Ask)),
+            ("true", None),
+            ("", None),
+        ] {
+            assert_eq!(UserVerification::parse(text), want, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn the_policy_pins_ask_from_any_file_and_ignores_the_old_off() {
+        let dir = engine::testkit::tmp_dir();
+        for (body, pinned) in [
+            (r#"{"user_verification":"ask"}"#, true),
+            (r#"{"user_verification":" Ask "}"#, true),
+            (r#"{"user_verification":"off"}"#, false),
+            (r#"{"user_verification":"whatever"}"#, false),
+            (r#"{"max_retention_days":7}"#, false),
+        ] {
+            std::fs::write(dir.join("p.json"), body).unwrap();
+            let p = Policy::load(&dir.join("p.json"));
+            assert_eq!(p.user_verification_ask, pinned, "{body}");
+        }
+        // a damaged file does not pin: the ceiling falls to zero instead
+        std::fs::write(dir.join("p.json"), "{{").unwrap();
+        assert!(!Policy::load(&dir.join("p.json")).user_verification_ask);
+    }
+
+    #[test]
+    fn a_pinned_policy_wins_over_the_file_and_forbids_off() {
+        let dir = engine::testkit::tmp_dir();
+        let pol = Policy {
+            user_verification_ask: true,
+            ..Policy::default()
+        };
+        // the file says off, the policy says ask
+        let st = SettingsStore::load(dir.join("settings.json"), &pol);
+        assert_eq!(st.get().user_verification, UserVerification::Ask);
+        let mut s = st.get();
+        s.user_verification = UserVerification::Off;
+        assert_eq!(s.validate(&pol).unwrap_err().field, "user_verification");
+        assert!(s.validate(&Policy::default()).is_ok());
+    }
+
+    #[test]
+    fn an_edited_settings_file_keeps_the_strict_mode_it_asks_for() {
+        let dir = engine::testkit::tmp_dir();
+        let path = dir.join("settings.json");
+        let paths = crate::paths::Paths::new(dir.join("data"));
+        crate::fsutil::ensure_private_dir(&paths.dir).unwrap();
+        let integrity = std::sync::Arc::new(Integrity::open(&paths, None));
+        let pol = Policy::default();
+        let (st, _) = SettingsStore::load_checked(&path, &pol, Some(integrity.clone()));
+        let mut s = st.get();
+        s.user_verification = UserVerification::Ask;
+        s.bind_host = true;
+        st.set(s).unwrap();
+        // an edit outside the daemon: the safe defaults come back, the stricter choice stays
+        let mut text = std::fs::read_to_string(&path).unwrap();
+        text.push(' ');
+        std::fs::write(&path, text).unwrap();
+        let (again, notice) = SettingsStore::load_checked(&path, &pol, Some(integrity));
+        assert!(notice.is_some(), "the edit was not noticed");
+        assert_eq!(again.get().user_verification, UserVerification::Ask);
+        assert!(again.get().ask_on_first_use);
     }
 
     #[test]

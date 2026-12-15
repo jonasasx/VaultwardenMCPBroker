@@ -411,6 +411,14 @@ async fn update_online(
     opts.expected_sha256 = Some(asset.sha256.clone());
     opts.expected_version = Some(version);
     let rep = lifecycle::setup(cfg, &opts).await;
+    if !flag(m, "dry-run") {
+        daemon::daemon::journal_installer_action(
+            &cfg.data,
+            "program updated from the release server (update)",
+            rep.ok(),
+            &[("version", serde_json::json!(opts.expected_version))],
+        );
+    }
     let _ = std::fs::remove_dir_all(&dir);
     let mut text = rep.render();
     if !rep.ok()
@@ -449,6 +457,7 @@ async fn update_from(
     // a hash that the caller typed says nothing about who made the file: whoever can run this command can type the
     // hash of a file of his own. Only a signed manifest stands for the release key; a typed hash needs the person
     // on the screen (docs/user-verification.md)
+    let manifest_version_is_none = manifest_version.is_none();
     if manifest_version.is_none() {
         let mut term = cli::StdTerm::new();
         let policy_file = daemon::paths::policy_path();
@@ -462,7 +471,19 @@ async fn update_from(
     opts.source = Some(PathBuf::from(from));
     opts.expected_sha256 = Some(expected);
     opts.expected_version = m.get("expect-version").cloned().or(manifest_version);
+    let hash_typed = manifest_version_is_none;
     let rep = lifecycle::setup(cfg, &opts).await;
+    if !flag(m, "dry-run") {
+        daemon::daemon::journal_installer_action(
+            &cfg.data,
+            "program replaced from a file (update --from)",
+            rep.ok(),
+            &[
+                ("source", serde_json::json!(from)),
+                ("hash_typed", serde_json::json!(hash_typed)),
+            ],
+        );
+    }
     // the verified download of the automatic update is not kept
     let dl = installer::update::download_dir(cfg);
     if std::path::Path::new(from).starts_with(&dl) {
@@ -485,6 +506,9 @@ pub(crate) async fn rollback(args: &[String], have_console: bool) -> i32 {
         }
     };
     let rep = lifecycle::rollback(&cfg, flag(&m, "dry-run"), flag(&m, "yes")).await;
+    if !flag(&m, "dry-run") {
+        daemon::daemon::journal_installer_action(&cfg.data, "rollback", rep.ok(), &[]);
+    }
     announce(
         have_console,
         true,

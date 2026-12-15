@@ -2,8 +2,9 @@
 //! for a machine that has no screen, and the transfer of the key of the vault from a laptop to such a machine.
 //!
 //! The commands talk to the daemon over its IPC with the `cli_*` methods and print in the language of the process
-//! (`i18n`), in the words of the window (docs/ui-glossary.md). A command that changes something belongs to a person: it works only at a
-//! terminal and not from a process that an agent started; the daemon checks the second part itself.
+//! (`i18n`), in the words of the window (docs/ui-glossary.md). Every command works without a terminal and from a
+//! process that an agent started, on a machine with a screen and on one without (docs/headless.md); only the strict
+//! mode (`user_verification = ask`, opt-in) asks for a person at a terminal, and the daemon decides that itself.
 //! [`term::Term`] stands between the commands and the real terminal, so that tests drive them with a script.
 
 pub mod commands;
@@ -249,22 +250,48 @@ pub fn report(term: &mut dyn Term, f: &Fail) -> i32 {
     }
 }
 
-/// Refuses a command of a person when the standard input or output is not a terminal. The text is the same as the
-/// daemon's: the person is told to open a terminal and start the command there.
+/// Whether the daemon runs in the strict mode (`verification.strict` of its status). A daemon that does not answer
+/// counts as strict: the command stops before it does anything.
+async fn strict_mode(client: &Arc<DaemonClient>, term: &dyn Term) -> bool {
+    match call(client, term, "cli_status", json!({})).await {
+        Ok(st) => st
+            .get("verification")
+            .and_then(|v| v.get("strict"))
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
+        // nothing runs: the command reports that itself, with its own words
+        Err(Fail::NoDaemon) => false,
+        Err(_) => true,
+    }
+}
+
+/// Refuses a command when the standard input or output is not a terminal and the daemon is in the strict mode (the
+/// text is the same as the daemon's: the person is told to open a terminal and start the command there). In the
+/// default mode a command without a terminal is what a script, a service or an agent runs, and it goes on.
 ///
 /// # Errors
 /// [`Fail::Human`].
-pub fn require_terminal(term: &dyn Term) -> Result<(), Fail> {
-    if term.is_input_tty() && term.is_output_tty() {
+pub async fn require_terminal(client: &Arc<DaemonClient>, term: &dyn Term) -> Result<(), Fail> {
+    if (term.is_input_tty() && term.is_output_tty()) || !strict_mode(client, term).await {
         Ok(())
     } else {
         Err(Fail::Human)
     }
 }
 
+static ASSUME_YES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// `--yes`: every yes or no question that a command asks is answered with yes (a script has nobody to answer).
+pub fn set_assume_yes(on: bool) {
+    ASSUME_YES.store(on, std::sync::atomic::Ordering::SeqCst);
+}
+
 /// Asks a yes or no question; the answer to a bare Enter is `default`. `y` and `yes` are always yes, and so are
 /// the words of the dictionary entry `cli.confirm.yesWords`.
 pub fn confirm(term: &mut dyn Term, question: &str, default: bool) -> bool {
+    if ASSUME_YES.load(std::sync::atomic::Ordering::SeqCst) {
+        return true;
+    }
     let hint = if default {
         i18n::t!("cli.confirm.hintDefaultYes")
     } else {

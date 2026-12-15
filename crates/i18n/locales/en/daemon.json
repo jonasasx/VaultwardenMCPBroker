@@ -173,5 +173,10 @@
   "daemon.verify.weaken.idleLock": "lock the vault later or never when idle",
   "daemon.verify.riskUpdatesOff": "The broker will stop looking for new versions: security fixes and a required update will not even be shown. You will have to check by hand.",
   "daemon.verify.riskIdleLock": "The vault will stay unlocked longer while nobody uses the computer, or until you lock it. Anything that gets to the broker in that time finds it open.",
-  "daemon.verify.reasonProgram": "Replace the broker program with a file whose hash was typed"
+  "daemon.verify.reasonProgram": "Replace the broker program with a file whose hash was typed",
+  "daemon.settings.userVerificationPinned": "The administrator requires confirmation by the operating system on this computer (policy.json): it cannot be turned off here.",
+  "daemon.verify.riskUserVerification": "The operating system will stop asking you on the screen. From now on anything that runs as your user on this computer can send the saved sign-in away, weaken the protection and answer agent requests without a question.",
+  "daemon.verify.weaken.userVerification": "turn off confirmation by the operating system",
+  "daemon.cli.userVerificationValues": "Value: off or ask",
+  "daemon.http.userVerificationValues": "Confirmation by the operating system: off or ask"
 }

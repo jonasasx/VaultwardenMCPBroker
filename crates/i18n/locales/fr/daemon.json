@@ -173,5 +173,10 @@
   "daemon.verify.weaken.idleLock": "verrouiller le coffre plus tard ou jamais en cas d’inactivité",
   "daemon.verify.riskUpdatesOff": "Le broker cessera de chercher de nouvelles versions : les correctifs de sécurité et une mise à jour obligatoire ne seront même pas signalés. Vous devrez vérifier à la main.",
   "daemon.verify.riskIdleLock": "Le coffre restera déverrouillé plus longtemps tant que personne n’utilise l’ordinateur, ou jusqu’à ce que vous le verrouilliez. Tout ce qui atteint le broker pendant ce temps le trouve ouvert.",
-  "daemon.verify.reasonProgram": "Remplacer le programme du broker par un fichier dont l’empreinte a été saisie à la main"
+  "daemon.verify.reasonProgram": "Remplacer le programme du broker par un fichier dont l’empreinte a été saisie à la main",
+  "daemon.settings.userVerificationPinned": "L’administrateur exige la confirmation par le système d’exploitation sur cet ordinateur (policy.json) : on ne peut pas la désactiver ici.",
+  "daemon.verify.riskUserVerification": "Le système d’exploitation ne vous demandera plus rien à l’écran. Désormais, tout processus exécuté sous votre utilisateur sur cet ordinateur pourra envoyer la connexion enregistrée, affaiblir la protection et répondre aux demandes des agents sans poser de question.",
+  "daemon.verify.weaken.userVerification": "désactiver la confirmation par le système d’exploitation",
+  "daemon.cli.userVerificationValues": "Valeur : off ou ask",
+  "daemon.http.userVerificationValues": "Confirmation par le système d’exploitation : off ou ask"
 }

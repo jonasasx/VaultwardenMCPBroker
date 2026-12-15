@@ -173,5 +173,10 @@
   "daemon.verify.weaken.idleLock": "den Tresor bei Inaktivität später oder nie sperren",
   "daemon.verify.riskUpdatesOff": "Der Broker sucht nicht mehr nach neuen Versionen: Sicherheitskorrekturen und ein erforderliches Update werden nicht einmal angezeigt. Sie müssen von Hand prüfen.",
   "daemon.verify.riskIdleLock": "Der Tresor bleibt länger entsperrt, während niemand den Computer benutzt, oder bis Sie ihn sperren. Alles, was in dieser Zeit den Broker erreicht, findet ihn offen.",
-  "daemon.verify.reasonProgram": "Das Broker-Programm durch eine Datei ersetzen, deren Hash von Hand eingegeben wurde"
+  "daemon.verify.reasonProgram": "Das Broker-Programm durch eine Datei ersetzen, deren Hash von Hand eingegeben wurde",
+  "daemon.settings.userVerificationPinned": "Der Administrator verlangt die Bestätigung durch das Betriebssystem auf diesem Computer (policy.json): Sie lässt sich hier nicht ausschalten.",
+  "daemon.verify.riskUserVerification": "Das Betriebssystem fragt Sie nicht mehr am Bildschirm. Ab jetzt kann jeder Prozess, der als Ihr Benutzer auf diesem Computer läuft, die gespeicherte Anmeldung wegschicken, den Schutz abschwächen und Anfragen von Agenten ohne Rückfrage beantworten.",
+  "daemon.verify.weaken.userVerification": "Bestätigung durch das Betriebssystem ausschalten",
+  "daemon.cli.userVerificationValues": "Wert: off oder ask",
+  "daemon.http.userVerificationValues": "Bestätigung durch das Betriebssystem: off oder ask"
 }

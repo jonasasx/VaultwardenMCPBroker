@@ -2,18 +2,21 @@
 //! `settings`, `send`, `receive`, `status`): everything a person does in the window, from a terminal, for a
 //! machine without a screen (docs/cli.md).
 //!
-//! A method that changes something or carries a password belongs to a person at a terminal. The daemon admits it
-//! only when the client says that its standard input and output are a terminal and none of the processes above the
-//! client is a recognised agent (the same chain as for `open_window`); every such call is written to the journal as
-//! `tool: cli` with the initiator. Reading methods (`cli_status`, `cli_log`, `cli_decisions`, `cli_settings_get`,
-//! `cli_approvals` without `watch`) have no such condition: they return what the window shows without a login.
+//! In the default mode (`user_verification = off`) every method works for whoever can reach the IPC, on a machine
+//! with a screen and on one without: the caller is identified (the client name, the agent found among its parents)
+//! for the journal only, and every call that changes something is written as `tool: cli` with the initiator.
 //!
-//! The terminal flag comes from the client and the daemon cannot check it, and the chain of parents is a list of
-//! process names: both are hints that a detached process (`nohup`, `setsid`, a pty from `script`) passes. They are
-//! never the authority. What hands out key material (`cli_export`) or weakens the protection (`cli_settings_set`)
+//! In the strict mode (`user_verification = ask`, opt-in, or pinned by the administrator) a method that changes
+//! something or carries a password belongs to a person at a terminal: the daemon admits it only when the client says
+//! that its standard input and output are a terminal and none of the processes above the client is a recognised
+//! agent (the same chain as for `open_window`). Both are hints that a detached process (`nohup`, `setsid`, a pty from
+//! `script`) passes, so what hands out key material (`cli_export`) or weakens the protection (`cli_settings_set`)
 //! also needs the verification of [`crate::verify`]: the operating system asks the person on the screen, and the
 //! answer comes to the daemon, not through the client (docs/user-verification.md). The answers to requests
-//! (`cli_approve`) need it as well wherever the machine can ask.
+//! (`cli_approve`) need it as well.
+//!
+//! Reading methods (`cli_status`, `cli_log`, `cli_decisions`, `cli_settings_get`, `cli_approvals` without `watch`)
+//! have no such condition in either mode: they return what the window shows without a login.
 
 use std::sync::Arc;
 
@@ -29,8 +32,8 @@ use crate::ipc::PeerInfo;
 use crate::ipc_server::window_open_allowed;
 use crate::proto::{code, human_required_text, message};
 use crate::settings::{
-    ApprovalMode, HeadlessMode, RETENTION_CHOICES, Settings, UpdatePolicy, Weakening,
-    parse_allow_all_for, weakenings,
+    ApprovalMode, HeadlessMode, RETENTION_CHOICES, Settings, UpdatePolicy, UserVerification,
+    Weakening, parse_allow_all_for, weakenings,
 };
 use crate::vault::{Factor, UnlockOutcome, UnlockRequest, VaultError};
 use crate::verify::{Proof, Purpose, require_user, weakening_detail};
@@ -88,6 +91,7 @@ pub fn weakening_risk(w: Weakening) -> String {
         Weakening::IdleLock => i18n::t!("daemon.verify.riskIdleLock"),
         Weakening::ServerAddress => i18n::t!("daemon.verify.riskServerAddress"),
         Weakening::Headless => i18n::t!("daemon.verify.riskHeadless"),
+        Weakening::UserVerification => i18n::t!("daemon.verify.riskUserVerification"),
     }
 }
 
@@ -114,9 +118,18 @@ async fn verified(
         "pid:{}",
         peer.pid.map_or_else(|| "?".to_string(), |p| p.to_string())
     );
-    require_user(app, purpose, detail, proof.as_ref(), "cli", &owner)
-        .await
-        .map_err(|d| CliFail::with(d.code(), d.text(), d.data()))
+    let caller = window_open_allowed(&app.parent_chain_of(peer.pid)).err();
+    require_user(
+        app,
+        purpose,
+        detail,
+        proof.as_ref(),
+        "cli",
+        &owner,
+        caller.as_deref(),
+    )
+    .await
+    .map_err(|d| CliFail::with(d.code(), d.text(), d.data()))
 }
 
 /// What a request of an agent says in the question that the system asks: the agent and the item.
@@ -193,7 +206,9 @@ const HUMAN: Gate = Gate {
     limited: true,
 };
 
-/// Admits a call of a person at a terminal, or refuses it with [`code::HUMAN_REQUIRED`].
+/// Admits a call and journals it. In the strict mode only a person at a terminal passes, and anything else is refused
+/// with [`code::HUMAN_REQUIRED`]. In the default mode nobody is refused for who they are: the caller (the agent found
+/// among its parents, or `terminal`) goes to the journal and that is all.
 fn human(
     app: &App,
     peer: &PeerInfo,
@@ -210,7 +225,9 @@ fn human(
     };
     let chain = app.parent_chain_of(peer.pid);
     let agent = window_open_allowed(&chain).err();
-    let refusal = if gate.tty && !(flag("stdin") && flag("stdout")) {
+    let refusal = if !app.strict() {
+        None
+    } else if gate.tty && !(flag("stdin") && flag("stdout")) {
         Some("no terminal")
     } else if agent.is_some() && !app.skip_agent_check {
         Some("an agent is among the parent processes")
@@ -232,7 +249,9 @@ fn human(
         );
         return Err(CliFail::new(code::HUMAN_REQUIRED, human_required_text()));
     }
+    // the limit of commands per minute is a brake for the strict mode; a script of the default mode may loop
     if gate.limited
+        && app.strict()
         && let Err(wait) = app.cli_limiter.hit(app.clock.now())
     {
         return Err(CliFail::new(
@@ -285,7 +304,7 @@ pub fn status_json(app: &App) -> Value {
             "shows_ui": app.window.shows_ui(),
         },
         "protection": {"ask_on_first_use": s.ask_on_first_use, "bind_host": s.bind_host},
-        "verification": app.verifier.status_json(),
+        "verification": app.verification_json(),
         "approval": app.allow_all.state_json(),
         "approval_default": crate::settings::DEFAULT_APPROVAL_MODE.as_str(),
         "default_retention_days": s.retention_days,
@@ -317,8 +336,10 @@ fn settings_view(app: &App) -> Value {
             "language": s.language,
             "approval_mode": s.approval_mode.as_str(),
             "allow_all_until": s.allow_all_until,
+            "user_verification": s.user_verification.as_str(),
         },
         "approval": app.allow_all.state_json(),
+        "verification": app.verification_json(),
         "headless_now": app.window.is_headless(),
         "policy": {
             "max_retention_days": app.policy.max_retention_days,
@@ -434,6 +455,9 @@ fn approvals(app: &App, peer: &PeerInfo, params: &Value) -> Reply {
             },
         )?;
         app.window.terminal_ping();
+    } else if !app.strict() {
+        // in the default mode nobody has to run `watch`: a script that lists the requests is the observer
+        app.window.terminal_ping();
     }
     let v = app.vault.status();
     Ok(json!({
@@ -447,6 +471,9 @@ fn approvals(app: &App, peer: &PeerInfo, params: &Value) -> Reply {
 
 async fn approve(app: &App, peer: &PeerInfo, params: &Value) -> Reply {
     human(app, peer, params, "approve", HUMAN)?;
+    if !app.strict() {
+        app.window.terminal_ping();
+    }
     let id = str_of(params, "id");
     let d = match str_of(params, "decision").as_str() {
         "allow_once" | "once" => Decision::AllowOnce,
@@ -498,10 +525,16 @@ async fn approve(app: &App, peer: &PeerInfo, params: &Value) -> Reply {
 
 fn revoke(app: &App, peer: &PeerInfo, params: &Value) -> Reply {
     human(app, peer, params, "decisions_revoke", HUMAN)?;
+    let agent = window_open_allowed(&app.parent_chain_of(peer.pid)).err();
     let journal = |id: &str| {
         app.audit.daemon_event(
             "approval",
-            &[("decision", json!("revoked")), ("note", json!(id))],
+            &[
+                ("decision", json!("revoked")),
+                ("note", json!(id)),
+                ("via", json!("cli")),
+                ("agent", json!(agent)),
+            ],
         );
     };
     if params.get("all").and_then(Value::as_bool) == Some(true) {
@@ -579,6 +612,14 @@ fn settings_apply(app: &App, params: &Value, old: &Settings) -> Result<Settings,
             s.headless = HeadlessMode::parse(&value)
                 .ok_or_else(|| CliFail::field("headless", i18n::t!("daemon.cli.headlessValues")))?;
         }
+        "user_verification" => {
+            s.user_verification = UserVerification::parse(&value).ok_or_else(|| {
+                CliFail::field(
+                    "user_verification",
+                    i18n::t!("daemon.cli.userVerificationValues"),
+                )
+            })?;
+        }
         "update_policy" => {
             s.update_policy = UpdatePolicy::parse(&value).ok_or_else(|| {
                 CliFail::field("update_policy", i18n::t!("daemon.cli.updatePolicyValues"))
@@ -633,8 +674,10 @@ async fn settings_set(app: &App, peer: &PeerInfo, params: &Value) -> Reply {
     // a change that takes protection away: the person reads what it costs, then the operating system asks him
     // on the screen. Nothing the client sends stands in for that answer.
     let weak = weakenings(&old, &s);
+    // in the default mode nobody is asked, a terminal included: a script has nobody to answer "Make this change
+    // anyway?", and the risk is printed by the command, not demanded
     if !weak.is_empty() {
-        if params.get("confirm_risk").and_then(Value::as_bool) != Some(true) {
+        if app.strict() && params.get("confirm_risk").and_then(Value::as_bool) != Some(true) {
             return Err(CliFail::with(
                 code::CONFIRMATION_REQUIRED,
                 i18n::t!("daemon.cli.weakenConfirm"),
@@ -690,6 +733,13 @@ async fn settings_set(app: &App, peer: &PeerInfo, params: &Value) -> Reply {
     drop(txn);
     let initiator = window_open_allowed(&app.parent_chain_of(peer.pid)).err();
     app.settings_changed(&old, &s, "cli", initiator.as_deref());
+    app.journal_settings_diff(&old, &s, "cli", initiator.as_deref());
+    // the default mode asks nothing, so the reply says what the change took away
+    if !app.strict() && !weak.is_empty() {
+        let mut v = settings_view(app);
+        v["risk"] = json!(weakening_risks(&weak));
+        return Ok(v);
+    }
     if s.headless != old.headless {
         app.audit.daemon_event(
             "settings",

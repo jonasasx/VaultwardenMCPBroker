@@ -559,44 +559,37 @@ async fn a_daemon_that_is_not_in_the_session_of_the_user_cannot_ask_and_fails_cl
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn the_administrators_policy_turns_the_check_off_and_a_damaged_policy_does_not() {
+async fn the_policy_pins_ask_and_the_old_off_changes_nothing() {
+    // pinned: with nothing to ask with, the operations are refused (there is no fallback to the hints)
     let (e, c) = unlocked(Opts {
-        policy_json: Some(r#"{"user_verification": "off"}"#.into()),
+        policy_json: Some(r#"{"user_verification": "ask"}"#.into()),
         ..Opts::default()
     })
     .await;
     e.verifier.set_mode(None);
-    assert_eq!(
-        cli(&c, "cli_status", json!({})).await.unwrap()["verification"]["mode"],
-        "off"
-    );
-    // the hints are all that is left: the key leaves, the setting changes
-    assert!(cli(&c, "cli_export", json!({})).await.unwrap()["blob"].is_string());
-    cli(
-        &c,
-        "cli_settings_set",
-        json!({"key": "bind_host", "value": "false", "confirm_risk": true}),
-    )
-    .await
-    .unwrap();
-    assert!(!e.app().settings.get().bind_host);
+    let st = cli(&c, "cli_status", json!({})).await.unwrap();
+    assert_eq!(st["verification"]["mode"], "unavailable");
+    assert_eq!(st["verification"]["pinned"], true);
+    let r = cli(&c, "cli_export", json!({})).await;
+    assert_eq!(code_of(&r), "verification_unavailable", "{r:?}");
     assert!(e.verifier.prompts().is_empty());
     drop(e);
-    // anything but the word `off` leaves the check on, and so does a file that cannot be read
+    // `off` was the administrator's switch in 0.2.2; the default is off now and nothing is pinned by it
     for policy in [
-        r#"{"user_verification": "on"}"#,
+        r#"{"user_verification": "off"}"#,
         r#"{"user_verification": true}"#,
         "{ not json",
     ] {
         let e = Env::new(Opts {
             policy_json: Some(policy.into()),
-            ..Opts::default()
+            ..Opts::trusted()
         })
         .await;
         e.verifier.set_mode(None);
         let w = e.web_login().await;
         let st = w.status().await;
-        assert_eq!(st["verification"]["mode"], "unavailable", "{policy}: {st}");
+        assert_eq!(st["verification"]["mode"], "off", "{policy}: {st}");
+        assert_eq!(st["verification"]["pinned"], false, "{policy}: {st}");
     }
 }
 

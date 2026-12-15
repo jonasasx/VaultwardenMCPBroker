@@ -193,6 +193,7 @@ async fn unlock_takes_the_address_from_the_settings_and_the_administrator_and_th
             email: Some(e.acct.email.clone()),
             days: Some(3),
             password_stdin: false,
+            code: None,
         },
     )
     .await;

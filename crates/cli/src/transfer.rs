@@ -556,10 +556,10 @@ pub async fn send_over_ssh(
     opts: &SendOpts,
 ) -> i32 {
     let w = term.width();
-    if let Err(f) = require_terminal(term) {
+    if let Err(f) = require_terminal(client, term).await {
         return report(term, &f);
     }
-    // a person at a terminal, and the key must be there, before anything is started
+    // the key must be there, before anything is started
     match call(client, term, "cli_send_begin", json!({})).await {
         Ok(s) if s_of(&s, "state") == "unlocked" => {}
         Ok(_) => {

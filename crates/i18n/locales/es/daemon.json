@@ -173,5 +173,10 @@
   "daemon.verify.weaken.idleLock": "bloquear la caja fuerte más tarde o nunca al estar inactiva",
   "daemon.verify.riskUpdatesOff": "El broker dejará de buscar versiones nuevas: ni siquiera se mostrarán las correcciones de seguridad ni una actualización obligatoria. Tendrás que comprobarlo a mano.",
   "daemon.verify.riskIdleLock": "La caja fuerte seguirá desbloqueada más tiempo mientras nadie usa el equipo, o hasta que la bloquees. Todo lo que llegue al broker en ese tiempo lo encontrará abierto.",
-  "daemon.verify.reasonProgram": "Reemplazar el programa del broker con un archivo cuyo hash se escribió a mano"
+  "daemon.verify.reasonProgram": "Reemplazar el programa del broker con un archivo cuyo hash se escribió a mano",
+  "daemon.settings.userVerificationPinned": "El administrador exige la confirmación del sistema operativo en este equipo (policy.json): aquí no se puede desactivar.",
+  "daemon.verify.riskUserVerification": "El sistema operativo dejará de preguntarte en la pantalla. Desde ahora, cualquier proceso que se ejecute con tu usuario en este equipo podrá enviar el inicio de sesión guardado, reducir la protección y responder a las solicitudes de los agentes sin preguntar.",
+  "daemon.verify.weaken.userVerification": "desactivar la confirmación del sistema operativo",
+  "daemon.cli.userVerificationValues": "Valor: off o ask",
+  "daemon.http.userVerificationValues": "Confirmación del sistema operativo: off o ask"
 }

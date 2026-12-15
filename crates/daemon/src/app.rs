@@ -252,6 +252,9 @@ impl App {
         via: &str,
         agent: Option<&str>,
     ) {
+        if old.user_verification != new.user_verification {
+            self.window.clear_verified();
+        }
         if old.approval_mode == new.approval_mode && old.allow_all_until == new.allow_all_until {
             return;
         }
@@ -259,6 +262,89 @@ impl App {
         if self.allow_all.is_on() {
             self.approvals.auto_resolve_pending();
         }
+    }
+
+    /// Journals every change of a setting except the approval mode (which has its own entry), with the way in (`via`: `window`, `cli`, `installer`) and the agent seen among the callers, so that every
+    /// change of a setting has its caller in the trail whatever the mode. The values are not secret.
+    pub fn journal_settings_diff(
+        &self,
+        old: &crate::settings::Settings,
+        new: &crate::settings::Settings,
+        via: &str,
+        agent: Option<&str>,
+    ) {
+        let mut notes: Vec<String> = Vec::new();
+        if old.ask_on_first_use != new.ask_on_first_use {
+            notes.push(format!("ask_on_first_use={}", new.ask_on_first_use));
+        }
+        if old.bind_host != new.bind_host {
+            notes.push(format!("bind_host={}", new.bind_host));
+        }
+        if old.update_policy != new.update_policy {
+            notes.push(format!("update_policy={}", new.update_policy.as_str()));
+        }
+        if old.retention_days != new.retention_days {
+            notes.push(format!("retention_days={}", new.retention_days));
+        }
+        if old.headless != new.headless {
+            notes.push(format!("headless={}", new.headless.as_str()));
+        }
+        if old.server != new.server {
+            notes.push(format!("server={}", journal_url(&new.server)));
+        }
+        if old.email != new.email {
+            notes.push(format!("email={}", new.email));
+        }
+        if old.idle_lock_minutes != new.idle_lock_minutes {
+            notes.push(format!("idle_lock_minutes={}", new.idle_lock_minutes));
+        }
+        if old.language != new.language {
+            notes.push(format!("language={}", new.language));
+        }
+        if old.user_verification != new.user_verification {
+            notes.push(format!(
+                "user_verification={}",
+                new.user_verification.as_str()
+            ));
+        }
+        if notes.is_empty() {
+            return;
+        }
+        self.audit.daemon_event(
+            "settings",
+            &[
+                ("note", serde_json::json!(notes.join(" "))),
+                ("status", serde_json::json!("ok")),
+                ("initiator", serde_json::json!(via)),
+                ("agent", serde_json::json!(agent)),
+            ],
+        );
+    }
+
+    /// Whether the strict mode is on (`user_verification = ask`, or pinned by the administrator): the operating
+    /// system asks the person before key material leaves and before a protection is weakened, and the hints of the
+    /// terminal and the window (a terminal flag, an agent among the parents, a window an agent opened) refuse.
+    /// Off (the default): nothing refuses by who the caller is, and every such action is journalled with its caller.
+    #[must_use]
+    pub fn strict(&self) -> bool {
+        !self.verifier.is_off()
+    }
+
+    /// The verification part of the status answers of the window and the terminal.
+    #[must_use]
+    pub fn verification_json(&self) -> serde_json::Value {
+        let mut v = self.verifier.status_json();
+        if let Some(o) = v.as_object_mut() {
+            o.insert(
+                "setting".into(),
+                serde_json::json!(self.settings.get().user_verification.as_str()),
+            );
+            o.insert(
+                "pinned".into(),
+                serde_json::json!(self.policy.user_verification_ask),
+            );
+        }
+        v
     }
 
     /// Plugs in the agents and wrapping (once).
@@ -369,4 +455,10 @@ pub fn found_agents() -> Vec<FoundAgent> {
         found: home.as_ref().is_some_and(|h| h.join(dir).is_dir()),
     })
     .collect()
+}
+
+/// A server address for the journal: without a query or a fragment.
+#[must_use]
+pub fn journal_url(url: &str) -> String {
+    url.split(['?', '#']).next().unwrap_or("").to_string()
 }

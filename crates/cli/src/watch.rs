@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use crate::commands::VERIFY_WAIT;
 use crate::text::{Answer, Style, always_offered, answers_line, card, para, parse_answer, styled};
-use crate::{EXIT_OK, Fail, Line, Term, call, call_verified, report};
+use crate::{EXIT_OK, EXIT_USAGE, Fail, Line, Term, call, call_verified, report};
 
 /// Options of `watch`.
 #[derive(Clone, Debug)]
@@ -84,7 +84,13 @@ pub async fn run(client: &Arc<DaemonClient>, term: &mut dyn Term, opts: &WatchOp
     let st = Style::new(term.color());
     let w = term.width();
     if !(term.is_input_tty() && term.is_output_tty()) {
-        return report(term, &Fail::Human);
+        // the strict mode wants a person at a terminal; otherwise `watch` is simply an interactive command, and the
+        // one without a terminal is `approvals` with `approve`
+        if crate::require_terminal(client, term).await.is_err() {
+            return report(term, &Fail::Human);
+        }
+        term.err(&para(&i18n::t!("cli.watch.needTerminal"), w));
+        return EXIT_USAGE;
     }
     if !term.out(&format!(
         "{}{}",

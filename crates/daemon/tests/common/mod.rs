@@ -83,6 +83,20 @@ pub struct Opts {
     /// Whether the session of the daemon is the one of the user at the console (the daemon opens a browser and
     /// shows notifications only then). `None`: yes, as for a screen.
     pub console: Option<bool>,
+    /// The strict mode (`user_verification = ask`, pinned in the policy): the checks of the terminal and the window
+    /// and the questions of the operating system. The default of the product is off, but most of these tests were
+    /// written for the strict mode and keep it; the tests of the default mode say `Opts::trusted()`.
+    pub strict: bool,
+}
+
+impl Opts {
+    /// The default mode of the product: nothing is asked, nobody is refused for who they are.
+    pub fn trusted() -> Opts {
+        Opts {
+            strict: false,
+            ..Opts::default()
+        }
+    }
 }
 
 impl Default for Opts {
@@ -93,6 +107,7 @@ impl Default for Opts {
             policy_json: None,
             skip_agent_check: true,
             console: None,
+            strict: true,
         }
     }
 }
@@ -134,11 +149,17 @@ impl Env {
                     if v.get("allow_weak_kdf").is_none() {
                         v["allow_weak_kdf"] = json!(true);
                     }
+                    if opts.strict && v.get("user_verification").is_none() {
+                        v["user_verification"] = json!("ask");
+                    }
                     v.to_string()
                 }
                 // a damaged file is a case of its own
                 Err(_) => p.clone(),
             },
+            None if opts.strict => {
+                json!({"allow_weak_kdf": true, "user_verification": "ask"}).to_string()
+            }
             None => json!({"allow_weak_kdf": true}).to_string(),
         };
         std::fs::write(dir.join("policy.json"), policy).unwrap();
@@ -206,7 +227,13 @@ impl Env {
                 if v.get("allow_weak_kdf").is_none() {
                     v["allow_weak_kdf"] = json!(true);
                 }
+                if self.opts.strict && v.get("user_verification").is_none() {
+                    v["user_verification"] = json!("ask");
+                }
                 v.to_string()
+            }
+            None if self.opts.strict => {
+                json!({"allow_weak_kdf": true, "user_verification": "ask"}).to_string()
             }
             None => json!({"allow_weak_kdf": true}).to_string(),
         };

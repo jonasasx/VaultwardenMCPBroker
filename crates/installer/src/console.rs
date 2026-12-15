@@ -78,8 +78,16 @@ mod imp {
         }
     }
 
-    /// A message box with an OK button.
+    /// A message box with an OK button. Not in a session that nobody sees (a service, a task without a logon, a
+    /// login over SSH that had no console): a box there would wait for a click that cannot come, and a machine without
+    /// a screen is a first-class case (docs/headless.md). The text goes to the standard output when there is one.
     pub fn message_box(title: &str, text: &str) {
+        if !daemon::sys::in_active_session() {
+            if !std_missing(STD_OUTPUT_HANDLE) {
+                println!("{text}");
+            }
+            return;
+        }
         let w = |s: &str| -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() };
         let (t, c) = (w(title), w(text));
         // SAFETY: both strings are NUL-terminated and outlive the call.

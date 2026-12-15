@@ -289,7 +289,11 @@ fn open_window(
         .take(16)
         .collect();
     let chain = app.parent_chain_of(peer.pid);
-    if let Err(agent) = window_open_allowed(&chain)
+    let agent_seen = window_open_allowed(&chain).err();
+    // in the strict mode a caller with an agent among its parents gets no window (it would answer its own requests);
+    // in the default mode the window opens for it and the journal names the agent
+    if let Some(agent) = agent_seen.clone()
+        && app.strict()
         && !app.skip_agent_check
     {
         {
@@ -319,8 +323,21 @@ fn open_window(
     let url = if with_url {
         app.window.login_url_for(&view, None, "dev")
     } else {
-        app.window.url_for_user(&view, None)
+        app.window
+            .url_for_user(&view, agent_seen.as_deref().filter(|_| !app.strict()))
     };
+    if !with_url {
+        app.audit.daemon_event(
+            "window",
+            &[
+                ("note", json!("open granted")),
+                ("agent", json!(agent_seen)),
+                ("pid", json!(peer.pid)),
+                ("via", json!("open")),
+                ("status", json!("ok")),
+            ],
+        );
+    }
     match url {
         Some(url) => Ok(Zeroizing::new(json!({"url": url}).to_string().into_bytes())),
         None => Err(IpcError {

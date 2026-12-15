@@ -119,9 +119,26 @@ impl Sb {
             .env("VW_MCP_BROKER_LANG", "en")
             // the tests run under an agent themselves; the refusal for an agent has a test of its own
             .env("VW_MCP_BROKER_SKIP_AGENT_CHECK", "1")
-            .env("VW_MCP_BROKER_POLICY", self.root.join("no-policy.json"))
+            .env(
+                "VW_MCP_BROKER_POLICY",
+                if self.strict_policy().exists() {
+                    self.strict_policy()
+                } else {
+                    self.root.join("no-policy.json")
+                },
+            )
             .stdin(Stdio::null());
         c
+    }
+
+    /// The administrator's policy that pins the strict mode (`user_verification = ask`): the tests of the checks that
+    /// only the strict mode has call `make_strict` first. The default of the product is off.
+    fn strict_policy(&self) -> PathBuf {
+        self.root.join("strict-policy.json")
+    }
+
+    fn make_strict(&self) {
+        std::fs::write(self.strict_policy(), r#"{"user_verification": "ask"}"#).unwrap();
     }
 
     fn run(&self, exe: &Path, args: &[&str]) -> Output {
@@ -432,6 +449,7 @@ fn dry_run_shows_the_plan_and_changes_nothing() {
 #[test]
 fn setup_approval_mode_allow_all_needs_a_person_and_ask_is_written() {
     let sb = Sb::new(&["claude"]);
+    sb.make_strict();
     sb.run(&broker(), &["version"]);
     // the unattended mode from a process without a terminal (an agent's pipes, a script): refused before anything
     // is installed or written
@@ -1188,6 +1206,7 @@ VWTEST version=9.9.9
 fn window_access_open_is_refused_for_a_caller_that_has_an_agent_among_its_parents() {
     use std::os::windows::process::CommandExt;
     let sb = Sb::new(&["claude"]);
+    sb.make_strict();
     let o = sb.run(&broker(), &["setup", "--no-open"]);
     assert!(o.status.success(), "{}", text(&o));
     let exe = sb.installed();
@@ -1211,7 +1230,7 @@ fn window_access_open_is_refused_for_a_caller_that_has_an_agent_among_its_parent
             .env("VW_MCP_BROKER_SESSION", "screen")
             .env("VW_MCP_BROKER_KEY_STORE", "file")
             .env("VW_MCP_BROKER_LANG", "en")
-            .env("VW_MCP_BROKER_POLICY", sb.root.join("no-policy.json"))
+            .env("VW_MCP_BROKER_POLICY", sb.strict_policy())
             .raw_arg(format!("/D /C \"\"{}\" open{extra}\"", exe.display()))
             .stdin(Stdio::null());
         // an already running daemon (started by `setup` with the switch) would skip the rule: stop it first
@@ -1240,6 +1259,7 @@ fn window_access_open_is_refused_for_a_caller_that_has_an_agent_among_its_parent
 #[test]
 fn window_access_open_is_refused_for_a_caller_that_has_an_agent_among_its_parents() {
     let sb = Sb::new(&["claude"]);
+    sb.make_strict();
     let o = sb.run(&broker(), &["setup", "--no-open"]);
     assert!(o.status.success(), "{}", text(&o));
     let exe = sb.installed();
@@ -1908,4 +1928,282 @@ fn an_update_that_cannot_tell_whether_requests_wait_needs_the_users_word() {
     let o = sb.run_up(&broker(), &srv, &k, &["update", "--yes"]);
     assert!(o.status.success(), "{}", text(&o));
     assert_eq!(std::fs::read(&exe).unwrap(), new_bytes);
+}
+
+// ---------- a machine without a screen, driven through the command line only ----------
+
+/// Runs a command with the sandbox's session and the policy that lets the fake vault's weak key derivation pass: a
+/// machine without a screen (`VW_MCP_BROKER_SESSION=headless`), no terminal, standard input closed.
+fn headless_cmd(sb: &Sb, exe: &Path, policy: &Path) -> Command {
+    let mut c = sb.cmd(exe);
+    c.env("VW_MCP_BROKER_SESSION", "headless")
+        .env("VW_MCP_BROKER_POLICY", policy)
+        .env("VW_MCP_BROKER_UPDATE_TICK_MS", "86400000");
+    c
+}
+
+/// A process that an agent running as a service would start: its own process group (Windows: detached and a group of
+/// its own), no terminal, output in a file.
+fn detached(mut c: Command, out: &Path) -> Output {
+    let _g = SPAWN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let file = std::fs::File::create(out).unwrap();
+    c.stdin(Stdio::null())
+        .stdout(file.try_clone().unwrap())
+        .stderr(file);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        c.process_group(0);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+        c.creation_flags(0x0000_0008 | 0x0000_0200);
+    }
+    let status = c.status().unwrap();
+    Output {
+        status,
+        stdout: std::fs::read(out).unwrap_or_default(),
+        stderr: Vec::new(),
+    }
+}
+
+/// The same command started by an "agent": a program named `claude` that runs it as its child, so that the daemon sees
+/// an agent among the parent processes of the caller (on Unix the fake agent CLI of the sandbox, on Windows a copy
+/// of the command interpreter under that name).
+fn as_agent(sb: &Sb, inner: &Command) -> Command {
+    let program = inner.get_program().to_string_lossy().into_owned();
+    let args: Vec<String> = inner
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    #[cfg(unix)]
+    let mut c = {
+        let mut c = Command::new(sb.bin.join("claude"));
+        c.arg("run").arg(&program).args(&args);
+        c
+    };
+    #[cfg(windows)]
+    let mut c = {
+        use std::os::windows::process::CommandExt;
+        let claude = sb.root.join("agent").join("claude.exe");
+        std::fs::create_dir_all(claude.parent().unwrap()).unwrap();
+        if !claude.exists() {
+            std::fs::copy(r"C:\Windows\System32\cmd.exe", &claude).unwrap();
+        }
+        let mut c = Command::new(&claude);
+        c.raw_arg(format!("/D /C \"\"{program}\" {}\"", args.join(" ")));
+        c
+    };
+    for (k, v) in inner.get_envs() {
+        match v {
+            Some(v) => c.env(k, v),
+            None => c.env_remove(k),
+        };
+    }
+    c
+}
+
+/// Everything the daemon journalled in the sandbox, as text.
+fn audit_text(sb: &Sb) -> String {
+    let mut all = String::new();
+    if let Ok(rd) = std::fs::read_dir(sb.data.join("audit")) {
+        for e in rd.flatten() {
+            all.push_str(&std::fs::read_to_string(e.path()).unwrap_or_default());
+        }
+    }
+    all
+}
+
+/// The machine of a server over SSH: no screen, no interactive session, nobody to answer a question. Everything goes
+/// through the command line: unlock with the password on the standard input, the unattended mode with no end (by a
+/// normal process and by one that an agent running as a service would start), a tool call that is allowed without a
+/// question, the update check, the status. docs/headless.md.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_machine_without_a_screen_is_driven_through_the_command_line_alone() {
+    use engine::testkit::{RpcClient, T_NOURI_PW, TestSrv, host_of};
+    use vwclient::KdfParams;
+    use vwclient::testkit::{Account, Fake, Item};
+
+    const EMAIL: &str = "Fake.User@example.test";
+    const MASTER: &str = "fake-master-pw-headless";
+
+    let sb = Sb::new(&["claude"]);
+    let exe = broker();
+    let fake = Fake::start(Account::new(EMAIL, MASTER, KdfParams::pbkdf2(5000))).await;
+    fake.add_item(&Item {
+        name: "nouri".into(),
+        pass: T_NOURI_PW.into(),
+        ..Item::default()
+    });
+    let srv = TestSrv::new();
+    let rel = serve();
+    let k = keys(31);
+    publish(
+        &rel,
+        &k,
+        &Pub::new(installer::config::VERSION, b"same".to_vec()),
+    );
+    let policy = sb.root.join("policy.json");
+    std::fs::write(&policy, r#"{"allow_weak_kdf": true}"#).unwrap();
+    let cmd = |args: &[&str]| {
+        let mut c = headless_cmd(&sb, &exe, &policy);
+        c.env("VW_MCP_BROKER_UPDATE_URL", rel.url())
+            .env("VW_MCP_BROKER_RELEASE_PUBKEY", &k.hex)
+            .args(args);
+        c
+    };
+    let run = |args: &[&str]| {
+        let _g = SPAWN
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        cmd(args).output().unwrap()
+    };
+    let get = |key: &str| {
+        String::from_utf8_lossy(&run(&["settings", "get", key]).stdout)
+            .trim()
+            .to_string()
+    };
+
+    // 1. unlock: the password on the standard input, no terminal; the command starts the daemon
+    let mut child = {
+        let _g = SPAWN
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        cmd(&[
+            "unlock",
+            "--password-stdin",
+            "--server",
+            &fake.srv.url,
+            "--email",
+            EMAIL,
+            "--days",
+            "7",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap()
+    };
+    writeln!(child.stdin.take().unwrap(), "{MASTER}").unwrap();
+    let o = child.wait_with_output().unwrap();
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("Unlocked until"), "{}", text(&o));
+    assert!(!text(&o).contains(MASTER));
+
+    // 2. the status of a machine without a screen
+    let o = run(&["status"]);
+    assert!(o.status.success(), "{}", text(&o));
+    for want in ["Vault: unlocked", "Mode: no screen", "Confirmations: off"] {
+        assert!(text(&o).contains(want), "{want}: {}", text(&o));
+    }
+
+    // 3. the unattended mode with no end: no terminal, no phrase, no screen, no question
+    let o = run(&[
+        "settings",
+        "set",
+        "approval_mode",
+        "allow_all",
+        "--for",
+        "forever",
+    ]);
+    assert!(o.status.success(), "{}", text(&o));
+    assert_eq!(get("approval_mode"), "allow_all");
+    let st = text(&run(&["status"]));
+    assert!(
+        st.contains("Unattended mode is on") && st.contains("until you turn it off"),
+        "{st}"
+    );
+
+    // 4. the same from a process that an agent running as a service would start: detached, no terminal
+    let o = run(&["settings", "set", "approval_mode", "ask"]);
+    assert!(o.status.success(), "{}", text(&o));
+    assert_eq!(get("approval_mode"), "ask");
+    let out = sb.root.join("detached.out");
+    let o = detached(
+        as_agent(
+            &sb,
+            &cmd(&[
+                "settings",
+                "set",
+                "approval_mode",
+                "allow_all",
+                "--for",
+                "forever",
+            ]),
+        ),
+        &out,
+    );
+    assert!(o.status.success(), "{}", text(&o));
+    assert_eq!(get("approval_mode"), "allow_all");
+    // every other weakening works the same way
+    for args in [
+        ["settings", "set", "bind_host", "false"],
+        ["settings", "set", "retention_days", "14"],
+        ["settings", "set", "update_policy", "auto"],
+        ["settings", "set", "bind_host", "true"],
+        ["settings", "set", "update_policy", "notify"],
+    ] {
+        let o = detached(as_agent(&sb, &cmd(&args)), &out);
+        assert!(o.status.success(), "{args:?}: {}", text(&o));
+    }
+    assert_eq!(get("retention_days"), "14");
+
+    // 5. a tool call through the MCP client is allowed without a question
+    let mut env: Vec<(String, String)> = cmd(&[])
+        .get_envs()
+        .filter_map(|(k, v)| Some((k.to_str()?.to_string(), v?.to_str()?.to_string())))
+        .collect();
+    env.push((
+        "VW_MCP_BROKER_ALLOW_PRIVATE_HOSTS".into(),
+        format!("{},{}", host_of(&srv.a_url), host_of(&srv.b_url)),
+    ));
+    let args: Vec<String> = ["mcp", "--client", "test-agent"].map(String::from).to_vec();
+    let (answer, is_err) = {
+        let c = RpcClient::start(&exe, &args, &env, false);
+        c.initialize();
+        tokio::task::block_in_place(|| {
+            c.call_tool(
+                "http_request",
+                &json!({
+                    "method": "POST",
+                    "url": format!("{}/echo", srv.a_url),
+                    "json": {"pw": "{{vw:nouri}}"}
+                }),
+            )
+        })
+    };
+    assert!(!is_err && answer.contains(r#""status": 200"#), "{answer}");
+    assert!(!answer.contains(T_NOURI_PW), "the value is in the answer");
+    assert!(
+        srv.log()
+            .iter()
+            .any(|l| String::from_utf8_lossy(&l.body).contains(T_NOURI_PW)),
+        "the target did not receive the value"
+    );
+    let trail = audit_text(&sb);
+    assert!(trail.contains(r#""decision":"allowed_auto""#), "{trail}");
+    assert!(!trail.contains(T_NOURI_PW) && !trail.contains(MASTER));
+    // the changes of the settings have their caller in the trail
+    assert!(
+        trail.contains(r#""tool":"verify""#) && trail.contains(r#""mode":"off""#),
+        "{trail}"
+    );
+    assert!(trail.contains(r#""initiator":"cli""#), "{trail}");
+    // the agent that changed the settings is named in the trail
+    assert!(trail.contains(r#""agent":"claude-code""#), "{trail}");
+
+    // 6. the update check works over SSH: exit 0 for the same version
+    let o = run(&["update", "--check"]);
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("latest version"), "{}", text(&o));
+
+    // 7. and the status at the end
+    let o = run(&["status"]);
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("Vault: unlocked"), "{}", text(&o));
 }

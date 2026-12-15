@@ -40,7 +40,12 @@ struct Site {
 impl Site {
     async fn new(fake: &Fake, screen: bool) -> Site {
         let dir = tmp_dir();
-        std::fs::write(dir.join("policy.json"), r#"{"allow_weak_kdf": true}"#).unwrap();
+        // these tests were written for the strict mode (the default of the product is off)
+        std::fs::write(
+            dir.join("policy.json"),
+            r#"{"allow_weak_kdf": true, "user_verification": "ask"}"#,
+        )
+        .unwrap();
         let opener = Arc::new(RecOpener::default());
         let mut c = DaemonConfig::new(Paths::new(dir.join("data")));
         c.policy_path = dir.join("policy.json");

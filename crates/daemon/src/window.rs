@@ -445,6 +445,12 @@ impl Window {
         v.insert(id.to_string(), now + crate::verify::SESSION_VERIFIED_FOR);
     }
 
+    /// Forgets every verified session: the strict mode was turned on or off, and a session that was marked while
+    /// nothing was asked must not stand for a question that is asked from now on.
+    pub fn clear_verified(&self) {
+        lock(&self.verified).clear();
+    }
+
     /// Whether the session passed the user verification within [`crate::verify::SESSION_VERIFIED_FOR`].
     #[must_use]
     pub fn is_verified(&self, id: &str) -> bool {

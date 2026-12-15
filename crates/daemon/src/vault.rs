@@ -709,6 +709,22 @@ impl Vault {
         let _txn = self.settings.txn();
         let mut s = self.settings.get();
         if s.server != server || s.email != email {
+            // the vault password goes to this address from now on: the change is in the trail with the sign-in
+            self.audit.daemon_event(
+                "settings",
+                &[
+                    (
+                        "note",
+                        serde_json::json!(format!(
+                            "server={} email={}",
+                            crate::app::journal_url(server),
+                            email
+                        )),
+                    ),
+                    ("status", serde_json::json!("ok")),
+                    ("initiator", serde_json::json!("unlock")),
+                ],
+            );
             s.server = server.to_string();
             s.email = email.to_string();
             let _ = self.settings.set(s);

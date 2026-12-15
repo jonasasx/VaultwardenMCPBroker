@@ -3,7 +3,8 @@
 //!
 //! The password reaches the daemon only through the IPC (a frame, wiped after use): it is not an argument of the
 //! command, not a variable of the environment, not a line of the history and not part of any message. With
-//! `--password-stdin` a person's script may pass it on the standard input, when that is not a terminal.
+//! `--password-stdin` a script, a service or an agent may pass it on the standard input, when that is not a terminal
+//! (docs/headless.md); `--code` gives the code of an authenticator app the same way.
 
 use std::sync::Arc;
 
@@ -26,6 +27,8 @@ pub struct UnlockOpts {
     pub days: Option<u32>,
     /// `--password-stdin`: the password comes on the standard input (which must not be a terminal).
     pub password_stdin: bool,
+    /// `--code`: the code of the second factor (an authenticator app), for a run that has nobody to type it.
+    pub code: Option<String>,
 }
 
 /// What the wizard asks in a line: the question, and the answer or `None` at the end of the input.
@@ -102,7 +105,13 @@ pub async fn run(client: &Arc<DaemonClient>, term: &mut dyn Term, opts: &UnlockO
             return EXIT_USAGE;
         }
     } else if !(term.is_input_tty() && term.is_output_tty()) {
-        return report(term, &Fail::Human);
+        // the strict mode wants a person at a terminal; otherwise there is nobody to type the password, and the
+        // command says how a script gives it
+        if crate::require_terminal(client, term).await.is_err() {
+            return report(term, &Fail::Human);
+        }
+        term.err(&para(&i18n::t!("cli.unlock.needTerminal"), w));
+        return EXIT_USAGE;
     }
 
     let status = match call(client, term, "cli_status", json!({})).await {
@@ -267,6 +276,7 @@ pub async fn run(client: &Arc<DaemonClient>, term: &mut dyn Term, opts: &UnlockO
     let mut send_password = true;
     let mut tf: Option<(String, Zeroizing<String>)> = None;
     let mut waited_code = false;
+    let mut code_flag = opts.code.clone().filter(|c| !c.trim().is_empty());
     let mut attempts = 0u32;
     loop {
         let mut p = json!({
@@ -309,10 +319,6 @@ pub async fn run(client: &Arc<DaemonClient>, term: &mut dyn Term, opts: &UnlockO
                     term.err(&para(&i18n::t!("cli.unlock.codeFailed"), w));
                     return EXIT_FAIL;
                 }
-                if opts.password_stdin {
-                    term.err(&para(&i18n::t!("cli.unlock.needCodeStdin"), w));
-                    return EXIT_FAIL;
-                }
                 let providers: Vec<String> = r
                     .get("providers")
                     .and_then(Value::as_array)
@@ -325,6 +331,33 @@ pub async fn run(client: &Arc<DaemonClient>, term: &mut dyn Term, opts: &UnlockO
                     .unwrap_or_default();
                 if providers.is_empty() {
                     term.err(&para(&i18n::t!("cli.unlock.factorUnsupported"), w));
+                    return EXIT_FAIL;
+                }
+                // the code from `--code` goes once, with the authenticator when the account has it; a wrong one is not
+                // repeated: nobody is there to type another
+                if let Some(c) = code_flag.take() {
+                    let provider = if providers.iter().any(|p| p == "authenticator") {
+                        "authenticator".to_string()
+                    } else {
+                        providers[0].clone()
+                    };
+                    tf = Some((provider, Zeroizing::new(c.trim().to_string())));
+                    send_password = false;
+                    continue;
+                }
+                if opts.password_stdin {
+                    // an account with only the code by e-mail: the first run asks for the code to be sent, the
+                    // second gives it with `--code` (the password goes again)
+                    if providers.iter().all(|p| p == "email") && !waited_code {
+                        match call(client, term, "cli_unlock_email", json!({})).await {
+                            Ok(_) => {
+                                term.err(&para(&i18n::t!("cli.unlock.emailCodeSent"), w));
+                            }
+                            Err(f) => return report(term, &f),
+                        }
+                        return EXIT_FAIL;
+                    }
+                    term.err(&para(&i18n::t!("cli.unlock.needCodeStdin"), w));
                     return EXIT_FAIL;
                 }
                 if r.get("retry").and_then(Value::as_bool) == Some(true) {

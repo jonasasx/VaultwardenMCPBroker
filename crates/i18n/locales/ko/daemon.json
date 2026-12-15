@@ -169,5 +169,10 @@
   "daemon.verify.weaken.idleLock": "유휴 시 보관함 잠금을 늦추거나 끄기",
   "daemon.verify.riskUpdatesOff": "브로커가 새 버전 확인을 중단합니다. 보안 수정과 필수 업데이트도 표시되지 않으므로 직접 확인해야 합니다.",
   "daemon.verify.riskIdleLock": "컴퓨터를 아무도 사용하지 않는 동안 보관함이 더 오래(또는 직접 잠글 때까지) 열려 있게 됩니다. 그동안 브로커에 접근하는 모든 것이 열린 상태를 보게 됩니다.",
-  "daemon.verify.reasonProgram": "해시를 직접 입력한 파일로 브로커 프로그램 교체"
+  "daemon.verify.reasonProgram": "해시를 직접 입력한 파일로 브로커 프로그램 교체",
+  "daemon.settings.userVerificationPinned": "관리자가 이 컴퓨터에서 운영 체제의 확인을 요구합니다(policy.json). 여기서는 끌 수 없습니다.",
+  "daemon.verify.riskUserVerification": "운영 체제가 화면에서 더 이상 묻지 않습니다. 이제부터 이 컴퓨터에서 내 사용자로 실행되는 모든 프로세스가 묻지 않고 저장된 로그인을 보내고, 보호를 낮추고, 에이전트 요청에 답할 수 있습니다.",
+  "daemon.verify.weaken.userVerification": "운영 체제의 확인 끄기",
+  "daemon.cli.userVerificationValues": "값: off 또는 ask",
+  "daemon.http.userVerificationValues": "운영 체제의 확인: off 또는 ask"
 }

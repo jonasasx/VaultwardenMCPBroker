@@ -272,7 +272,7 @@ pub async fn approve(
             return EXIT_USAGE;
         }
     };
-    if let Err(f) = require_terminal(term) {
+    if let Err(f) = require_terminal(client, term).await {
         return report(term, &f);
     }
     let params = json!({"id": id, "decision": d});
@@ -481,7 +481,7 @@ pub async fn decisions(client: &Arc<DaemonClient>, term: &mut dyn Term, cmd: &De
             EXIT_OK
         }
         DecisionsCmd::Revoke(id) => {
-            if let Err(f) = require_terminal(term) {
+            if let Err(f) = require_terminal(client, term).await {
                 return report(term, &f);
             }
             match call(client, term, "cli_decision_revoke", json!({"id": id})).await {
@@ -493,7 +493,7 @@ pub async fn decisions(client: &Arc<DaemonClient>, term: &mut dyn Term, cmd: &De
             }
         }
         DecisionsCmd::RevokeAll => {
-            if let Err(f) = require_terminal(term) {
+            if let Err(f) = require_terminal(client, term).await {
                 return report(term, &f);
             }
             let n = match call(client, term, "cli_decisions", json!({})).await {
@@ -565,6 +565,11 @@ fn setting_rows(v: &Value) -> Vec<(&'static str, String, String)> {
             "approval_mode",
             s_of(&s, "approval_mode").to_string(),
             desc("approval_mode"),
+        ),
+        (
+            "user_verification",
+            s_of(&s, "user_verification").to_string(),
+            desc("user_verification"),
         ),
         (
             "headless",
@@ -656,7 +661,7 @@ pub async fn settings(client: &Arc<DaemonClient>, term: &mut dyn Term, cmd: &Set
             let Some((key, value, duration)) = cmd.set_parts() else {
                 return EXIT_USAGE;
             };
-            if let Err(f) = require_terminal(term) {
+            if let Err(f) = require_terminal(client, term).await {
                 return report(term, &f);
             }
             let mut params = json!({"key": key, "value": value});
@@ -680,12 +685,21 @@ pub async fn settings(client: &Arc<DaemonClient>, term: &mut dyn Term, cmd: &Set
                     call(client, term, "cli_settings_set", params.clone()).await
                 };
                 match res {
-                    Ok(_) => {
+                    Ok(reply) => {
                         term.out(&format!(
                             "{}
 ",
                             st.good(&i18n::t!("cli.settings.changed", key = key))
                         ));
+                        // the default mode asks nothing: the reply names what the change took away
+                        if let Some(risk) = reply.get("risk").and_then(Value::as_str) {
+                            term.out(&styled(
+                                &i18n::t!("cli.settings.protectionWeakened"),
+                                w,
+                                |l| st.alarm(l),
+                            ));
+                            term.out(&para(risk, w));
+                        }
                         return EXIT_OK;
                     }
                     Err(Fail::Refused {
@@ -800,10 +814,15 @@ async fn confirm_weakening(
     verifier: &daemon::verify::Verifier,
     weakening: daemon::settings::Weakening,
 ) -> Result<(), i32> {
+    // in the default mode nothing is asked and nobody is refused for who they are (the journal names the caller): a
+    // setup run by a script, a service or an agent writes the setting
+    if verifier.is_off() {
+        return Ok(());
+    }
     let st = Style::new(term.color());
     let w = term.width();
     let agent = daemon::ipc_server::window_open_allowed(chain).is_err();
-    if require_terminal(term).is_err() || (agent && !skip_agent_check) {
+    if !(term.is_input_tty() && term.is_output_tty()) || (agent && !skip_agent_check) {
         return Err(report(term, &Fail::Human));
     }
     term.out(&styled(
