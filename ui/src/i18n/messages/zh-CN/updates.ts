@@ -20,6 +20,8 @@ export default {
   'updates.status.applying': '正在更新到版本 {version}。Broker 将重启，窗口会断开连接几秒钟。',
   'updates.status.error': '无法检查更新。',
   'updates.status.errorChecked': '无法检查更新。上次尝试：{date}。',
+  'updates.checking': '正在检查更新…',
+  'updates.downloading': '正在下载版本 {version} 并验证其签名…',
 
   // Result of the last update
   'updates.result.applied': '{date}：已从版本 {from} 更新到 {to}。',

@@ -10,7 +10,8 @@
 //!
 //! Texts come from the dictionary of the daemon (`crates/i18n`, keys `daemon.updates.*`).
 
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -21,9 +22,9 @@ use serde_json::{Value, json};
 use tokio::sync::Notify;
 
 use crate::app::App;
-use crate::clock::unix_secs;
+use crate::clock::{rfc3339, unix_secs};
 use crate::http::{Resp, err, json_resp, parse, read_body};
-use crate::integrations::{Fail, FailKind};
+use crate::integrations::Fail;
 use crate::settings::UpdatePolicy;
 use crate::window::SessionInfo;
 
@@ -40,6 +41,11 @@ fn text_unavailable() -> String {
 /// Nothing to install.
 fn text_no_update() -> String {
     i18n::t!("daemon.updates.noUpdate")
+}
+
+/// Another check or install is still running.
+fn text_busy() -> String {
+    i18n::t!("daemon.updates.busy")
 }
 
 fn internal_error() -> Resp {
@@ -108,6 +114,128 @@ pub struct UpdateStatus {
     /// The automatic install leaves this version alone (the user rolled it back, or it failed a short while ago).
     #[serde(skip)]
     pub auto_hold: bool,
+}
+
+/// What a job of the window does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobKind {
+    /// Ask the release server.
+    Check,
+    /// Download, verify and start the helper that installs.
+    Apply,
+}
+
+/// How far a job is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobPhase {
+    /// Still working: the window asks `GET /api/update` again.
+    Running,
+    /// Finished without an error.
+    Done,
+    /// Finished with `error`.
+    Failed,
+}
+
+/// Why a job failed.
+#[derive(Clone, Debug, Serialize)]
+pub struct JobError {
+    /// The code of the window API (`update_check_failed`, `update_download_failed`, ...).
+    pub code: String,
+    /// The text for the user, in the language of the daemon.
+    pub message: String,
+}
+
+/// A check or an install that the window started. The request that starts it answers at once (a check over a slow
+/// network or a download takes longer than the window waits for one answer); the window reads the progress from
+/// `GET /api/update`, field `job`. Only one job runs at a time; the last one stays visible until the next starts.
+#[derive(Clone, Debug, Serialize)]
+pub struct Job {
+    /// Number of the job, unique in this process.
+    pub id: u64,
+    /// What it does.
+    pub kind: JobKind,
+    /// How far it is.
+    pub phase: JobPhase,
+    /// When it started, RFC 3339.
+    pub started_at: String,
+    /// When it ended, RFC 3339.
+    pub finished_at: Option<String>,
+    /// Why it failed.
+    pub error: Option<JobError>,
+}
+
+static JOB_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// How old the last check may be before an open window checks again.
+pub const OPEN_CHECK_AFTER: Duration = Duration::from_secs(600);
+
+/// Registers a new job. `Err` carries the job that is still running.
+fn begin(app: &App, kind: JobKind) -> Result<Job, Job> {
+    let mut g = app
+        .update_job
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if let Some(j) = g.as_ref().filter(|j| j.phase == JobPhase::Running) {
+        return Err(j.clone());
+    }
+    let job = Job {
+        id: JOB_SEQ.fetch_add(1, Ordering::SeqCst),
+        kind,
+        phase: JobPhase::Running,
+        started_at: rfc3339(app.clock.now()),
+        finished_at: None,
+        error: None,
+    };
+    *g = Some(job.clone());
+    Ok(job)
+}
+
+fn finish(app: &App, id: u64, r: Result<(), Fail>) {
+    let mut g = app
+        .update_job
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if let Some(j) = g.as_mut().filter(|j| j.id == id) {
+        j.finished_at = Some(rfc3339(app.clock.now()));
+        match r {
+            Ok(()) => j.phase = JobPhase::Done,
+            Err(f) => {
+                j.phase = JobPhase::Failed;
+                j.error = Some(JobError {
+                    code: f.code.to_string(),
+                    message: f.message,
+                });
+            }
+        }
+    }
+}
+
+fn spawn_check(app: &Arc<App>, u: Arc<dyn Updater>) -> Result<Job, Job> {
+    let job = begin(app, JobKind::Check)?;
+    let app = Arc::clone(app);
+    let id = job.id;
+    tokio::spawn(async move {
+        let r = u.check().await.map(|_| ());
+        finish(&app, id, r);
+    });
+    Ok(job)
+}
+
+/// The window asks for the state: look for a new version when the last look is older than [`OPEN_CHECK_AFTER`].
+/// Not under `off`, not while an install runs, not while another job is going.
+fn check_on_open(app: &Arc<App>, u: &Arc<dyn Updater>, st: &UpdateStatus) {
+    if app.settings.get().update_policy == UpdatePolicy::Off || st.state == UpdateState::Applying {
+        return;
+    }
+    let now = unix_secs(app.clock.now());
+    let stale = st
+        .checked_unix
+        .is_none_or(|t| now.saturating_sub(t) >= OPEN_CHECK_AFTER.as_secs());
+    if stale {
+        let _ = spawn_check(app, Arc::clone(u));
+    }
 }
 
 /// What the daemon asks of the installer.
@@ -191,18 +319,13 @@ async fn view(app: &App) -> Option<Value> {
     );
     o.insert("blocked".into(), json!(blocked.map(Blocked::code)));
     o.insert("blocked_text".into(), json!(blocked.map(Blocked::text)));
+    let job = app
+        .update_job
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    o.insert("job".into(), json!(job));
     Some(v)
-}
-
-fn fail(f: &Fail) -> Resp {
-    let status = match f.kind {
-        FailKind::NotFound => StatusCode::NOT_FOUND,
-        FailKind::Conflict => StatusCode::CONFLICT,
-        FailKind::Failed => StatusCode::BAD_GATEWAY,
-        FailKind::Timeout => StatusCode::GATEWAY_TIMEOUT,
-        FailKind::Invalid => StatusCode::BAD_REQUEST,
-    };
-    err(status, f.code, &f.message)
 }
 
 /// Serves `/api/update…`; the session was checked by the caller.
@@ -221,17 +344,21 @@ pub async fn handle(
         );
     };
     match (method, segs) {
-        (&Method::GET, ["update"]) => match view(app).await {
-            Some(v) => json_resp(StatusCode::OK, &v),
-            None => internal_error(),
-        },
-        (&Method::POST, ["update", "check"]) => match u.check().await {
-            Ok(_) => match view(app).await {
+        (&Method::GET, ["update"]) => {
+            check_on_open(app, &u, &u.status().await);
+            match view(app).await {
                 Some(v) => json_resp(StatusCode::OK, &v),
                 None => internal_error(),
-            },
-            Err(f) => fail(&f),
-        },
+            }
+        }
+        // starts the check and answers at once; a check that is already running is not started twice
+        (&Method::POST, ["update", "check"]) => {
+            let _ = spawn_check(app, Arc::clone(&u));
+            match view(app).await {
+                Some(v) => json_resp(StatusCode::ACCEPTED, &v),
+                None => internal_error(),
+            }
+        }
         (&Method::POST, ["update", "apply"]) => {
             if app.strict() && info.opened_by_agent.is_some() {
                 return err(
@@ -263,24 +390,33 @@ pub async fn handle(
             if let Err(bl) = gate_now(app, b.allow_lock) {
                 return err(StatusCode::CONFLICT, bl.code(), &bl.text());
             }
-            match u.apply(b.allow_lock).await {
-                Ok(_) => {
-                    app.audit.daemon_event(
+            let Ok(job) = begin(app, JobKind::Apply) else {
+                return err(StatusCode::CONFLICT, "update_busy", &text_busy());
+            };
+            let id = job.id;
+            let app2 = Arc::clone(app);
+            let agent = info.opened_by_agent.clone();
+            let allow_lock = b.allow_lock;
+            tokio::spawn(async move {
+                let r = u.apply(allow_lock).await.map(|_| ());
+                if r.is_ok() {
+                    app2.audit.daemon_event(
                         "update",
                         &[
                             ("note", json!("install started from the window")),
                             ("via", json!("window")),
-                            ("agent", json!(info.opened_by_agent)),
+                            ("agent", json!(agent)),
                         ],
                     );
-                    match view(app).await {
-                        Some(v) => {
-                            json_resp(StatusCode::OK, &json!({"result": "started", "update": v}))
-                        }
-                        None => internal_error(),
-                    }
                 }
-                Err(f) => fail(&f),
+                finish(&app2, id, r);
+            });
+            match view(app).await {
+                Some(v) => json_resp(
+                    StatusCode::ACCEPTED,
+                    &json!({"result": "started", "update": v}),
+                ),
+                None => internal_error(),
             }
         }
         _ => err(
@@ -290,6 +426,9 @@ pub async fn handle(
         ),
     }
 }
+
+/// How old a successful check may be before the background task asks the release server again.
+pub const CHECK_EVERY: Duration = Duration::from_secs(3600);
 
 /// How often the background task looks.
 #[derive(Clone, Copy, Debug)]
@@ -309,8 +448,8 @@ impl Default for AutoTiming {
         AutoTiming {
             first_delay: Duration::from_secs(90),
             poll: Duration::from_secs(60),
-            check_every: Duration::from_secs(6 * 3600),
-            retry_after_error: Duration::from_secs(3600),
+            check_every: CHECK_EVERY,
+            retry_after_error: Duration::from_secs(600),
         }
     }
 }

@@ -85,7 +85,7 @@ test('the update method: "Do not check" is saved at once, "Install automatically
 });
 
 test('"Update now": the update runs, then the result and the new version', async ({ page, request }) => {
-  await scenario(request, { capabilities: CAPS, update: { ...AVAILABLE, applyMs: 1500 } });
+  await scenario(request, { capabilities: CAPS, update: { ...AVAILABLE, applyMs: 4000 } });
   await openWindow(page, '', '/settings');
   await page.getByRole('button', { name: 'Update now' }).click();
   await expect(page.getByTestId('update-status')).toContainText('Updating to version 0.2.0');
@@ -169,4 +169,49 @@ test('window opened by an agent: the update is rejected with a clear text', asyn
   await openWindow(page, '', '/settings');
   await page.getByRole('button', { name: 'Update now' }).click();
   await expect(page.getByText('This window was opened by an agent, not by you').first()).toBeVisible();
+});
+
+test('"Check now" does not wait for the check: progress is shown, the window asks until the job ends', async ({ page, request }) => {
+  await scenario(request, { capabilities: CAPS, update: { onCheck: AVAILABLE, checkMs: 2500 } });
+  await openWindow(page, '', '/settings');
+  const checkBtn = page.getByRole('button', { name: 'Check now' });
+  await checkBtn.click();
+  // the request was answered at once (202): the section shows the progress and keeps the buttons disabled
+  await expect(page.getByTestId('update-status')).toContainText('Checking for updates');
+  await expect(checkBtn).toBeDisabled();
+  await expect(page.getByTestId('update-status')).toContainText('Version 0.2.0 is available', { timeout: 10_000 });
+  await expect(checkBtn).toBeEnabled();
+  const calls = (await mockState(request)).calls;
+  expect(calls.filter((c) => c.method === 'POST' && c.path === '/api/update/check')).toHaveLength(1);
+  expect(calls.filter((c) => c.method === 'GET' && c.path === '/api/update').length).toBeGreaterThan(2);
+});
+
+test('the check that fails in the background shows the reason, the button stays for a retry', async ({ page, request }) => {
+  await scenario(request, { capabilities: CAPS, update: { checkFails: true, checkMs: 800 } });
+  await openWindow(page, '', '/settings');
+  await page.getByRole('button', { name: 'Check now' }).click();
+  await expect(page.getByTestId('update-status')).toContainText('Checking for updates');
+  await expect(page.getByText('the release server does not respond')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Check now' })).toBeEnabled();
+});
+
+test('"Update now": the download is a job with progress; a failed download shows the reason and the button stays', async ({ page, request }) => {
+  await scenario(request, { capabilities: CAPS, update: { ...AVAILABLE, downloadMs: 1500, downloadFails: true } });
+  await openWindow(page, '', '/settings');
+  await page.getByRole('button', { name: 'Update now' }).click();
+  await expect(page.getByTestId('update-status')).toContainText('Downloading version 0.2.0');
+  await expect(page.getByRole('button', { name: 'Update now' })).toBeDisabled();
+  await expect(page.getByText('Could not download the update')).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId('update-status')).toContainText('Version 0.2.0 is available');
+  await expect(page.getByRole('button', { name: 'Update now' })).toBeEnabled();
+});
+
+test('home banner: the install shows progress while the download runs', async ({ page, request }) => {
+  await scenario(request, { capabilities: CAPS, update: { ...AVAILABLE, downloadMs: 2000, downloadFails: true } });
+  await openWindow(page);
+  const banner = page.getByTestId('update-banner');
+  await banner.getByRole('button', { name: 'Install update' }).click();
+  await expect(banner.getByRole('button', { name: 'Installing…' })).toBeDisabled();
+  await expect(page.getByText('Could not download the update')).toBeVisible({ timeout: 10_000 });
+  await expect(banner.getByRole('button', { name: 'Install update' })).toBeEnabled();
 });

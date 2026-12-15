@@ -1821,15 +1821,27 @@ async fn the_window_checks_and_installs_through_the_helper() {
     };
     let (_, st) = w.req("GET", "/api/status", None).await;
     assert_eq!(st["capabilities"]["updates"], true, "{st}");
+    // the check runs in a job: the request answers at once and the window asks for the result
     let (code, v) = w.req("POST", "/api/update/check", Some(json!({}))).await;
-    assert_eq!(code, 200, "{v}");
+    assert_eq!(code, 202, "{v}");
+    let mut v = v;
+    for _ in 0..300 {
+        let (code, now) = w.req("GET", "/api/update", None).await;
+        assert_eq!(code, 200, "{now}");
+        v = now;
+        if v["job"]["phase"] != "running" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(v["job"]["phase"], "done", "{v}");
     assert_eq!(
         (v["state"].clone(), v["latest"].clone()),
         (json!("available"), json!("9.9.9"))
     );
     assert_eq!(v["policy"], "notify", "the default is to tell");
     let (code, v) = w.req("POST", "/api/update/apply", Some(json!({}))).await;
-    assert_eq!(code, 200, "{v}");
+    assert_eq!(code, 202, "{v}");
     assert_eq!(v["result"], "started");
 
     // the helper waits a few seconds, replaces the program and starts the new daemon

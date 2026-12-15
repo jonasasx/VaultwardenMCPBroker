@@ -22,6 +22,8 @@ export default {
   'updates.status.applying': 'Идёт обновление до версии {version}. Брокер перезапустится, окно на несколько секунд потеряет связь.',
   'updates.status.error': 'Не удалось проверить обновления.',
   'updates.status.errorChecked': 'Не удалось проверить обновления. Проверено {date}.',
+  'updates.checking': 'Проверяю обновления…',
+  'updates.downloading': 'Скачиваю версию {version} и проверяю её подпись…',
 
   // Result of the last update
   'updates.result.applied': '{date}: обновлено с версии {from} до {to}.',

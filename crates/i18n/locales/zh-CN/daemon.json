@@ -130,6 +130,7 @@
   "daemon.updates.agentWindow": "此窗口是由代理打开的，而不是您本人：这里已关闭更新功能。请关闭窗口并自己打开",
   "daemon.updates.unavailable": "此版本的 Broker 不支持更新",
   "daemon.updates.noUpdate": "没有新版本。请先检查更新",
+  "daemon.updates.busy": "已有另一项检查或更新正在进行。请等待其完成",
   "daemon.updates.internal": "内部错误",
 
   "daemon.window.agentUnknown": "代理",

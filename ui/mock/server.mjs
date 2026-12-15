@@ -56,8 +56,10 @@ function defaults() {
     challenge: null,
     verifiedUntil: 0,
     // broker updates (capabilities.updates): a scenario sets state/latest/forced/notes/error/last_apply;
-    // onCheck: what "Check now" shows (a partial answer), checkFails: the check fails, applyMs: how long "the update is running"
-    update: { state: 'up_to_date', latest: null, forced: false, notes: null, checkedAt: null, error: null, lastApply: null, canRollback: false, onCheck: null, checkFails: false, applyMs: 600, applyOutcome: 'applied' },
+    // onCheck: what "Check now" shows (a partial answer), checkFails: the check fails, checkMs: how long the check takes (it runs as a job: the
+    // request answers 202 at once, the window reads `job` from GET /api/update), downloadMs / downloadFails: the download of an install (also a job),
+    // applyMs: how long "the update is running" after the download
+    update: { state: 'up_to_date', latest: null, forced: false, notes: null, checkedAt: null, error: null, lastApply: null, canRollback: false, onCheck: null, checkFails: false, checkMs: 300, downloadMs: 400, downloadFails: false, job: null, applyMs: 600, applyOutcome: 'applied' },
     windowOpenedByAgent: null, // id of the agent that opened the window of this session
     tamperNotice: null,
     approvals: [],
@@ -350,7 +352,25 @@ function updateView() {
     blocked_text: blockedText,
     last_apply: u.lastApply,
     can_rollback: u.canRollback,
+    job: u.job,
   };
+}
+
+let jobSeq = 0;
+// starts the job of the update the way the daemon does: it runs, then ends with `done` or `failed`; only one runs at a time
+function startUpdateJob(kind, ms, finish) {
+  const u = S.update;
+  const mine = S;
+  const job = { id: ++jobSeq, kind, phase: 'running', started_at: iso(Date.now()), finished_at: null, error: null };
+  u.job = job;
+  setTimeout(() => {
+    if (S !== mine) return;
+    const error = finish();
+    job.phase = error ? 'failed' : 'done';
+    job.error = error;
+    job.finished_at = iso(Date.now());
+  }, ms);
+  return job;
 }
 
 function settingsOut() {
@@ -515,9 +535,14 @@ async function api(req, res, u, body) {
     const u = S.update;
     if (route === 'GET /api/update') return send(res, 200, updateView());
     if (route === 'POST /api/update/check') {
-      if (u.checkFails) return err(res, 502, 'update_check_failed', 'Could not check for updates: the release server does not respond. Try again later');
-      Object.assign(u, u.onCheck ?? {}, { checkedAt: iso(Date.now()), error: null });
-      return send(res, 200, updateView());
+      if (u.job?.phase !== 'running') {
+        startUpdateJob('check', u.checkMs, () => {
+          if (u.checkFails) return { code: 'update_check_failed', message: 'Could not check for updates: the release server does not respond. Try again later' };
+          Object.assign(u, u.onCheck ?? {}, { checkedAt: iso(Date.now()), error: null });
+          return null;
+        });
+      }
+      return send(res, 202, updateView());
     }
     if (route === 'POST /api/update/apply') {
       if (u.state !== 'available') return err(res, 409, 'no_update', 'There is no new version');
@@ -525,20 +550,25 @@ async function api(req, res, u, body) {
       const v = updateView();
       if (v.blocked === 'approvals_pending') return err(res, 409, 'approvals_pending', v.blocked_text);
       if (v.blocked === 'consent_required' && body.allow_lock !== true) return err(res, 409, 'consent_required', v.blocked_text);
+      if (u.job?.phase === 'running') return err(res, 409, 'update_busy', 'Another check or update is already running. Wait until it finishes');
       const from = S.version;
       const to = u.latest;
-      u.state = 'applying';
       const mine = S;
-      setTimeout(() => {
-        if (S !== mine) return;
-        const ok = u.applyOutcome === 'applied';
-        if (ok) {
-          S.version = to;
-          if (body.allow_lock === true) { S.locked = true; S.lock_reason = 'not_unlocked'; }
-        }
-        Object.assign(u, { state: ok ? 'up_to_date' : 'available', error: null, forced: ok ? false : u.forced, lastApply: { at: iso(Date.now()), from, to, outcome: u.applyOutcome, detail: ok ? '' : 'The new version did not start.' }, canRollback: ok });
-      }, u.applyMs);
-      return send(res, 200, { result: 'started', update: updateView() });
+      startUpdateJob('apply', u.downloadMs, () => {
+        if (u.downloadFails) return { code: 'update_download_failed', message: 'Could not download the update. Check your internet connection and try again' };
+        u.state = 'applying';
+        setTimeout(() => {
+          if (S !== mine) return;
+          const ok = u.applyOutcome === 'applied';
+          if (ok) {
+            S.version = to;
+            if (body.allow_lock === true) { S.locked = true; S.lock_reason = 'not_unlocked'; }
+          }
+          Object.assign(u, { state: ok ? 'up_to_date' : 'available', error: null, forced: ok ? false : u.forced, lastApply: { at: iso(Date.now()), from, to, outcome: u.applyOutcome, detail: ok ? '' : 'The new version did not start.' }, canRollback: ok });
+        }, u.applyMs);
+        return null;
+      });
+      return send(res, 202, { result: 'started', update: updateView() });
     }
   }
   if (route === 'GET /api/decisions') return send(res, 200, { decisions: S.decisions });

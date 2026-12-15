@@ -21,6 +21,8 @@ export default {
   'updates.status.applying': 'バージョン{version}にアップデートしています。ブローカーが再起動し、ウィンドウの接続が数秒間切れます。',
   'updates.status.error': 'アップデートを確認できませんでした。',
   'updates.status.errorChecked': 'アップデートを確認できませんでした。最後の試行：{date}。',
+  'updates.checking': 'アップデートを確認しています…',
+  'updates.downloading': 'バージョン {version} をダウンロードし、署名を検証しています…',
 
   // Result of the last update
   'updates.result.applied': '{date}：バージョン{from}からバージョン{to}にアップデートしました。',

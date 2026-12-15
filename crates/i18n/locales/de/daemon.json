@@ -134,6 +134,7 @@
   "daemon.updates.agentWindow": "Dieses Fenster hat ein Agent geöffnet, nicht Sie: Das Aktualisieren ist hier ausgeschaltet. Schließen Sie das Fenster und öffnen Sie es selbst",
   "daemon.updates.unavailable": "Updates sind in dieser Version des Brokers nicht verfügbar",
   "daemon.updates.noUpdate": "Es gibt keine neue Version. Suchen Sie zuerst nach Updates",
+  "daemon.updates.busy": "Es läuft bereits eine andere Prüfung oder Aktualisierung. Warten Sie, bis sie beendet ist",
   "daemon.updates.internal": "Interner Fehler",
 
   "daemon.window.agentUnknown": "Agent",

@@ -20,6 +20,8 @@ export default {
   'updates.status.applying': 'Updating to version {version}. The broker will restart, and the window will lose connection for a few seconds.',
   'updates.status.error': 'Could not check for updates.',
   'updates.status.errorChecked': 'Could not check for updates. Last attempt {date}.',
+  'updates.checking': 'Checking for updates…',
+  'updates.downloading': 'Downloading version {version} and verifying its signature…',
 
   // Result of the last update
   'updates.result.applied': '{date}: updated from version {from} to {to}.',

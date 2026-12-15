@@ -22,6 +22,8 @@ export default {
   'updates.status.applying': 'Mise à jour vers la version {version}. Le broker va redémarrer et la fenêtre perdra la connexion pendant quelques secondes.',
   'updates.status.error': 'Impossible de rechercher les mises à jour.',
   'updates.status.errorChecked': 'Impossible de rechercher les mises à jour. Dernière tentative le {date}.',
+  'updates.checking': 'Recherche de mises à jour…',
+  'updates.downloading': 'Téléchargement de la version {version} et vérification de sa signature…',
 
   // Result of the last update
   'updates.result.applied': '{date} : mise à jour de la version {from} vers la version {to}.',

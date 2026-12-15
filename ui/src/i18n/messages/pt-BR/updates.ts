@@ -22,6 +22,8 @@ export default {
   'updates.status.applying': 'Atualizando para a versão {version}. O broker será reiniciado e a janela perderá a conexão por alguns segundos.',
   'updates.status.error': 'Não foi possível verificar se há atualizações.',
   'updates.status.errorChecked': 'Não foi possível verificar se há atualizações. Última tentativa em {date}.',
+  'updates.checking': 'Verificando atualizações…',
+  'updates.downloading': 'Baixando a versão {version} e verificando sua assinatura…',
 
   // Result of the last update
   'updates.result.applied': '{date}: atualizado da versão {from} para a {to}.',

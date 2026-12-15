@@ -134,6 +134,7 @@
   "daemon.updates.agentWindow": "Esta ventana la abrió un agente, no tú: aquí la actualización está desactivada. Cierra la ventana y ábrela tú mismo",
   "daemon.updates.unavailable": "Las actualizaciones no están disponibles en esta compilación del broker",
   "daemon.updates.noUpdate": "No hay ninguna versión nueva. Busca actualizaciones primero",
+  "daemon.updates.busy": "Ya hay otra comprobación o actualización en curso. Espere a que termine",
   "daemon.updates.internal": "Error interno",
 
   "daemon.window.agentUnknown": "Agente",

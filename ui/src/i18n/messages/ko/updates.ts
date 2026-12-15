@@ -20,6 +20,8 @@ export default {
   'updates.status.applying': '버전 {version}(으)로 업데이트하는 중입니다. 브로커가 다시 시작되며 창의 연결이 몇 초 동안 끊깁니다.',
   'updates.status.error': '업데이트를 확인하지 못했습니다.',
   'updates.status.errorChecked': '업데이트를 확인하지 못했습니다. 마지막 시도: {date}.',
+  'updates.checking': '업데이트를 확인하는 중…',
+  'updates.downloading': '버전 {version}을(를) 내려받고 서명을 확인하는 중…',
 
   // Result of the last update
   'updates.result.applied': '{date}: 버전 {from}에서 {to}(으)로 업데이트했습니다.',

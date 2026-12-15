@@ -268,6 +268,16 @@ export interface UpdateResult {
   detail: string;
 }
 
+/** A check or an install that the window started: the request answers at once, the progress is read from `GET /api/update`. */
+export interface UpdateJob {
+  id: number;
+  kind: 'check' | 'apply';
+  phase: 'running' | 'done' | 'failed';
+  started_at: string;
+  finished_at: string | null;
+  error: { code: string; message: string } | null;
+}
+
 /** The answer of GET /api/update (docs/daemon-api.md). */
 export interface UpdateInfo {
   enabled: boolean;
@@ -285,4 +295,6 @@ export interface UpdateInfo {
   blocked_text: string | null;
   last_apply: UpdateResult | null;
   can_rollback: boolean;
+  /** The check or install that is running now, or the last one that ended. */
+  job: UpdateJob | null;
 }

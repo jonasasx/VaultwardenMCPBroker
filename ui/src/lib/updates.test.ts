@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createT, loadMessages } from '@/i18n';
 import { initLocale } from '@/i18n/runtime';
 import type { UpdateInfo } from './types';
-import { canApply, needsBanner, policyHelp, policyOptions, resultLine, statusLine } from './updates';
+import { canApply, jobRunning, needsBanner, policyHelp, policyOptions, resultLine, statusLine } from './updates';
 
 const base: UpdateInfo = {
   enabled: true,
@@ -18,6 +18,7 @@ const base: UpdateInfo = {
   blocked_text: null,
   last_apply: null,
   can_rollback: false,
+  job: null,
 };
 
 // words the plain interface text must not contain (docs/ui-glossary.md)
@@ -60,6 +61,21 @@ describe('Updates section', () => {
     expect(needsBanner({ ...av, forced: true })).toBe(true);
     expect(needsBanner({ ...av, policy: 'notify', enabled: false })).toBe(false);
     expect(needsBanner({ ...base, policy: 'notify' })).toBe(false);
+  });
+
+  it('a running job: the state line says what is going on, a finished one changes nothing', () => {
+    const job = { id: 1, started_at: '2026-12-13T10:00:00Z', finished_at: null, error: null };
+    const check = { ...base, job: { ...job, kind: 'check' as const, phase: 'running' as const } };
+    const apply = { ...base, state: 'available' as const, latest: '0.2.0', job: { ...job, kind: 'apply' as const, phase: 'running' as const } };
+    expect(statusLine(check)).toBe('Checking for updates…');
+    expect(statusLine(apply)).toBe('Downloading version 0.2.0 and verifying its signature…');
+    expect(jobRunning(check)).toBe(true);
+    expect(jobRunning(check, 'apply')).toBe(false);
+    expect(jobRunning(apply, 'apply')).toBe(true);
+    expect(jobRunning(null)).toBe(false);
+    const done = { ...base, job: { ...job, kind: 'check' as const, phase: 'done' as const, finished_at: '2026-12-13T10:00:02Z' } };
+    expect(jobRunning(done)).toBe(false);
+    expect(statusLine(done)).toContain('You have the latest version.');
   });
 
   it('the glossary terms and no forbidden words', () => {

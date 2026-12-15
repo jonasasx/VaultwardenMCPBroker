@@ -9,7 +9,7 @@ import { useT } from '@/i18n/runtime';
 import { api, type ApiError } from '@/lib/api';
 import { useAction, useAsync } from '@/lib/hooks';
 import type { UpdateInfo, UpdatePolicy } from '@/lib/types';
-import { canApply, policyHelp, policyOptions, resultLine, statusLine } from '@/lib/updates';
+import { canApply, JOB_POLL_MS, jobRunning, policyHelp, policyOptions, resultLine, statusLine } from '@/lib/updates';
 
 /**
  * The "Updates" section in the settings: version, check, update method, result of the last update.
@@ -19,22 +19,37 @@ export function UpdatesPanel({ policy, onPolicy, policyBusy }: { policy: UpdateP
   const t = useT();
   const [applying, setApplying] = useState(false);
   const startedAt = useRef(0);
-  const { data, error, reload } = useAsync(() => api.update(), [], applying ? 2000 : undefined);
-  // the answer to a check or to "Update now": shown until the background polling brings a fresher one
-  const [fresh, setFresh] = useState<UpdateInfo | null>(null);
-  const [failure, setFailure] = useState<ApiError | null>(null);
+  // the job that this section started: when it ends with an error, the error is shown here
+  const watched = useRef<number | null>(null);
+  const [poll, setPoll] = useState<number | undefined>(undefined);
+  const { data, error, reload } = useAsync(() => api.update(), [], poll);
+  const [failure, setFailure] = useState<Pick<ApiError, 'code' | 'status' | 'message' | 'request'> | null>(null);
   const [consent, setConsent] = useState(false);
   const check = useAction();
   const apply = useAction();
 
+  // ask often while a check or a download runs and while the program is replaced, rarely otherwise
+  useEffect(() => {
+    setPoll(jobRunning(data) ? JOB_POLL_MS : applying ? 2000 : undefined);
+  }, [applying, data]);
+
+  useEffect(() => {
+    const j = data?.job;
+    if (!j || j.id !== watched.current || j.phase === 'running') return;
+    watched.current = null;
+    if (j.phase === 'failed' && j.error) {
+      setFailure({ code: j.error.code, status: 502, message: j.error.message, request: null });
+      if (j.kind === 'apply') setApplying(false);
+    }
+  }, [data]);
+
   // the update is over when a result written after the button press appears
   useEffect(() => {
-    if (applying && data && data.state !== 'applying' && data.last_apply && Date.parse(data.last_apply.at) >= startedAt.current - 2000) {
+    if (applying && data && data.state !== 'applying' && !jobRunning(data) && data.last_apply && Date.parse(data.last_apply.at) >= startedAt.current - 2000) {
       setApplying(false);
-      setFresh(null);
     }
   }, [applying, data]);
-  const cur = applying ? (data ?? fresh) : (fresh ?? data);
+  const cur = data;
   if (!cur) {
     return error ? <ErrorState message={error.message} onRetry={reload} /> : null;
   }
@@ -43,8 +58,10 @@ export function UpdatesPanel({ policy, onPolicy, policyBusy }: { policy: UpdateP
     setFailure(null);
     const res = await check.run(() => api.checkUpdate());
     if (!res) return;
-    if (res.ok) setFresh(res.value);
-    else setFailure(res.error);
+    if (res.ok) {
+      watched.current = res.value.job?.id ?? null;
+      reload();
+    } else setFailure(res.error);
   }
 
   async function applyNow(allowLock: boolean) {
@@ -52,15 +69,17 @@ export function UpdatesPanel({ policy, onPolicy, policyBusy }: { policy: UpdateP
     const res = await apply.run(() => api.applyUpdate(allowLock));
     if (!res) return;
     if (res.ok) {
-      setFresh(null);
+      watched.current = res.value.update.job?.id ?? null;
       startedAt.current = Date.now();
       setApplying(true);
+      reload();
     } else if (res.error.code === 'consent_required') setConsent(true);
     else setFailure(res.error);
   }
 
   const working = applying || cur.state === 'applying';
-  const busy = check.busy || apply.busy || working;
+  const checking = check.busy || jobRunning(cur, 'check');
+  const busy = checking || apply.busy || working || jobRunning(cur);
   const shown: UpdateInfo = working && cur.state !== 'applying' ? { ...cur, state: 'applying' } : cur;
 
   return (
@@ -87,12 +106,12 @@ export function UpdatesPanel({ policy, onPolicy, policyBusy }: { policy: UpdateP
       )}
       <div className="flex flex-wrap gap-2">
         <Button variant="outline" onClick={() => void checkNow()} disabled={busy}>
-          {check.busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <RefreshCw className="size-4" aria-hidden />}
+          {checking ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <RefreshCw className="size-4" aria-hidden />}
           {t('updates.checkNow')}
         </Button>
         {(shown.state === 'available' || working) && (
           <Button onClick={() => (shown.blocked === 'consent_required' ? setConsent(true) : void applyNow(false))} disabled={busy || !canApply({ ...shown, state: working ? 'applying' : shown.state }) || working}>
-            {apply.busy || working ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Download className="size-4" aria-hidden />}
+            {apply.busy || working || jobRunning(cur, 'apply') ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Download className="size-4" aria-hidden />}
             {t('updates.updateNow')}
           </Button>
         )}

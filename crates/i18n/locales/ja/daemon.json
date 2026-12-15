@@ -130,6 +130,7 @@
   "daemon.updates.agentWindow": "このウィンドウを開いたのはあなたではなくエージェントです。ここではアップデートはオフになっています。ウィンドウを閉じて、ご自身で開いてください",
   "daemon.updates.unavailable": "このビルドのブローカーでは、アップデートは利用できません",
   "daemon.updates.noUpdate": "新しいバージョンはありません。先にアップデートを確認してください",
+  "daemon.updates.busy": "別の確認またはアップデートがすでに実行中です。終了するまでお待ちください",
   "daemon.updates.internal": "内部エラーです",
 
   "daemon.window.agentUnknown": "エージェント",

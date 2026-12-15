@@ -22,6 +22,8 @@ export default {
   'updates.status.applying': 'กำลังอัปเดตเป็นเวอร์ชัน {version} โบรกเกอร์จะเริ่มใหม่ และหน้าต่างจะขาดการเชื่อมต่อไม่กี่วินาที',
   'updates.status.error': 'ตรวจสอบอัปเดตไม่ได้',
   'updates.status.errorChecked': 'ตรวจสอบอัปเดตไม่ได้ ลองครั้งล่าสุดเมื่อ {date}',
+  'updates.checking': 'กำลังตรวจสอบการอัปเดต…',
+  'updates.downloading': 'กำลังดาวน์โหลดเวอร์ชัน {version} และตรวจสอบลายเซ็น…',
 
   // Result of the last update
   'updates.result.applied': '{date}: อัปเดตจากเวอร์ชัน {from} เป็น {to} แล้ว',

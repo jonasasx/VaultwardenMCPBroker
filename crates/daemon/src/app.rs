@@ -142,6 +142,8 @@ pub struct App {
     integrations: OnceLock<Arc<dyn Integrations>>,
     /// Updates of the program (plugged in by the binary; none in tests and bare daemons).
     updater: OnceLock<Arc<dyn Updater>>,
+    /// The check or the install that the window started and that is still running, or just ended.
+    pub update_job: Mutex<Option<crate::updates::Job>>,
     /// Daemon version.
     pub version: &'static str,
     /// Start time.
@@ -194,6 +196,7 @@ impl App {
             chain_override: Mutex::new(None),
             integrations: OnceLock::new(),
             updater: OnceLock::new(),
+            update_job: Mutex::new(None),
             version: env!("CARGO_PKG_VERSION"),
             started,
             clients: Mutex::new(HashMap::new()),

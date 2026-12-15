@@ -130,6 +130,7 @@
   "daemon.updates.agentWindow": "이 창은 사용자가 아니라 에이전트가 열었으므로 여기서는 업데이트가 꺼져 있습니다. 창을 닫고 직접 여세요",
   "daemon.updates.unavailable": "이 브로커 빌드에서는 업데이트를 사용할 수 없습니다",
   "daemon.updates.noUpdate": "새 버전이 없습니다. 먼저 업데이트를 확인하세요",
+  "daemon.updates.busy": "다른 확인 또는 업데이트가 이미 진행 중입니다. 끝날 때까지 기다리세요",
   "daemon.updates.internal": "내부 오류",
 
   "daemon.window.agentUnknown": "에이전트",

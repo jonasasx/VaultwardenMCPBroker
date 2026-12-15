@@ -23,8 +23,18 @@ export function policyHelp(policy: UpdatePolicy): string {
   }
 }
 
+/** A check or an install that the window started is still running (the daemon answers the request at once and works on). */
+export function jobRunning(u: UpdateInfo | null | undefined, kind?: 'check' | 'apply'): boolean {
+  return Boolean(u?.job && u.job.phase === 'running' && (!kind || u.job.kind === kind));
+}
+
+/** How often the window asks the daemon while a job runs, in milliseconds. */
+export const JOB_POLL_MS = 1000;
+
 /** The state line under the section heading. */
 export function statusLine(u: UpdateInfo): string {
+  if (jobRunning(u, 'check')) return t('updates.checking');
+  if (jobRunning(u, 'apply')) return t('updates.downloading', { version: u.latest ?? '' });
   const date = u.checked_at ? formatDateTime(u.checked_at) : null;
   const version = u.latest ?? '';
   switch (u.state) {

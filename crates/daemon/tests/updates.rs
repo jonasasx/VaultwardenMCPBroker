@@ -11,12 +11,18 @@ use daemon::approvals::AskRequest;
 use daemon::integrations::{Fail, FailKind};
 use daemon::proto::WireDetails;
 use daemon::updates::{AutoTiming, Blocked, UpdateState, UpdateStatus, Updater, auto_step, gate};
-use serde_json::json;
+use serde_json::{Value, json};
 
 struct FakeUpdater {
     st: Mutex<UpdateStatus>,
     calls: Mutex<Vec<String>>,
     check_to: Mutex<Option<UpdateStatus>>,
+    /// The time (Unix seconds) that a finished check writes as `checked_unix`: what the real updater does.
+    stamp: Mutex<Option<u64>>,
+    /// A check waits here until the test lets it go (a slow network).
+    gate: Mutex<Option<Arc<tokio::sync::Notify>>>,
+    /// The next check fails with this text.
+    check_err: Mutex<Option<String>>,
 }
 
 fn status(state: UpdateState) -> UpdateStatus {
@@ -41,6 +47,9 @@ impl FakeUpdater {
             st: Mutex::new(st),
             calls: Mutex::new(Vec::new()),
             check_to: Mutex::new(None),
+            stamp: Mutex::new(None),
+            gate: Mutex::new(None),
+            check_err: Mutex::new(None),
         })
     }
     fn calls(&self) -> Vec<String> {
@@ -55,8 +64,22 @@ impl Updater for FakeUpdater {
     }
     async fn check(&self) -> Result<UpdateStatus, Fail> {
         self.calls.lock().unwrap().push("check".into());
+        let gate = self.gate.lock().unwrap().clone();
+        if let Some(g) = gate {
+            g.notified().await;
+        }
+        if let Some(m) = self.check_err.lock().unwrap().take() {
+            return Err(Fail {
+                kind: FailKind::Failed,
+                code: "update_check_failed",
+                message: m,
+            });
+        }
         if let Some(n) = self.check_to.lock().unwrap().take() {
             *self.st.lock().unwrap() = n;
+        }
+        if let Some(t) = *self.stamp.lock().unwrap() {
+            self.st.lock().unwrap().checked_unix = Some(t);
         }
         Ok(self.st.lock().unwrap().clone())
     }
@@ -79,6 +102,26 @@ impl Updater for FakeUpdater {
 
 fn timing() -> AutoTiming {
     AutoTiming::default()
+}
+
+/// The last check of the fake is from this moment: the window does not look again by itself.
+fn fresh(e: &Env, fake: &FakeUpdater) {
+    let now = daemon::clock::unix_secs(e.clock_now());
+    fake.st.lock().unwrap().checked_unix = Some(now);
+    *fake.stamp.lock().unwrap() = Some(now);
+}
+
+/// Asks `GET /api/update` until the job that the window started has ended, and returns the answer.
+async fn wait_job(w: &common::Web) -> Value {
+    for _ in 0..200 {
+        let (code, v, _) = w.req("GET", "/api/update", None).await;
+        assert_eq!(code, 200, "{v}");
+        if v["job"]["phase"] != "running" && !v["job"].is_null() {
+            return v;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("the job did not end");
 }
 
 /// A request of an agent that waits for an answer.
@@ -140,6 +183,7 @@ async fn the_window_shows_the_state_and_applies_under_the_conditions() {
     let e = Env::new(Opts::default()).await;
     let fake = FakeUpdater::new(status(UpdateState::Available));
     e.app().set_updater(fake.clone());
+    fresh(&e, &fake);
     let w = e.web_login().await;
     assert_eq!(w.status().await["capabilities"]["updates"], true);
 
@@ -193,9 +237,13 @@ async fn the_window_shows_the_state_and_applies_under_the_conditions() {
             Some(json!({"allow_lock": true})),
         )
         .await;
-    assert_eq!(code, 200, "{v}");
+    // the request answers at once: the work goes on in a job that the window follows
+    assert_eq!(code, 202, "{v}");
     assert_eq!(v["result"], "started");
-    assert_eq!(v["update"]["state"], "applying");
+    assert_eq!(v["update"]["job"]["kind"], "apply");
+    let v = wait_job(&w).await;
+    assert_eq!(v["job"]["phase"], "done", "{v}");
+    assert_eq!(v["state"], "applying");
     assert_eq!(fake.calls(), vec!["apply true"]);
 }
 
@@ -204,39 +252,131 @@ async fn a_stored_key_needs_no_consent_and_nothing_to_install_is_a_conflict() {
     let e = Env::new(Opts::default()).await;
     let fake = FakeUpdater::new(status(UpdateState::UpToDate));
     e.app().set_updater(fake.clone());
+    fresh(&e, &fake);
     let w = e.web_login().await;
     let (code, v, _) = w.req("POST", "/api/update/apply", Some(json!({}))).await;
     assert_eq!(code, 409, "{v}");
     assert_eq!(v["error"]["code"], "no_update");
 
     *fake.st.lock().unwrap() = status(UpdateState::Available);
+    fresh(&e, &fake);
     e.unlock(&w, 7).await;
     let (code, v, _) = w.req("POST", "/api/update/apply", Some(json!({}))).await;
-    assert_eq!(code, 200, "{v}");
+    assert_eq!(code, 202, "{v}");
+    assert_eq!(wait_job(&w).await["job"]["phase"], "done");
     assert_eq!(fake.calls(), vec!["apply false"]);
 
-    // a failure of the updater reaches the window with its code
+    // a failure of the updater reaches the window with its code, in the job
     *fake.st.lock().unwrap() = {
         let mut s = status(UpdateState::Available);
         s.latest = Some("broken".into());
         s
     };
+    fresh(&e, &fake);
     let (code, v, _) = w.req("POST", "/api/update/apply", Some(json!({}))).await;
-    assert_eq!(code, 502, "{v}");
-    assert_eq!(v["error"]["code"], "update_download_failed");
+    assert_eq!(code, 202, "{v}");
+    let v = wait_job(&w).await;
+    assert_eq!(v["job"]["phase"], "failed", "{v}");
+    assert_eq!(v["job"]["error"]["code"], "update_download_failed");
+    assert_eq!(v["job"]["error"]["message"], "плохо");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn check_now_asks_the_updater_and_shows_the_new_state() {
+async fn check_now_answers_at_once_and_shows_the_new_state_when_the_job_ends() {
+    let e = Env::new(Opts::default()).await;
+    let fake = FakeUpdater::new(status(UpdateState::Available));
+    *fake.check_to.lock().unwrap() = Some(status(UpdateState::UpToDate));
+    let gate = Arc::new(tokio::sync::Notify::new());
+    *fake.gate.lock().unwrap() = Some(gate.clone());
+    e.app().set_updater(fake.clone());
+    fresh(&e, &fake);
+    let w = e.web_login().await;
+
+    // the check is held (a slow network): the request does not wait for it
+    let (code, v, _) = w.req("POST", "/api/update/check", Some(json!({}))).await;
+    assert_eq!(code, 202, "{v}");
+    assert_eq!(v["job"]["kind"], "check");
+    assert_eq!(v["job"]["phase"], "running");
+    assert_eq!(v["state"], "available", "the old state until it ends");
+    let id = v["job"]["id"].clone();
+    // a second click joins the running job instead of starting another check, and an install waits for it
+    let (code, v, _) = w.req("POST", "/api/update/check", Some(json!({}))).await;
+    assert_eq!((code, &v["job"]["id"]), (202, &id), "{v}");
+    let (code, v, _) = w.req("POST", "/api/update/apply", Some(json!({}))).await;
+    assert_eq!(code, 409, "{v}");
+    assert_eq!(v["error"]["code"], "update_busy");
+    let (_, v, _) = w.req("GET", "/api/update", None).await;
+    assert_eq!(v["job"]["phase"], "running");
+
+    gate.notify_one();
+    let v = wait_job(&w).await;
+    assert_eq!(v["job"]["id"], id);
+    assert_eq!(v["job"]["phase"], "done", "{v}");
+    assert_eq!(v["state"], "up_to_date");
+    assert_eq!(fake.calls(), vec!["check"], "one check for both clicks");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failed_check_is_told_by_the_job() {
     let e = Env::new(Opts::default()).await;
     let fake = FakeUpdater::new(status(UpdateState::UpToDate));
-    *fake.check_to.lock().unwrap() = Some(status(UpdateState::Available));
+    *fake.check_err.lock().unwrap() = Some("нет связи".into());
     e.app().set_updater(fake.clone());
+    fresh(&e, &fake);
     let w = e.web_login().await;
     let (code, v, _) = w.req("POST", "/api/update/check", Some(json!({}))).await;
-    assert_eq!(code, 200, "{v}");
-    assert_eq!(v["state"], "available");
+    assert_eq!(code, 202, "{v}");
+    let v = wait_job(&w).await;
+    assert_eq!(v["job"]["phase"], "failed", "{v}");
+    assert_eq!(v["job"]["error"]["code"], "update_check_failed");
+    assert_eq!(v["job"]["error"]["message"], "нет связи");
+    // the next click starts a new job
+    let (code, v2, _) = w.req("POST", "/api/update/check", Some(json!({}))).await;
+    assert_eq!(code, 202);
+    assert_ne!(v2["job"]["id"], v["job"]["id"]);
+    assert_eq!(wait_job(&w).await["job"]["phase"], "done");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_open_window_checks_when_the_last_check_is_older_than_ten_minutes() {
+    use daemon::settings::UpdatePolicy;
+    assert_eq!(daemon::updates::OPEN_CHECK_AFTER.as_secs(), 600);
+    let e = Env::new(Opts::default()).await;
+    let fake = FakeUpdater::new(status(UpdateState::UpToDate));
+    e.app().set_updater(fake.clone());
+    fresh(&e, &fake);
+    let w = e.web_login().await;
+
+    // a check of a minute ago stands
+    e.clock.advance(std::time::Duration::from_secs(60));
+    let (_, v, _) = w.req("GET", "/api/update", None).await;
+    assert!(v["job"].is_null(), "{v}");
+    assert!(fake.calls().is_empty());
+
+    // the next look is more than ten minutes later: the window looks again, once
+    e.clock.advance(std::time::Duration::from_secs(600));
+    // (the check that follows records this moment, as the real one does)
+    *fake.stamp.lock().unwrap() = Some(daemon::clock::unix_secs(e.clock_now()));
+    w.req("GET", "/api/update", None).await;
+    assert_eq!(wait_job(&w).await["job"]["phase"], "done");
+    w.req("GET", "/api/update", None).await;
+    assert_eq!(fake.calls(), vec!["check"], "and the check is recorded");
+
+    // under `off` the program does not look at all
+    set_policy(&e, UpdatePolicy::Off);
+    e.clock.advance(std::time::Duration::from_secs(3600));
+    w.req("GET", "/api/update", None).await;
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     assert_eq!(fake.calls(), vec!["check"]);
+}
+
+#[test]
+fn the_background_task_looks_every_hour_after_a_minute_and_a_half() {
+    let t = AutoTiming::default();
+    assert_eq!(t.first_delay.as_secs(), 90);
+    assert_eq!(t.check_every.as_secs(), 3600);
+    assert_eq!(daemon::updates::CHECK_EVERY.as_secs(), 3600);
+    assert!(t.retry_after_error <= t.check_every);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

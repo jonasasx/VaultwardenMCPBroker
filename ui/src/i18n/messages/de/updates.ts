@@ -22,6 +22,8 @@ export default {
   'updates.status.applying': 'Aktualisierung auf Version {version}. Der Broker startet neu, und die Verbindung zum Fenster ist für einige Sekunden unterbrochen.',
   'updates.status.error': 'Die Suche nach Updates ist fehlgeschlagen.',
   'updates.status.errorChecked': 'Die Suche nach Updates ist fehlgeschlagen. Letzter Versuch {date}.',
+  'updates.checking': 'Suche nach Updates …',
+  'updates.downloading': 'Version {version} wird heruntergeladen und ihre Signatur geprüft …',
 
   // Result of the last update
   'updates.result.applied': '{date}: von Version {from} auf {to} aktualisiert.',
