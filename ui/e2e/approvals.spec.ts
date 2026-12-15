@@ -212,7 +212,7 @@ test('browser notification on a new request when the tab is not in view (turned 
 });
 
 test('the window was opened by an agent: a red banner with a "Lock now" button, protection cannot be changed in this window', async ({ page, request }) => {
-  await scenario(request, { windowOpenedByAgent: 'claude-code' });
+  await scenario(request, { verification: 'system', windowOpenedByAgent: 'claude-code' });
   await openWindow(page);
   const banner = page.getByTestId('agent-window-banner');
   await expect(banner).toContainText('The window was opened by the process of the agent Claude Code. If it was not you, press "Lock now".');

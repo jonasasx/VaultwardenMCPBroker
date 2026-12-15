@@ -52,7 +52,7 @@ A secret is bound to the addresses stored in its vault item. Open the item in yo
 - The broker starts together with Windows. When the retention period expires, the page asks for the vault password again. While the vault is locked, agents cannot use items; the top of the page shows "Vault locked".
 - To cut off access right now, click "Lock now" on the home page.
 - If an agent stops seeing the broker, click "Connect" next to its name on the "Settings" page and restart the agent.
-- The "Protection weakened" label on the home page means that the first-use confirmation or the address binding is turned off in the settings. You can turn the protection back on in the same place. Turning it off requires a code that the window shows and asks you to type.
+- The "Protection weakened" label on the home page means that the first-use confirmation or the address binding is turned off in the settings. You can turn the protection back on in the same place. In the default mode the switch works at once; with the strict mode on, the operating system asks you first.
 - To uninstall the broker: "Settings, Apps, Installed apps, Vaultwarden MCP Broker, Uninstall" (Windows Settings).
 
 If something did not work, click "Copy details for support" on the error page and attach the text to an issue in the project repository. Passwords and codes are never included in this text.
@@ -61,11 +61,11 @@ The window's unified vocabulary: [ui-glossary.md](ui-glossary.md).
 
 ## If your server has no screen
 
-A server you only reach over SSH (no browser, no desktop) works without the window: everything is done with terminal commands. For details and the key transfer scheme, see [cli.md](cli.md).
+A server you only reach over SSH (no browser, no desktop) works without the window: everything is done with terminal commands, from a terminal or from a script. For provisioning, containers and services see [headless.md](headless.md); for details and the key transfer scheme, [cli.md](cli.md).
 
 1. Install the broker on the server: `vaultwarden-mcp-broker setup`. No window opens; the command suggests the next step.
 2. In the server's terminal: `vaultwarden-mcp-broker unlock`. Enter the vault address, your email, the vault password (input is hidden), a verification code if needed, and how long not to ask for the password.
 3. Watch agent requests with `vaultwarden-mcp-broker watch` (convenient in a separate tmux window). When a request arrives, read the card and answer `o` (Allow once), `a` (Always allow, if available), `d` (Deny) or `s` (Skip). These are the English key letters; other languages have their own, and the English ones keep working (see [cli.md](cli.md)).
 4. If you would rather not type the password on the server, unlock the vault on your own computer and run `vaultwarden-mcp-broker send you@server`. The server shows an 8-digit code; enter it on your computer. The vault password is not transferred.
-5. If the agent asks you to run something on the server ("Ask the user to run `vaultwarden-mcp-broker watch`..."), open a terminal yourself and run the command. These commands do not work from inside the agent's window; this is by design.
+5. If the agent asks you to run something on the server ("Ask the user to run `vaultwarden-mcp-broker watch`..."), open a terminal yourself and run the command. Without a terminal, `vaultwarden-mcp-broker approvals` and `vaultwarden-mcp-broker approve <number> once` do the same.
 6. Status: `vaultwarden-mcp-broker status`; log: `vaultwarden-mcp-broker log --since 1h`; lock: `vaultwarden-mcp-broker lock`.

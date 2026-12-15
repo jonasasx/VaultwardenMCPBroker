@@ -92,5 +92,22 @@ export default {
   'settings.language.group': '인터페이스 언어',
   'settings.language.system': '시스템 기본값',
   'settings.language.systemNow': '현재 {language}',
-  'settings.verifyUnavailable': '이 컴퓨터는 화면에서 확인을 요청할 수 없으므로 보호 수준을 낮추는 변경과 에이전트를 허용하는 답변은 여기서 거부됩니다.',
+  'settings.verifyUnavailable':
+    '시스템 확인이 켜져 있지만 이 컴퓨터는 화면에서 확인을 요청할 수 없으므로 보호 수준을 낮추는 변경과 에이전트를 허용하는 답변은 여기서 거부됩니다.',
+  'settings.verification.title':
+    '운영 체제 확인',
+  'settings.verification.description':
+    '선택적인 엄격 모드입니다. 켜면 저장된 로그인이 브로커 밖으로 나가기 전, 보호 수준을 낮추기 전, 에이전트를 허용하기 전에 운영 체제가 이 컴퓨터 화면에서 확인합니다.',
+  'settings.verification.label':
+    '화면에서 확인하기',
+  'settings.verification.hint':
+    '기본값은 꺼짐입니다. 브로커는 이 컴퓨터에 로그인한 사람을 신뢰합니다. 시스템은 PIN, 지문 또는 계정 비밀번호로 확인합니다.',
+  'settings.verification.limits':
+    '선택적인 추가 보호입니다. 이 컴퓨터에서 같은 사용자의 프로세스는 저장된 로그인을 어차피 읽을 수 있고, 이 모드가 꺼져 있는 동안에는 사용자 권한으로 실행되는 에이전트도 이 설정을 바꿀 수 있습니다. 관리되는 컴퓨터에서는 사용자를 분리하거나 컨테이너를 쓰는 편이 더 안전합니다.',
+  'settings.verification.pinned':
+    '관리자가 이 확인을 요구하므로 여기서는 끌 수 없습니다.',
+  'settings.verification.turnedOn':
+    '시스템 확인을 켰습니다.',
+  'settings.verification.turnedOff':
+    '시스템 확인을 껐습니다.',
 } satisfies Dict;

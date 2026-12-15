@@ -92,5 +92,22 @@ export default {
   'settings.language.group': '界面语言',
   'settings.language.system': '跟随系统',
   'settings.language.systemNow': '当前为{language}',
-  'settings.verifyUnavailable': '这台电脑无法在其屏幕上询问您，因此这里会拒绝降低保护级别的更改，以及放行代理的答复。',
+  'settings.verifyUnavailable':
+    '系统确认已开启，但这台电脑无法在其屏幕上询问您，因此这里会拒绝降低保护级别的更改，以及放行代理的答复。',
+  'settings.verification.title':
+    '操作系统确认',
+  'settings.verification.description':
+    '可选的严格模式。开启后，在已保存的登录离开 Broker 之前、降低保护级别之前以及放行代理之前，操作系统会在这台电脑的屏幕上询问您。',
+  'settings.verification.label':
+    '在屏幕上询问我',
+  'settings.verification.hint':
+    '默认关闭：Broker 信任已登录这台电脑的人。系统会通过 PIN、指纹或账户密码询问。',
+  'settings.verification.limits':
+    '这是可选的额外加固。这台电脑上同一用户的进程本来就能读取已保存的登录，而且在此模式关闭期间，以您的身份运行的代理也可以更改这些设置。在受管理的电脑上，使用独立用户或容器更安全。',
+  'settings.verification.pinned':
+    '管理员要求进行此确认，因此无法在这里关闭。',
+  'settings.verification.turnedOn':
+    '系统确认已开启。',
+  'settings.verification.turnedOff':
+    '系统确认已关闭。',
 } satisfies Dict;

@@ -6,7 +6,7 @@ By default every `http_request`, `exec`, `write_file` and every substitution of 
 
 The unattended mode removes the question. The setting `approval_mode` is `ask` (the default) or `allow_all`. With `allow_all` the daemon lets every call through without asking a person and writes it to the audit trail as `allowed_auto`.
 
-An optional end (`allow_all_until`) makes the mode temporary: until turned off, 1 hour, 24 hours or 7 days. When it passes, the daemon is back in `ask` by itself.
+An optional end (`allow_all_until`) makes the mode temporary: 1 hour, 24 hours or 7 days. Without an end it lasts until a person turns it off. When an end passes, the daemon is back in `ask` by itself.
 
 ## What it removes and what it keeps
 
@@ -24,31 +24,27 @@ An optional end (`allow_all_until`) makes the mode temporary: until turned off, 
 
 ## Risk
 
-Any agent, and anything an agent reads (a web page, a file, a message: prompt injection), can pull every secret the vault holds, one item at a time, and the person sees it only in the audit trail afterwards. Turn the mode on only for a machine and a time where that is acceptable.
+Any agent, and anything an agent reads (a web page, a file, a message: prompt injection), can pull every secret the vault holds, one item at a time, and the person sees it only in the audit trail afterwards. Turn the mode on only for a machine and a time where that is acceptable. A mode with no end is the riskiest choice: it stays until somebody turns it off.
 
-## Who may switch it
+## Who may switch it, and how
 
-Only a person, in two ways, both of which weaken a protection and use the existing checks:
+The mode is a setting like the others. In the default model ([trusted-user.md](trusted-user.md)) nothing asks for a person: whoever can reach the broker as the user (the person in the window or a terminal, a script, a service, an agent that runs a shell) turns it on, from a machine with a screen or without one. The change is written to the audit trail with the way in (`window`, `cli`, `installer`), the client and the agent found among the parents (`tool: settings`, `initiator`, `agent`).
 
-- **The window.** `PUT /api/settings` with `approval_mode: "allow_all"` and `allow_all_for` (`1h`, `24h`, `7d`, `forever`). The daemon has the operating system ask the person on the screen of the computer (Windows Hello, the password prompt, polkit; or a dialog with a code that the person types into the risk dialog). Moving the end of a running mode further away (including "forever") is a new question; shortening it, and turning the mode off (`approval_mode: "ask"`), ask nothing.
-- **The terminal.** `vaultwarden-mcp-broker settings set approval_mode allow_all [--for 1h|24h|7d]`. The command needs a terminal and no agent among the parents of the process, prints the risk, asks "Make this change anyway?", and then the operating system asks the person on the screen. The daemon rejects the change without the risk confirmation (`confirm_risk`) and without the system's yes. There is no flag that skips either.
+- **The window.** `PUT /api/settings` with `approval_mode: "allow_all"` and `allow_all_for` (`1h`, `24h`, `7d`, `forever`). The durations in the window are 1 hour, 24 hours, 7 days and "Until I turn it off". The window preselects `1h`: a default that is clicked through should be the safe one. Shortening the end of a running mode, and turning the mode off (`approval_mode: "ask"`), are never questions.
+- **The terminal.** `vaultwarden-mcp-broker settings set approval_mode allow_all [--for 1h|24h|7d|forever]`. It works without a terminal and from a script. **Without `--for` the mode has no end**; `--for forever` says the same explicitly, which is better in a script that someone reads later. The command prints the risk. `--yes` answers its yes/no questions with yes. `settings set approval_mode ask` turns the mode off.
+- **The installer.** `vaultwarden-mcp-broker setup --approval-mode ask|allow_all [--for 1h|24h|7d|forever]` writes the mode before the daemon starts. It runs without a terminal, a screen or a typed phrase (a provisioning script, a Dockerfile, a service unit).
 
-The verification is described in [user-verification.md](user-verification.md). It exists because the checks that tell a person from an agent (the terminal flag that the client reports, the parent chain, the age of a window session) are hints that a detached process passes.
+There is no MCP tool that changes settings; an agent that has a shell can run the commands above like any other process of the user. What stands between an agent and the mode is the instructions the agent is given and the fact that the change is journalled, not a barrier in the broker.
 
-An agent cannot turn it on:
+**The strict mode.** With `user_verification = ask` (opt-in, or pinned by the administrator's `policy.json`, [user-verification.md](user-verification.md)) turning the mode on, or moving its end further away (including to "forever"), is a weakening: the terminal needs a terminal and no agent among the parents, prints the risk and asks "Make this change anyway?", and then the operating system asks the person on the screen (Windows Hello, the password prompt, polkit, or a dialog with a code). The window refuses a session that an agent was seen opening (`session_opened_by_agent`). The installer refuses an unattended mode on a machine where nothing can ask (`verification_unavailable`) and, without a terminal or with an agent among the parents, exits with code 3.
 
-- There is no MCP tool and no IPC method that changes settings except the `cli_*` ones, and those refuse a caller with an agent among its ancestors or without a terminal (`human_required`, journalled as `tool: cli`). Both are hints: a detached process passes them.
-- The window API refuses a session that an agent was seen opening (`session_opened_by_agent`), and the window is not opened for a caller with an agent among its ancestors. Also hints.
-- What stops a caller that passes the hints is the verification: the system asks the person on the screen, and the answer comes to the daemon, not through the client. A made-up proof, a terminal flag, an old or fresh window session and a phrase do not stand in for it. The daemon hands out no phrase and no code: a code that a dialog shows is only on the screen.
-- `settings.json` is read once, at the start (below).
-
-The residual limits: a process of the same user that can drive the screen (read a challenge dialog and type into it) can answer a dialog with a code, but not Windows Hello, the password prompt or polkit; a process that reads the key store and edits `settings.json` with the checksum key bypasses the broker without any prompt (docs/user-verification.md, "Limits"; docs/daemon.md, "Threat model and limits"). On a machine without a screen the verification is refused unless the administrator turns it off in `policy.json`.
+The limit in both modes: a process of the same user that reads the key store and edits `settings.json` with the checksum key bypasses the broker without any prompt (docs/daemon.md, "Threat model and limits"). `settings.json` is read once, at the start (below).
 
 ## Install time, first run, updates
 
 - **Default.** The product starts in `ask`. The value is the constant `DEFAULT_APPROVAL_MODE` in `crates/daemon/src/settings.rs`; changing that line changes the default of a fresh installation. The status carries it as `approval_default`, and the first-run step of the window preselects it and, when it is not `ask`, shows the notice `wizard.requests.defaultNotice` ("Unattended mode is preselected. Choose "Ask me for every request" if you want to answer requests yourself.", in all ten languages).
-- **First-run window.** After the vault and the agents there is a step "Requests": "Ask me for every request" (preselected) or "Never ask me" with the risk text, the duration and the same risk dialog and the same confirmation by the operating system as the Settings page. Nothing is sent for "Ask me". The last step is "Updates": "Only notify" (the default) or "Install automatically" (a weakening with the same dialog and confirmation).
-- **Installer.** `vaultwarden-mcp-broker setup --approval-mode ask|allow_all [--for 1h|24h|7d]` writes the mode before the daemon starts, through the settings store of the daemon (the checksum is recorded, so the first start finds the file genuine). `allow_all` is a weakening and follows the rules of `settings set`: a terminal on standard input and output, no recognised agent among the parents of the process (exit code 3 otherwise, nothing installed or written), the risk text and the question, and then the operating system asks the person on the screen (Windows Hello, the password prompt, polkit, or a dialog with a code that is typed into the terminal). On a machine without a screen the installer refuses (`verification_unavailable`) unless the administrator wrote `{"user_verification": "off"}` into `policy.json`. There is no flag that skips the confirmation: a flag typed at the install terminal (`--accept-risk`) was left out because an agent that runs the installer types the same flag. `ask` needs none of this. When a daemon already runs on the data directory the command refuses and points to `settings set approval_mode`.
+- **First-run window.** After the vault and the agents there is a step "Requests": "Ask me for every request" (preselected) or "Never ask me" with the risk text and the duration, as on the Settings page; in the strict mode the same risk dialog and the same confirmation by the operating system apply. Nothing is sent for "Ask me". The last step is "Updates": "Only notify" (the default) or "Install automatically" (a weakening; in the strict mode with the same dialog and confirmation).
+- **Installer.** `vaultwarden-mcp-broker setup --approval-mode ask|allow_all [--for 1h|24h|7d|forever]` writes the mode before the daemon starts, through the settings store of the daemon (the checksum is recorded, so the first start finds the file genuine). Without `--for` the mode has no end. In the default model the command needs no terminal, no screen and no confirmation; it is written to the audit trail as `tool: settings`, `initiator: installer`, with the agent found among the parents. In the strict mode `allow_all` is a weakening with the rules of `settings set`: a terminal on standard input and output, no recognised agent among the parents (exit code 3 otherwise, nothing installed or written), the risk text and the question, and then the operating system asks the person on the screen; where nothing can ask, the installer refuses (`verification_unavailable`). A flag typed at the install terminal (`--accept-risk`) was left out because an agent that runs the installer types the same flag. `ask` needs none of this. When a daemon already runs on the data directory the command refuses and points to `settings set approval_mode`.
 - **Update.** `update` (manual or automatic) and `rollback` replace the program and restart the daemon; they never write `settings.json` or `integrity.json` (only `uninstall --purge` removes them). The mode and its end are read again at the restart; an end that passed in the meantime is closed at the start (`approval_mode=ask (expired)` in the journal).
 
 ## Pending approvals when the mode comes on
@@ -63,7 +59,7 @@ The end is checked on every use (no timer), so it holds across a restart:
 - a monotonic clock, started when the end was read, also counts the remaining time: putting the wall clock back while the daemon runs does not stretch the mode (after a restart the remaining time is taken from the wall clock again, so a clock put back across a restart can stretch it by that much, never beyond 7 days from now);
 - an end more than 7 days ahead (the daemon never sets one) or one that cannot be read switches the mode off: it was edited, or the clock was moved a long way.
 
-A mode "until turned off" has no end.
+The 7-day ceiling applies only to an end that is set. A mode without an end (no `--for`, or `forever`) has none: it lasts until a person turns it off.
 
 ## `settings.json` edited by hand
 
@@ -78,4 +74,4 @@ A mode "until turned off" has no end.
 
 ## Not changed
 
-The text the MCP server gives to agents says nothing about the mode: an agent is not told how to turn it on, and there is nothing it could do about it.
+The text the MCP server gives to agents says nothing about the mode: an agent is not told how to turn it on.

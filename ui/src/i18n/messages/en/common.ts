@@ -41,4 +41,8 @@ export default {
   'common.verify.cancelled': 'Not confirmed. Nothing was changed.',
   'common.risk.updateAuto.confirm': 'Install automatically',
   'common.risk.updateAuto.keep': 'Only notify',
+  'common.risk.userVerification.title': 'Turn off confirmation by the system?',
+  'common.risk.userVerification.text':
+    'Right now the operating system asks you on the screen before the saved sign-in leaves the broker, before a protection is weakened and before an agent is let in. If you turn it off, these steps go through without a question, and a process that runs as you can change the protection as well. Turn it off only on a computer where you trust everything that runs under your account.',
+  'common.risk.userVerification.confirm': 'Turn off anyway',
 };

@@ -94,5 +94,21 @@ export default {
   'settings.language.system': 'System default',
   'settings.language.systemNow': 'now {language}',
   'settings.verifyUnavailable':
-    'This computer cannot ask you on its screen, so changes that weaken the protection and answers that let an agent in are refused here.',
+    'Confirmation by the system is on, but this computer cannot ask you on its screen, so changes that weaken the protection and answers that let an agent in are refused here.',
+  'settings.verification.title':
+    'Confirmation by the operating system',
+  'settings.verification.description':
+    'Optional strict mode. When it is on, the operating system asks you on the screen of this computer before the saved sign-in leaves the broker, before a protection is weakened and before an agent is let in.',
+  'settings.verification.label':
+    'Ask me on the screen',
+  'settings.verification.hint':
+    'Off by default: the broker trusts the person who is signed in to this computer. The system asks with a PIN, a fingerprint or the account password.',
+  'settings.verification.limits':
+    'This is optional hardening. Processes of the same user on this computer can read the saved sign-in anyway, and while this mode is off, an agent that runs as you can also change these settings. On managed machines, separate users or containers protect better.',
+  'settings.verification.pinned':
+    'Your administrator requires this confirmation, so it cannot be turned off here.',
+  'settings.verification.turnedOn':
+    'Confirmation by the system is on.',
+  'settings.verification.turnedOff':
+    'Confirmation by the system is off.',
 };

@@ -4,9 +4,11 @@
 |---|---|
 | [user-guide.md](user-guide.md) | Getting started for end users: install, connect the vault, connect agents, answer requests, troubleshooting, headless servers. |
 | [install.md](install.md) | Per-user installation, agent connection, updates and uninstall in detail. |
-| [user-verification.md](user-verification.md) | The verification of the person: why the terminal flag and the process chain are hints, what the operating system asks on the screen (Windows Hello, the password prompt, polkit, a dialog with a code), what is asked, the limits, a machine without a screen. |
-| [unattended-mode.md](unattended-mode.md) | The unattended mode (`approval_mode = allow_all`): what it removes and keeps, who may switch it, the end of a timed mode, the audit marker. |
-| [cli.md](cli.md) | Terminal commands for machines without a screen: `unlock`, `watch`, `approve`, `send`, `receive` and others. |
+| [trusted-user.md](trusted-user.md) | The trusted same-user model: the decision, what `user_verification` does, what stays in both modes, the audit trail, where the code is. |
+| [headless.md](headless.md) | Servers, containers, services and machines without a screen: install, unlock, approvals and settings from scripts. |
+| [user-verification.md](user-verification.md) | The opt-in strict mode (`user_verification = ask`): what the operating system asks on the screen (Windows Hello, the password prompt, polkit, a dialog with a code), what is asked, the limits, the administrator's pin. |
+| [unattended-mode.md](unattended-mode.md) | The unattended mode (`approval_mode = allow_all`): what it removes and keeps, who may switch it and for how long, the end of a timed mode, the audit marker. |
+| [cli.md](cli.md) | Terminal commands: `unlock`, `watch`, `approve`, `send`, `receive` and others; they work with or without a screen and a terminal. |
 | [ui.md](ui.md) | Design and behaviour of the management window (React app embedded in the daemon). |
 | [ui-glossary.md](ui-glossary.md) | Glossary of interface terms (English term first, the Russian term, usage rules). |
 | [i18n.md](i18n.md) | The ten languages, where the dictionaries live, how to choose the language, the glossary, how to add a language. |

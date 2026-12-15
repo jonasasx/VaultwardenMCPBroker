@@ -21,8 +21,20 @@ Only the latest release receives security fixes. Until a 1.0 release there are n
 
 ## Scope and known limits
 
-The threat model, the accepted risks and the limits of the protection are described in [docs/daemon.md](docs/daemon.md) and [docs/engine-rust.md](docs/engine-rust.md). In short, the broker does not protect a secret from an agent that is hostile and runs as the same operating-system user. Reports that rely on that are known limits, not vulnerabilities, unless they show that a documented defence does not work.
+The threat model, the accepted risks and the limits of the protection are described in [docs/daemon.md](docs/daemon.md), [docs/trusted-user.md](docs/trusted-user.md) and [docs/engine-rust.md](docs/engine-rust.md). The default model trusts the operating system user that runs the broker: the broker does not protect a secret from a hostile process of that user, which can read the key store and the vault without the broker.
 
-The unattended mode (`approval_mode = allow_all`) removes the approval question on purpose, so "an agent got a secret without a question while the mode was on" is its documented effect, not a vulnerability. Reports that an agent can switch the mode on, send the key away (`send`) or weaken another protection without an answer of the person on the screen of the computer ([docs/user-verification.md](docs/user-verification.md)), that the answers to requests fall back to the hints on a machine an agent made unable to ask, that an edit of `settings.json` keeps it on, that a timed mode does not end (a clock put back across a restart is a known limit), or that the host binding of an item with URIs is bypassed in it are in scope ([docs/unattended-mode.md](docs/unattended-mode.md)).
+**Out of scope (known limits, not vulnerabilities):**
 
-Reports about the update signing keys, the release workflow and the verification scripts (`release/`) are in scope; see [docs/releasing.md](docs/releasing.md).
+- a hostile process of the same operating-system user that reads the saved key, the data folder or the memory of the daemon, replaces the program file or edits `settings.json` together with its checksum key;
+- an agent that runs as that user and, in the default mode (`user_verification = off`), uses the broker's own interfaces as a person does: turns the unattended mode on, switches `bind_host` off, answers "Allow once", sends the key with `send`, opens the window, replaces the program with `update --from <file> --sha256 <hash>`. These actions are open by design and journalled with their caller;
+- the documented effect of the unattended mode (`approval_mode = allow_all`): it removes the approval question on purpose, so "an agent got a secret without a question while the mode was on" is not a vulnerability;
+- the weakness of the challenge dialog of the strict mode against a program that can see and drive the screen ([docs/user-verification.md](docs/user-verification.md), "Limits").
+
+**In scope:**
+
+- a secret value that reaches the agent, a log, an error text, the audit trail or the environment through the broker's tools: a bypass of output scrubbing (the encodings, the fuzzy match), of the host binding of an item with URIs, of the private-range, cloud-metadata and redirect rules, of the `write_file` deny lists, or of the TLS rules;
+- a bypass of the integrity detector of `settings.json` and `decisions.json` (a crude edit that is not found at the start), and of the locked-vault refusal;
+- a flaw in the web hygiene of the management window (the `Host` and `Origin` checks, the session header, the one-time token) that lets a page in a browser reach it;
+- in the strict mode, or on a machine where the administrator's `policy.json` pins it: any way to make a sensitive operation (the key export, a weakening setting, an answer "allow", the program replacement from a file) succeed without the answer of the person on the screen, a code of a dialog that appears in an answer, a response or the audit trail, or a machine that is made unable to ask and then falls back to the hints ([docs/user-verification.md](docs/user-verification.md));
+- in the unattended mode: the host binding of an item with URIs bypassed, a timed mode that does not end (a clock put back across a restart is a known limit), or an edit of `settings.json` that keeps the mode on ([docs/unattended-mode.md](docs/unattended-mode.md));
+- the update signing keys, the release workflow and the verification scripts (`release/`): see [docs/releasing.md](docs/releasing.md).

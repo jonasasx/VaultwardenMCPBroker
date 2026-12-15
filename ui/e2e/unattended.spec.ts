@@ -19,7 +19,8 @@ test('unattended mode: the card, the risk dialog, the banner on every page, one 
   const dlg = page.getByRole('dialog');
   await expect(dlg).toContainText('Turn on unattended mode?');
   await expect(dlg).toContainText('prompt injection');
-  await expect(dlg.getByTestId('risk-verify-note')).toContainText('the system asks you once more on the screen of this computer');
+  // the default is the trusted same-user model: the dialog says what it costs and promises no question of the system
+  await expect(dlg.getByTestId('risk-verify-note')).toHaveCount(0);
   const confirm = dlg.getByRole('button', { name: 'Turn on unattended mode' });
   await expect(confirm).toBeEnabled();
   // Esc or "Keep asking me" changes nothing
@@ -99,7 +100,7 @@ test('unattended mode: waiting requests are answered when it comes on', async ({
 });
 
 test('unattended mode: a window that an agent opened cannot turn it on', async ({ page, request }) => {
-  await scenario(request, { windowOpenedByAgent: 'claude-code' });
+  await scenario(request, { verification: 'system', windowOpenedByAgent: 'claude-code' });
   await openWindow(page, '', '/settings');
   await expect(page.getByTestId('unattended-card').getByRole('button', { name: 'Turn on unattended mode…' })).toBeDisabled();
 });

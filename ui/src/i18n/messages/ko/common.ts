@@ -40,4 +40,8 @@ export default {
   'common.verify.cancelled': '확인되지 않았습니다. 변경된 내용이 없습니다.',
   'common.risk.updateAuto.confirm': '자동으로 설치',
   'common.risk.updateAuto.keep': '알림만 받기',
+  'common.risk.userVerification.title': '시스템 확인을 끌까요?',
+  'common.risk.userVerification.text':
+    '지금은 저장된 로그인이 브로커 밖으로 나가기 전, 보호 수준을 낮추기 전, 에이전트를 허용하기 전에 운영 체제가 화면에서 확인합니다. 끄면 이 단계들이 묻지 않고 진행되며, 사용자 권한으로 실행되는 프로세스도 보호 설정을 바꿀 수 있습니다. 계정으로 실행되는 모든 것을 신뢰하는 컴퓨터에서만 끄세요.',
+  'common.risk.userVerification.confirm': '그래도 끄기',
 } satisfies Dict;

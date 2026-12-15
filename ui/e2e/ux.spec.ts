@@ -84,7 +84,7 @@ const SCREENS: Screen[] = [
   {
     name: 'settings, turning off protection',
     path: '/settings',
-    setup: (r) => scenario(r, {}),
+    setup: (r) => scenario(r, { verification: 'system' }),
     ready: async (p) => {
       await expect(p.getByText('Password and protection', { exact: true })).toBeVisible();
     },

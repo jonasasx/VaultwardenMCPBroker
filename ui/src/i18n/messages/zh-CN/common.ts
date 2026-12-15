@@ -40,4 +40,8 @@ export default {
   'common.verify.cancelled': '未确认，未做任何更改。',
   'common.risk.updateAuto.confirm': '自动安装',
   'common.risk.updateAuto.keep': '仅通知',
+  'common.risk.userVerification.title': '要关闭系统确认吗？',
+  'common.risk.userVerification.text':
+    '目前，在已保存的登录离开 Broker 之前、降低保护级别之前以及放行代理之前，操作系统会在屏幕上询问您。关闭后，这些操作将不再询问，以您的身份运行的进程也能更改保护设置。仅在您信任账户下运行的所有程序的电脑上才关闭。',
+  'common.risk.userVerification.confirm': '仍然关闭',
 } satisfies Dict;

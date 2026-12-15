@@ -101,8 +101,8 @@ export interface Status {
   approval?: ApprovalState;
   /** What the product starts with and the first-run step preselects. */
   approval_default?: ApprovalMode;
-  /** How the person is asked before the key leaves or the protection is weakened (docs/user-verification.md). */
-  verification?: { mode: VerifyMode };
+  /** The strict mode (docs/user-verification.md): `mode` says how the person is asked, `off` while the strict mode is not on. */
+  verification?: Verification;
   /** The setting `language`: `auto` (follow the system) or a locale id. */
   language: string;
   /** The language id the daemon actually uses. */
@@ -188,6 +188,8 @@ export interface Settings {
   approval_mode?: ApprovalMode;
   /** The end of a timed unattended mode (RFC 3339), `null` for none. Read only: the end is set by `allow_all_for`. */
   allow_all_until?: string | null;
+  /** Confirmation by the operating system: `off` (default, the trusted same-user model) or `ask` (the strict mode). */
+  user_verification?: UserVerification;
 }
 
 /**
@@ -205,6 +207,19 @@ export interface SettingsConfirm {
 /** How the person is asked before the protection is weakened: the operating system, a dialog with a code, not at all, or the administrator turned it off. */
 export type VerifyMode = 'system' | 'challenge' | 'unavailable' | 'off';
 
+/** The setting `user_verification`: `off` is the default, `ask` turns the strict mode on. */
+export type UserVerification = 'off' | 'ask';
+
+/** The state of the strict mode as the status and the settings report it. */
+export interface Verification {
+  /** `off` unless the strict mode is on; then how the person is asked. */
+  mode: VerifyMode;
+  strict: boolean;
+  setting: UserVerification;
+  /** The administrator requires the strict mode: it cannot be turned off. */
+  pinned: boolean;
+}
+
 /** The challenge of a refused verification (`error.verify` of the answer) and its answer. */
 export interface VerifyChallenge {
   id: string;
@@ -219,6 +234,7 @@ export interface VerifyProof {
 
 export interface SettingsResponse {
   settings: Settings;
+  verification?: Verification;
   approval?: ApprovalState;
   policy: Policy;
   retention_choices: number[];

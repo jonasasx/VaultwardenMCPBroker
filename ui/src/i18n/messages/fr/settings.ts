@@ -97,5 +97,21 @@ export default {
   'settings.language.system': 'Langue du système',
   'settings.language.systemNow': 'actuellement {language}',
   'settings.verifyUnavailable':
-    'Cet ordinateur ne peut pas vous interroger sur son écran : les changements qui affaiblissent la protection et les réponses qui laissent entrer un agent sont donc refusés ici.',
+    'La confirmation par le système est activée, mais cet ordinateur ne peut pas vous interroger sur son écran : les changements qui affaiblissent la protection et les réponses qui laissent entrer un agent sont donc refusés ici.',
+  'settings.verification.title':
+    'Confirmation par le système d’exploitation',
+  'settings.verification.description':
+    'Mode strict facultatif. Lorsqu’il est activé, le système d’exploitation vous interroge sur l’écran de cet ordinateur avant que la connexion enregistrée ne quitte le broker, avant qu’une protection ne soit affaiblie et avant qu’un agent ne soit autorisé à entrer.',
+  'settings.verification.label':
+    'Me demander sur l’écran',
+  'settings.verification.hint':
+    'Désactivé par défaut : le broker fait confiance à la personne connectée à cet ordinateur. Le système demande un code PIN, une empreinte digitale ou le mot de passe du compte.',
+  'settings.verification.limits':
+    'Il s’agit d’un renforcement facultatif. Les processus du même utilisateur sur cet ordinateur peuvent de toute façon lire la connexion enregistrée, et tant que ce mode est désactivé, un agent qui s’exécute sous votre compte peut aussi modifier ces réglages. Sur des ordinateurs gérés, des utilisateurs séparés ou des conteneurs protègent mieux.',
+  'settings.verification.pinned':
+    'Votre administrateur exige cette confirmation : elle ne peut pas être désactivée ici.',
+  'settings.verification.turnedOn':
+    'La confirmation par le système est activée.',
+  'settings.verification.turnedOff':
+    'La confirmation par le système est désactivée.',
 } satisfies Dict;

@@ -92,5 +92,22 @@ export default {
   'settings.language.group': '表示言語',
   'settings.language.system': 'システムの既定',
   'settings.language.systemNow': '現在は{language}',
-  'settings.verifyUnavailable': 'このコンピューターは画面であなたに確認できないため、ここでは保護を弱める変更と、エージェントを通す回答は拒否されます。',
+  'settings.verifyUnavailable':
+    'システムによる確認はオンですが、このコンピューターは画面で確認できないため、ここでは保護を弱める変更と、エージェントを通す回答は拒否されます。',
+  'settings.verification.title':
+    'オペレーティングシステムによる確認',
+  'settings.verification.description':
+    '任意の厳格モードです。オンにすると、保存済みのサインインがブローカーの外へ出る前、保護を弱める前、エージェントを通す前に、オペレーティングシステムがこのコンピューターの画面で確認します。',
+  'settings.verification.label':
+    '画面で確認する',
+  'settings.verification.hint':
+    '既定ではオフです。ブローカーは、このコンピューターにサインインしている人を信頼します。システムは PIN、指紋、またはアカウントのパスワードで確認します。',
+  'settings.verification.limits':
+    'これは任意の追加対策です。このコンピューター上の同じユーザーのプロセスは、保存済みのサインインをいずれにせよ読み取れます。また、このモードがオフの間は、あなたの権限で動くエージェントもこれらの設定を変更できます。管理されたコンピューターでは、ユーザーを分けるかコンテナーを使うほうが安全です。',
+  'settings.verification.pinned':
+    '管理者がこの確認を必須にしているため、ここではオフにできません。',
+  'settings.verification.turnedOn':
+    'システムによる確認をオンにしました。',
+  'settings.verification.turnedOff':
+    'システムによる確認をオフにしました。',
 } satisfies Dict;

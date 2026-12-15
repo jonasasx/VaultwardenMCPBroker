@@ -96,5 +96,21 @@ export default {
   'settings.language.system': 'Systemstandard',
   'settings.language.systemNow': 'derzeit {language}',
   'settings.verifyUnavailable':
-    'Dieser Computer kann Sie nicht an seinem Bildschirm fragen, daher werden Änderungen, die den Schutz abschwächen, und Antworten, die einen Agent durchlassen, hier abgelehnt.',
+    'Die Bestätigung durch das System ist eingeschaltet, aber dieser Computer kann Sie nicht an seinem Bildschirm fragen. Änderungen, die den Schutz abschwächen, und Antworten, die einen Agent durchlassen, werden hier daher abgelehnt.',
+  'settings.verification.title':
+    'Bestätigung durch das Betriebssystem',
+  'settings.verification.description':
+    'Optionaler strenger Modus. Wenn er eingeschaltet ist, fragt das Betriebssystem Sie auf dem Bildschirm dieses Computers, bevor die gespeicherte Anmeldung den Broker verlässt, bevor ein Schutz abgeschwächt wird und bevor ein Agent durchgelassen wird.',
+  'settings.verification.label':
+    'Mich auf dem Bildschirm fragen',
+  'settings.verification.hint':
+    'Standardmäßig aus: Der Broker vertraut der Person, die an diesem Computer angemeldet ist. Das System fragt per PIN, Fingerabdruck oder Kontopasswort.',
+  'settings.verification.limits':
+    'Das ist ein optionaler zusätzlicher Schutz. Prozesse desselben Benutzers auf diesem Computer können die gespeicherte Anmeldung trotzdem lesen, und solange dieser Modus aus ist, kann auch ein Agent, der unter Ihrem Konto läuft, diese Einstellungen ändern. Auf verwalteten Computern schützen getrennte Benutzer oder Container besser.',
+  'settings.verification.pinned':
+    'Ihr Administrator verlangt diese Bestätigung, deshalb lässt sie sich hier nicht ausschalten.',
+  'settings.verification.turnedOn':
+    'Die Bestätigung durch das System ist eingeschaltet.',
+  'settings.verification.turnedOff':
+    'Die Bestätigung durch das System ist ausgeschaltet.',
 } satisfies Dict;

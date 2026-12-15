@@ -43,10 +43,14 @@ function defaults() {
     ],
     capabilities: undefined,
     policy: { max_retention_days: 30, choices: [0, 1, 3, 7, 14, 30], invalid: false, default_server: '' },
-    settings: { retention_days: 7, ask_on_first_use: true, bind_host: true, idle_lock_minutes: 0, update_policy: 'notify', language: 'auto', approval_mode: 'ask', allow_all_until: null },
-    // how the person is asked before the protection is weakened or an agent is let in: 'system' (the operating system asks, the mock answers
-    // at once or after verifyDelayMs), 'challenge' (a dialog shows CONFIRM_CODE), 'unavailable', 'off'; verifyOutcome: granted | denied | timeout
-    verification: 'system',
+    settings: { retention_days: 7, ask_on_first_use: true, bind_host: true, idle_lock_minutes: 0, update_policy: 'notify', language: 'auto', approval_mode: 'ask', allow_all_until: null, user_verification: 'off' },
+    // The default is the trusted same-user model: no verification ('off'). A scenario field `verification` of 'system' (the operating system
+    // asks, the mock answers at once or after verifyDelayMs), 'challenge' (a dialog shows CONFIRM_CODE) or 'unavailable' starts the strict mode
+    // (settings.user_verification 'ask') with that mechanism; `verifyHow` sets the mechanism that turning the strict mode on will use;
+    // `verifyPinned`: the administrator pins the strict mode. verifyOutcome: granted | denied | timeout
+    verification: 'off',
+    verifyHow: 'system',
+    verifyPinned: false,
     verifyOutcome: 'granted',
     verifyDelayMs: 0,
     challenge: null,
@@ -101,6 +105,11 @@ function reset(scn) {
   S = { ...defaults(), ...scn };
   S.update = { ...defaults().update, ...(scn.update ?? {}) };
   S.settings = { ...defaults().settings, ...(scn.settings ?? {}) };
+  if (['system', 'challenge', 'unavailable'].includes(scn.verification)) {
+    S.verifyHow = scn.verification;
+    if (!scn.settings || !('user_verification' in scn.settings)) S.settings.user_verification = 'ask';
+  }
+  if (S.verifyPinned) S.settings.user_verification = 'ask';
   if (scn.locked && !('lock_reason' in scn)) S.lock_reason = 'not_unlocked';
   if (S.locked) S.expiresAt = null;
   if (typeof scn.expires_at === 'string') S.expiresAt = Date.parse(scn.expires_at);
@@ -119,6 +128,16 @@ function approval() {
     S.settings = { ...S.settings, approval_mode: 'ask', allow_all_until: null };
   }
   return { mode: S.settings.approval_mode ?? 'ask', until: S.settings.approval_mode === 'allow_all' ? (S.settings.allow_all_until ?? null) : null };
+}
+
+/** The strict mode: the person is asked by the operating system (user_verification 'ask'). Off by default. */
+function strict() {
+  return S.settings.user_verification === 'ask';
+}
+
+/** What the window sees of the verification: the mechanism only in the strict mode. */
+function verification() {
+  return { mode: strict() ? (S.verifyHow ?? 'system') : 'off', strict: strict(), setting: S.settings.user_verification ?? 'off', pinned: Boolean(S.verifyPinned) };
 }
 
 const ALLOW_ALL_MS = { '1h': 3_600_000, '24h': 86_400_000, '7d': 604_800_000 };
@@ -141,10 +160,10 @@ function status() {
     agents: S.agents,
     policy: S.policy,
     window: { port: S.port },
-    window_opened_by_agent: S.windowOpenedByAgent,
+    window_opened_by_agent: strict() ? S.windowOpenedByAgent : null,
     tamper_notice: S.tamperNotice,
     protection: { ask_on_first_use: S.settings.ask_on_first_use, bind_host: S.settings.bind_host },
-    verification: { mode: S.verification ?? 'system' },
+    verification: verification(),
     approval: approval(),
     approval_default: S.approvalDefault ?? 'ask',
     // the setting `language` and the language the daemon uses (the mock daemon texts are English)
@@ -338,6 +357,7 @@ function settingsOut() {
   const ap = approval();
   return {
     settings: { server: S.server, email: S.email, ...S.settings },
+    verification: verification(),
     approval: ap,
     policy: S.policy,
     retention_choices: [0, 1, 3, 7, 14, 30],
@@ -455,13 +475,18 @@ async function api(req, res, u, body) {
     if ('idle_lock_minutes' in body && !(body.idle_lock_minutes === 0 || (body.idle_lock_minutes >= 1 && body.idle_lock_minutes <= 1440))) return err(res, 400, 'invalid_field', 'Auto-lock: from 1 to 1440 minutes, or 0 to turn it off', 'idle_lock_minutes');
     if (!S.locked && ((body.server && body.server.trim() !== S.server) || (body.email && body.email.trim() !== S.email))) return err(res, 409, 'locked_required', 'To change the server or the email, lock the vault first');
     if (S.server && typeof body.server === 'string' && body.server.trim() !== S.server) {
-      const refused = S.windowOpenedByAgent ? weakenRefusal() : null;
+      const refused = weakenRefusal();
       if (refused) return err(res, 403, refused.code, refused.message);
       if (!body.confirm_server_change) return err(res, 409, 'confirmation_required', `You are changing the server address: the vault password will be sent to "${body.server.trim()}" instead of "${S.server}". Confirm the change of address`, 'server');
+    }
+    if ('user_verification' in body) {
+      if (!['off', 'ask'].includes(body.user_verification)) return err(res, 400, 'invalid_field', 'Confirmation by the operating system: off or ask', 'user_verification');
+      if (S.verifyPinned && body.user_verification !== 'ask') return err(res, 400, 'invalid_field', 'The administrator requires the confirmation by the operating system: it cannot be turned off', 'user_verification');
     }
     if ('approval_mode' in body && !['ask', 'allow_all'].includes(body.approval_mode)) return err(res, 400, 'invalid_field', 'Approval mode: ask or allow_all', 'approval_mode');
     if (body.approval_mode === 'allow_all' && body.allow_all_for && !['1h', '24h', '7d', 'forever'].includes(body.allow_all_for)) return err(res, 400, 'invalid_field', 'How long: 1h, 24h, 7d or forever', 'allow_all_for');
     const weakens =
+      (strict() && body.user_verification === 'off') ||
       (S.settings.ask_on_first_use && body.ask_on_first_use === false) ||
       (S.settings.bind_host && body.bind_host === false) ||
       (body.approval_mode === 'allow_all' && S.settings.approval_mode !== 'allow_all') ||
@@ -480,7 +505,7 @@ async function api(req, res, u, body) {
     let allowAllUntil = S.settings.allow_all_until ?? null;
     if (body.approval_mode === 'ask') allowAllUntil = null;
     if (body.approval_mode === 'allow_all') allowAllUntil = ALLOW_ALL_MS[body.allow_all_for] ? iso(Date.now() + ALLOW_ALL_MS[body.allow_all_for]) : null;
-    S.settings = { retention_days: next.retention_days, ask_on_first_use: next.ask_on_first_use, bind_host: next.bind_host, idle_lock_minutes: next.idle_lock_minutes, update_policy: next.update_policy ?? 'notify', language: next.language ?? 'auto', approval_mode: next.approval_mode ?? 'ask', allow_all_until: allowAllUntil };
+    S.settings = { retention_days: next.retention_days, ask_on_first_use: next.ask_on_first_use, bind_host: next.bind_host, idle_lock_minutes: next.idle_lock_minutes, update_policy: next.update_policy ?? 'notify', language: next.language ?? 'auto', approval_mode: next.approval_mode ?? 'ask', allow_all_until: allowAllUntil, user_verification: next.user_verification ?? 'off' };
     // an unattended mode that is switched on answers the requests that wait (the daemon's answer to the queue)
     if (body.approval_mode === 'allow_all') S.approvals = [];
     return send(res, 200, settingsOut());
@@ -496,7 +521,7 @@ async function api(req, res, u, body) {
     }
     if (route === 'POST /api/update/apply') {
       if (u.state !== 'available') return err(res, 409, 'no_update', 'There is no new version');
-      if (S.windowOpenedByAgent) return err(res, 403, 'session_opened_by_agent', 'This window was opened by an agent, not by you: updating here is not allowed. Close the window and open it yourself');
+      if (strict() && S.windowOpenedByAgent) return err(res, 403, 'session_opened_by_agent', 'This window was opened by an agent, not by you: updating here is not allowed. Close the window and open it yourself');
       const v = updateView();
       if (v.blocked === 'approvals_pending') return err(res, 409, 'approvals_pending', v.blocked_text);
       if (v.blocked === 'consent_required' && body.allow_lock !== true) return err(res, 409, 'consent_required', v.blocked_text);
@@ -557,14 +582,14 @@ async function api(req, res, u, body) {
 }
 
 function weakenRefusal() {
-  if (S.windowOpenedByAgent) return { code: 'session_opened_by_agent', message: 'This window was opened by an agent, not by you: such changes are turned off here. Close the window and open it yourself: Start menu → "Vaultwarden MCP Broker"' };
+  if (strict() && S.windowOpenedByAgent) return { code: 'session_opened_by_agent', message: 'This window was opened by an agent, not by you: such changes are turned off here. Close the window and open it yourself: Start menu → "Vaultwarden MCP Broker"' };
   return null;
 }
 
 // The verification of the person (docs/user-verification.md). Returns true when the request may go on; otherwise the answer is sent.
 async function verifyGate(res, body) {
-  const mode = S.verification ?? 'system';
-  if (mode === 'off') return true;
+  if (!strict()) return true;
+  const mode = S.verifyHow ?? 'system';
   if (mode === 'unavailable') {
     err(res, 503, 'verification_unavailable', 'This needs your confirmation on the screen of this computer, and the broker cannot show one here: the computer has no screen, or the broker does not run in your session.');
     return false;
@@ -603,7 +628,7 @@ function unlock(res, b) {
     const server = b.server || S.server;
     const email = b.email || S.email;
     if (S.server && b.server && b.server.trim().replace(/\/+$/, '').toLowerCase() !== S.server.replace(/\/+$/, '').toLowerCase()) {
-      if (S.windowOpenedByAgent) return err(res, 403, 'session_opened_by_agent', 'This window was opened by an agent, not by you: changing the server address is turned off in it');
+      if (strict() && S.windowOpenedByAgent) return err(res, 403, 'session_opened_by_agent', 'This window was opened by an agent, not by you: changing the server address is turned off in it');
       if (!b.confirm_server_change) return err(res, 409, 'confirmation_required', `The vault password will be sent to "${b.server.trim()}", and the saved server address is "${S.server}". Confirm the change of address`, 'server');
     }
     if (!server.startsWith('https://') && !/^http:\/\/(localhost|127\.0\.0\.1)/.test(server)) return err(res, 400, 'invalid_field', 'The server address must start with https://', 'server');

@@ -45,4 +45,8 @@ export default {
   'common.verify.cancelled': 'Non confirmé. Rien n’a été modifié.',
   'common.risk.updateAuto.confirm': 'Installer automatiquement',
   'common.risk.updateAuto.keep': 'Seulement prévenir',
+  'common.risk.userVerification.title': 'Désactiver la confirmation par le système ?',
+  'common.risk.userVerification.text':
+    'Actuellement, le système d’exploitation vous interroge sur l’écran avant que la connexion enregistrée ne quitte le broker, avant qu’une protection ne soit affaiblie et avant qu’un agent ne soit autorisé à entrer. Si vous la désactivez, ces étapes passent sans question, et un processus exécuté sous votre compte peut aussi modifier la protection. Ne la désactivez que sur un ordinateur où vous faites confiance à tout ce qui s’exécute sous votre compte.',
+  'common.risk.userVerification.confirm': 'Désactiver malgré tout',
 } satisfies Dict;

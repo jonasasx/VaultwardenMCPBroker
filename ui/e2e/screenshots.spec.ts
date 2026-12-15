@@ -146,7 +146,7 @@ for (const theme of THEMES) {
       await expect(page.getByText('The vault password or the verification code is wrong')).toBeVisible();
       await snap('16-home-locked-error');
 
-      await scenario(request, { audit: AUDIT_SAMPLE, settings: { retention_days: 7, ask_on_first_use: false, bind_host: false, idle_lock_minutes: 0 }, windowOpenedByAgent: 'claude-code', tamperNotice: 'The settings file was changed not through the broker, the settings were reset to safe values (ask on first use, bind to the host). Check the server address and the email and enter them again.' });
+      await scenario(request, { audit: AUDIT_SAMPLE, settings: { retention_days: 7, ask_on_first_use: false, bind_host: false, idle_lock_minutes: 0 }, verification: 'system', windowOpenedByAgent: 'claude-code', tamperNotice: 'The settings file was changed not through the broker, the settings were reset to safe values (ask on first use, bind to the host). Check the server address and the email and enter them again.' });
       await open();
       await expect(page.getByTestId('weakened')).toBeVisible();
       await snap('17-home-weakened-banners');
@@ -184,7 +184,7 @@ for (const theme of THEMES) {
       await snap('24-permissions-empty');
 
       // settings
-      await scenario(request, { capabilities: { clients: true, wrap: true } });
+      await scenario(request, { capabilities: { clients: true, wrap: true }, verification: 'system' });
       await open('', '/settings');
       await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible();
       await snap('25-settings');

@@ -97,5 +97,21 @@ export default {
   'settings.language.system': 'Predeterminado del sistema',
   'settings.language.systemNow': 'ahora {language}',
   'settings.verifyUnavailable':
-    'Este equipo no puede preguntarte en su pantalla, así que aquí se rechazan los cambios que reducen la protección y las respuestas que dejan pasar a un agente.',
+    'La confirmación del sistema está activada, pero este equipo no puede preguntarte en su pantalla, así que aquí se rechazan los cambios que reducen la protección y las respuestas que dejan pasar a un agente.',
+  'settings.verification.title':
+    'Confirmación del sistema operativo',
+  'settings.verification.description':
+    'Modo estricto opcional. Si está activado, el sistema operativo te pregunta en la pantalla de este equipo antes de que el inicio de sesión guardado salga del broker, antes de reducir una protección y antes de dejar pasar a un agente.',
+  'settings.verification.label':
+    'Preguntarme en la pantalla',
+  'settings.verification.hint':
+    'Desactivado por defecto: el broker confía en quien ha iniciado sesión en este equipo. El sistema pregunta con un PIN, una huella o la contraseña de la cuenta.',
+  'settings.verification.limits':
+    'Es un refuerzo opcional. Los procesos del mismo usuario en este equipo pueden leer el inicio de sesión guardado de todos modos, y mientras este modo está desactivado, un agente que se ejecuta como tú también puede cambiar estos ajustes. En equipos gestionados, usuarios separados o contenedores protegen mejor.',
+  'settings.verification.pinned':
+    'Tu administrador exige esta confirmación, así que aquí no se puede desactivar.',
+  'settings.verification.turnedOn':
+    'La confirmación del sistema está activada.',
+  'settings.verification.turnedOff':
+    'La confirmación del sistema está desactivada.',
 } satisfies Dict;

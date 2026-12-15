@@ -148,7 +148,7 @@ The window is a page served by the local daemon on `127.0.0.1`. The screenshots 
 </td>
 <td width="50%" valign="top">
 
-**Unattended mode (optional).** For a machine where nobody answers. Only a person turns it on, and the operating system asks him on the screen first; the banner stays on every page until it is off, and the log marks every call it let through.
+**Unattended mode (optional).** For a machine where nobody answers. It is off by default and you turn it on yourself, for 1 hour, 24 hours, 7 days or until you turn it off; the banner stays on every page until it is off, and the log marks every call it let through.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/ui/unattended-dark-desktop.png">
@@ -180,8 +180,9 @@ English is the source. The other translations were written without a review by n
 | 🧼 **Output scrubbing** | The response, command output and stderr lose the value in about 40 encodings (percent, base64, hex, JSON, reversed and others). |
 | ⏱️ **Key lifetime you choose** | 1 to 30 days, or until restart. The key sits under OS protection and is wiped at the end or on "Lock now". |
 | 🧾 **Activity log without values** | Every use is logged: who, which item, where, what was decided. Kept 90 days, filterable, CSV export. |
-| 🤖 **Unattended mode (optional)** | For a machine where nobody answers: a person switches `approval_mode` to `allow_all` (for 1 hour, 24 hours, 7 days or until turned off) and agents get values without a question. Host binding, the locked vault and scrubbing stay; every call is logged as `allowed_auto`. An agent cannot turn it on. See the risk below. |
-| 🖥️ **Machines without a screen** | `unlock`, `watch`, `approve` and `log` in a terminal over SSH. A bell and a card in tmux. |
+| 🤖 **Unattended mode (optional)** | For a machine where nobody answers: `approval_mode` is switched to `allow_all` (for 1 hour, 24 hours, 7 days or until turned off) and agents get values without a question. Host binding, the locked vault and scrubbing stay; every call is logged as `allowed_auto`. See the risk below. |
+| 🖥️ **Machines without a screen** | Servers, containers and services are a normal deployment: `setup`, `unlock --password-stdin`, `approve`, `settings` and `log` work from scripts and services; `watch` gives a bell and a card in tmux ([docs/headless.md](docs/headless.md)). |
+| 🔒 **Strict mode (opt-in)** | `settings set user_verification ask`: the operating system asks you on the screen (Windows Hello, the password prompt, polkit) before the key leaves, a protection is weakened or an agent is let in. For desktops and managed machines, not for servers ([docs/user-verification.md](docs/user-verification.md)). |
 | 🔑 **Send the key, not the password** | `send` moves the unlocked state to a remote machine over `ssh`, protected by a one-time 8-digit code. |
 | 🔌 **Wraps other MCP servers** | Playwright and others get placeholders substituted in their arguments and their output scrubbed. |
 | 🤝 **Several agents** | Claude Code, Codex and Qwen Code are connected by the installer; Agent Hub is added by hand in the hub. |
@@ -257,23 +258,26 @@ sequenceDiagram
 
 ## Why you can trust it
 
-Trust here means checkable claims, not a promise. The design, the threat model and the accepted risks are written down in [docs/daemon.md](docs/daemon.md); the code is small enough to read.
+Trust here means checkable claims, not a promise. The design, the threat model and the accepted risks are written down in [docs/daemon.md](docs/daemon.md) and [docs/trusted-user.md](docs/trusted-user.md); the code is small enough to read.
+
+The model is a trusted same-user one: the broker keeps the secret values out of the agent's context, transcripts, logs and tool output, and it does not try to defend the vault against a process that runs as you, because nothing can. What an agent may do with the broker's own interfaces is governed by its instructions and by the approvals. Every settings change, answer and key export is written to the activity log with its caller. The opt-in strict mode adds a question on the screen.
 
 | What is protected | How | The limit |
 |---|---|---|
 | The value in the model's context, transcripts, logs | Placeholders in, scrubbing out (~40 encodings, plus fuzzy matches for long values) | Scrubbing catches mistakes and accidental leaks. A command that is allowed to run can transform the value (ROT13, base32) and slip it past |
 | Sending a token to the wrong host | Binding to the item's URI: scheme, host and port; subdomains only with `*.`; no `https` to `http` downgrade; private ranges and cloud metadata blocked; redirects drop credentials | A request to the right host may use any method, including `DELETE`. Items without an address, or with binding off, ask instead |
-| Use without your knowledge | Commands, files and wrapped tools always ask (unless a person turned the unattended mode on: a switch that needs your answer on the screen of the computer); "Always allow" exists only for a site; a card shows what exactly will run | You have to read the card |
+| Use without your knowledge | Commands, files and wrapped tools ask (unless the unattended mode is on); "Always allow" exists only for a site; a card shows what exactly will run; every answer and every mode change is in the activity log with its caller | You have to read the card. The questions are a workflow control for the agent's behaviour: a process of yours that can run the broker's commands can answer them too |
 | The vault password and key | Only the daemon holds them; the password is never saved; the key is stored under OS protection (DPAPI) for the period you choose | While unlocked, the key lives in the daemon's memory |
-| The window and approvals | The window opens only for a human: a caller with an agent among its parent processes is refused. The session lives in the tab's memory, not in a cookie | The process chain is a hint: a detached process gets around it. That is why the answers that let an agent in, and everything below, do not rest on it |
-| The key and the settings that weaken protection | Sending the saved sign-in to another computer, turning the unattended mode or any other protection off, installing updates by itself, a longer retention, another server address: the **operating system asks you on the screen of the computer** (Windows Hello, the password prompt of macOS, polkit), and the answer comes to the daemon, not through a program that an agent could run. Where the system has only a dialog, a dialog with a code on the screen that you type back. No screen: refused | The dialog with a code is the weak mode: a program of yours that can see and drive the screen (Windows, X11) can read and answer it; Hello, the password prompt and polkit are the strong ones. A machine that cannot ask (no screen, daemon in another session) refuses these operations and the answers to requests; a server needs an administrator's `policy.json` that turns the check off. [docs/user-verification.md](docs/user-verification.md) |
+| The window and approvals | The window listens on `127.0.0.1` only, checks `Host` and `Origin`, and signs in with a one-time token; the session lives in the tab's memory and a header, not in a cookie. Who opened the window is written to the activity log (the agent seen among the parents is named) | In the default mode the window opens for any process of yours, an agent's included. The strict mode refuses a window that an agent opened, a hint that a detached process gets around, and asks you on the screen for the answers that let an agent in |
+| The key and the settings that weaken protection | The key is sent to another computer only by `send`, the protections that weaken (the unattended mode, `bind_host`, retention, updates, the server address) are settings, and each is written to the activity log with the way in and the caller. In the **strict mode** (`user_verification = ask`, opt-in, or pinned by an administrator's `policy.json`) the **operating system asks you on the screen** (Windows Hello, the password prompt of macOS, polkit; a dialog with a code where the system has only that) before any of them, and the answer comes to the daemon, not through a program that an agent could run. A machine with no screen refuses what it would ask | Without the strict mode a process of yours can change these settings and send the key: it can read the key store anyway. The dialog with a code of the strict mode is the weak one: a program of yours that can see and drive the screen can answer it; Hello, the password prompt and polkit are the strong ones. [docs/trusted-user.md](docs/trusted-user.md), [docs/user-verification.md](docs/user-verification.md) |
 | Updates and downloads | SHA-256 and attestation for each release. The program checks for a new version itself and installs it only if the manifest carries a valid Ed25519 signature of the release key built into the program, is not expired, is not older than the installed version, and the downloaded file matches the size and SHA-256 in it ([docs/releasing.md](docs/releasing.md)). A new version that does not start is replaced by the old one | The release key is a single point of trust: whoever holds it can ship code. Binaries are not code-signed yet. A check shows GitHub your IP address |
 | Secrets in code and tests | Zeroizing types that print `[REDACTED]`; `vwclient` forbids `unsafe`; no real secrets in the repository; tests run against a fake Vaultwarden | |
 
 ### What it does not protect against
 
-- **The unattended mode, once a person turns it on.** It is off by default. While it is on, any agent and any text an agent reads (prompt injection) can pull every secret the vault holds, and you see it only in the activity log afterwards. Items without an address are not bound to any host. Keep it for machines and times where that is acceptable, and prefer a limited duration ([docs/unattended-mode.md](docs/unattended-mode.md)).
-- **An agent that is actively hostile and runs as the same operating-system user.** It can read your files and start its own tools. The paths through the broker need your answer on the screen (above), but what the same user can read directly stays readable: the saved key with its entropy (DPAPI binds it to the account, not to the program), the program file, the data folder. On a computer with a screen it can also click and read a dialog that shows a code; it cannot supply a Windows Hello PIN, a fingerprint or an account password. On a server without a screen nothing stands between an agent and the broker beyond the checks that a detached process passes, unless the administrator keeps the check on and an agent has no way to the screen.
+- **A hostile process that runs as the same operating-system user.** It can read the saved key with its entropy (DPAPI binds it to the account, not to the program; the Keychain, the Secret Service and the kernel keyring answer the same user), the program file and the data folder, and reach the vault without the broker. No setting of the broker changes that, the strict mode included: it closes the paths through the broker, not the key store. An agent is such a process when it can run a shell. What an agent does is governed by its instructions and by the approvals, which control the agent's behaviour but are not a barrier against your own processes. If that matters, run the agent as another operating system user, in a container or in a virtual machine, and use the strict mode on a machine with a screen ([docs/trusted-user.md](docs/trusted-user.md), [docs/daemon.md](docs/daemon.md#threat-model-and-limits)).
+- **An agent that changes the settings or answers its own request.** In the default mode nothing stops an agent that can run the `vaultwarden-mcp-broker` commands from turning the unattended mode on, switching host binding off, answering "Allow once" or sending the key: these are the same operations that you do, and every one is in the activity log with its caller. Host binding, output scrubbing and the private-range blocks stay on for every call that the broker handles.
+- **The unattended mode, once it is on.** It is off by default. While it is on, any agent and any text an agent reads (prompt injection) can pull every secret the vault holds, and you see it only in the activity log afterwards. Items without an address are not bound to any host. Keep it for machines and times where that is acceptable, and prefer a limited duration ([docs/unattended-mode.md](docs/unattended-mode.md)).
 - **A command you allowed.** "Allow once" for `exec` or `write_file` reveals the value to that command.
 - **No independent security audit yet.** Findings are welcome: see [SECURITY.md](SECURITY.md).
 - **No code signing yet.** Windows SmartScreen asks for confirmation; verify the checksum.
@@ -295,7 +299,7 @@ This describes how each approach generally works; individual tools differ. The b
 ## Quick start
 
 1. Download the file for your system from the [releases page](https://github.com/jonasasx/vaultwarden-mcp-broker/releases): `vaultwarden-mcp-broker-windows-x64.exe`, `vaultwarden-mcp-broker-linux-x64`, `vaultwarden-mcp-broker-macos-arm64` (Apple silicon) or `vaultwarden-mcp-broker-macos-x64`. The files are not code-signed yet, so Windows SmartScreen and macOS Gatekeeper ask for confirmation. Check the release's checksum and attestation as described in [docs/releasing.md](docs/releasing.md#verifying-a-download). Check the checksum and attestation first ([how](docs/releasing.md#verifying-a-download)).
-2. Windows: double-click it, or run it with the `setup` argument. Linux and macOS: `chmod +x <file>`, then `<file> setup`. It installs for the current user without administrator rights: copies itself (Windows `%LOCALAPPDATA%\Programs\vaultwarden-mcp-broker`, elsewhere `~/.local/bin`), starts the daemon, adds autostart (the `Run` key; a systemd user unit or an XDG autostart entry; a LaunchAgent) and a menu entry (Start menu, `.desktop` launcher; none on macOS), and connects the agents it finds. `setup --dry-run` prints the plan and changes nothing. The first-run window asks how requests are handled ("Ask me for every request", preselected, or "Never ask me"); `setup --approval-mode ask|allow_all [--for 1h|24h|7d]` sets it at install time, and `allow_all` needs a person at a terminal, whom the operating system then asks on the screen. `setup --update-policy notify|auto|off` sets the update policy; `auto` is asked the same way. An update keeps the chosen mode and its end. Details: [docs/install.md](docs/install.md), [docs/unattended-mode.md](docs/unattended-mode.md).
+2. Windows: double-click it, or run it with the `setup` argument. Linux and macOS: `chmod +x <file>`, then `<file> setup`. It installs for the current user without administrator rights: copies itself (Windows `%LOCALAPPDATA%\Programs\vaultwarden-mcp-broker`, elsewhere `~/.local/bin`), starts the daemon, adds autostart (the `Run` key; a systemd user unit or an XDG autostart entry; a LaunchAgent) and a menu entry (Start menu, `.desktop` launcher; none on macOS), and connects the agents it finds. `setup --dry-run` prints the plan and changes nothing. The first-run window asks how requests are handled ("Ask me for every request", preselected, or "Never ask me"); `setup --approval-mode ask|allow_all [--for 1h|24h|7d|forever]` sets it at install time (without `--for` the unattended mode has no end), and `setup --update-policy notify|auto|off` sets the update policy; both work with no screen, no terminal and no prompt, so a provisioning script can use them. In the strict mode they ask you on the screen. An update keeps the chosen mode and its end. Details: [docs/install.md](docs/install.md), [docs/unattended-mode.md](docs/unattended-mode.md).
 3. A page opens in your browser. Enter the address of your vault, your e-mail and the vault password. The password goes only to your server.
 4. Restart your agents so that they pick up the MCP server `vaultwarden-mcp-broker`.
 5. Ask an agent to use a password from the vault, for example: "call `https://api.example.com/v1/me` with the token from the item `Example API`". Answer the card, if one appears.
@@ -303,15 +307,16 @@ This describes how each approach generally works; individual tools differ. The b
 An item that has an address (its "Website" field) is used without a click for requests to that address and refused for any other. An item without an address asks every time. Add the address to the item when you want hands-off use.
 
 <details>
-<summary><b>On a machine without a screen</b> (SSH, a server)</summary>
+<summary><b>On a machine without a screen</b> (SSH, a server, a container, a service)</summary>
 
-Everything the window does is available in a terminal: unlock, answer requests, the activity log, settings. `watch` rings a bell and shows each request as a card; keep it in a tmux window. The commands refuse to run from inside an agent's process, by design. The keys for the answers are `o`, `a`, `d`, `s` (once, always, deny, skip) in English; other languages have their own letters and the English ones keep working.
+Everything the window does is available as commands: unlock, answer requests, the activity log, settings. They work from a terminal, a script, a service or an agent's shell, and nothing asks for a screen ([docs/headless.md](docs/headless.md)). `watch` rings a bell and shows each request as a card; keep it in a tmux window. Without a terminal use `approvals` and `approve <number> once`. The keys for the answers are `o`, `a`, `d`, `s` (once, always, deny, skip) in English; other languages have their own letters and the English ones keep working.
 
 <p align="center"><img alt="Terminal: vaultwarden-mcp-broker watch shows a request card for the item GitHub token; the person answers once; a second request to run a command is denied" src="docs/images/terminal-watch.svg" width="720"></p>
 
 ```text
 vaultwarden-mcp-broker setup        # on the server: installs, connects the agent, opens no window
 vaultwarden-mcp-broker unlock       # asks for the address, e-mail, vault password, 2FA code, retention
+                                    # from a script: printf '%s\n' "$PW" | vaultwarden-mcp-broker unlock --password-stdin
 vaultwarden-mcp-broker watch        # the queue of requests
 vaultwarden-mcp-broker send me@server --days 3   # or unlock on your laptop and send the key
 ```
@@ -363,14 +368,18 @@ vaultwarden-mcp-broker send me@server --days 3   # or unlock on your laptop and 
 - [x] Interface in ten languages (English, Russian, Chinese, Spanish, Portuguese, German, French, Japanese, Korean, Thai)
 - [x] Automatic updates verified with the signed manifest (`update`, `update --check`, `rollback`, the Updates section of the window)
 - [ ] Code signing of Windows binaries
-- [ ] A second factor outside the OS for confirmations (Windows Hello or a hardware key)
+- [x] An opt-in strict mode: the operating system asks on the screen (Windows Hello, the password prompt, polkit) before the key leaves or a protection weakens
+- [ ] A key held outside the reach of the user's own processes (a TPM or a hardware key bound to Windows Hello, a service under a separate account)
 
 ## Documentation
 
 | | |
 |---|---|
 | [User guide](docs/user-guide.md) | Install, connect the vault and the agents, answer requests, troubleshooting |
-| [Terminal mode](docs/cli.md) | Commands for machines without a screen, the key transfer scheme |
+| [Terminal mode](docs/cli.md) | The commands, the key transfer scheme |
+| [Running without a screen](docs/headless.md) | Servers, containers and services: install, unlock, approvals and settings from scripts |
+| [The trusted same-user model](docs/trusted-user.md) | What the broker protects, what it does not, what is journalled |
+| [Strict mode](docs/user-verification.md) | The opt-in question on the screen: what is asked, the limits |
 | [Daemon and threat model](docs/daemon.md) | Key lifetime, policy gate, approvals, known limits |
 | [Install and uninstall](docs/install.md) | What the installer writes and changes, agents, wrapping |
 | [Releasing](docs/releasing.md) | How a release is built, signed and verified |

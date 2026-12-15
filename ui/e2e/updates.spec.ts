@@ -165,7 +165,7 @@ test('no banner with the "Install automatically" method', async ({ page, request
 });
 
 test('window opened by an agent: the update is rejected with a clear text', async ({ page, request }) => {
-  await scenario(request, { capabilities: CAPS, update: AVAILABLE, windowOpenedByAgent: 'claude-code' });
+  await scenario(request, { capabilities: CAPS, update: AVAILABLE, verification: 'system', windowOpenedByAgent: 'claude-code' });
   await openWindow(page, '', '/settings');
   await page.getByRole('button', { name: 'Update now' }).click();
   await expect(page.getByText('This window was opened by an agent, not by you').first()).toBeVisible();

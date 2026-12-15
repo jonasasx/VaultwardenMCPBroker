@@ -11,7 +11,7 @@ import { Notice } from './StateViews';
 import { Button } from './ui/button';
 import { Dialog, DialogBody, DialogHeader, DialogPopup, DialogTitle } from './ui/dialog';
 
-export type RiskKey = 'ask_on_first_use' | 'bind_host' | 'approval_mode' | 'update_policy';
+export type RiskKey = 'ask_on_first_use' | 'bind_host' | 'approval_mode' | 'update_policy' | 'user_verification';
 
 /** The dictionary keys of the texts of each risky switch. */
 export const RISK_KEYS = {
@@ -39,6 +39,12 @@ export const RISK_KEYS = {
     confirm: 'common.risk.updateAuto.confirm',
     keep: 'common.risk.updateAuto.keep',
   },
+  user_verification: {
+    title: 'common.risk.userVerification.title',
+    text: 'common.risk.userVerification.text',
+    confirm: 'common.risk.userVerification.confirm',
+    keep: 'common.risk.keep',
+  },
 } as const satisfies Record<RiskKey, Record<'title' | 'text' | 'confirm' | 'keep', MessageKey>>;
 
 /**
@@ -61,6 +67,7 @@ export function RiskDialog({
   const status = useMaybeStatus()?.status;
   const [error, setError] = useState<ApiError | null>(null);
   const { run, busy } = useAction();
+  // the daemon reports `off` unless the strict mode is on, so the notes about the question of the system show in the strict mode only
   const mode = status?.verification?.mode;
 
   useEffect(() => {

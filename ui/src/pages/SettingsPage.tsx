@@ -86,6 +86,9 @@ function SettingsForm({ initial }: { initial: SettingsResponse }) {
     setEmail(resp.settings.email);
   }, [resp.settings.server, resp.settings.email]);
 
+  const ver = status?.verification ?? resp.verification;
+  const strict = ver ? ver.strict : s.user_verification === 'ask';
+  const pinned = Boolean(ver?.pinned);
   const approval = status?.approval ?? resp.approval;
   const unattended = approval?.mode === 'allow_all';
   const unattendedOptions = useMemo(
@@ -155,7 +158,8 @@ function SettingsForm({ initial }: { initial: SettingsResponse }) {
 
   /** Closes the risk dialog and returns focus to the switch it was opened from. */
   function closeRisk() {
-    const id = risk === 'bind_host' ? 'set-bind' : risk === 'approval_mode' ? 'set-unattended-on' : risk === 'update_policy' ? 'set-update-auto' : 'set-ask';
+    const id =
+      risk === 'bind_host' ? 'set-bind' : risk === 'approval_mode' ? 'set-unattended-on' : risk === 'update_policy' ? 'set-update-auto' : risk === 'user_verification' ? 'set-user-verification' : 'set-ask';
     setRisk(null);
     setTimeout(() => document.getElementById(id)?.focus(), 0);
   }
@@ -323,6 +327,27 @@ function SettingsForm({ initial }: { initial: SettingsResponse }) {
           </CardContent>
         </Card>
 
+        <Card data-testid="user-verification-card">
+          <CardHeader>
+            <CardTitle>{t('settings.verification.title')}</CardTitle>
+            <CardDescription>{t('settings.verification.description')}</CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-4">
+            <ToggleRow
+              id="set-user-verification"
+              label={t('settings.verification.label')}
+              hint={t('settings.verification.hint')}
+              checked={strict}
+              disabled={toggle.busy || byAgent || pinned}
+              onChange={(on) => (on ? void patch({ user_verification: 'ask' }, t('settings.verification.turnedOn')) : setRisk('user_verification'))}
+            />
+            {pinned && <Notice tone="info">{t('settings.verification.pinned')}</Notice>}
+            <p className="text-sm text-muted-foreground" data-testid="user-verification-limits">
+              {t('settings.verification.limits')}
+            </p>
+          </CardContent>
+        </Card>
+
         <Card>
           <CardHeader>
             <CardTitle>{t('settings.signal.title')}</CardTitle>
@@ -443,7 +468,9 @@ function SettingsForm({ initial }: { initial: SettingsResponse }) {
               ? await patch({ approval_mode: 'allow_all', allow_all_for: unattendedFor }, t('settings.unattended.turnedOn'))
               : risk === 'update_policy'
                 ? await patch({ update_policy: 'auto' }, t('settings.updates.policySaved'))
-                : await patch({ [risk]: false } as Partial<Settings>);
+                : risk === 'user_verification'
+                  ? await patch({ user_verification: 'off' }, t('settings.verification.turnedOff'))
+                  : await patch({ [risk]: false } as Partial<Settings>);
           if (!err) closeRisk();
           return err;
         }}

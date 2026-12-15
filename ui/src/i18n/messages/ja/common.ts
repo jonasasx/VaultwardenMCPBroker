@@ -40,4 +40,8 @@ export default {
   'common.verify.cancelled': '確認されませんでした。何も変更されていません。',
   'common.risk.updateAuto.confirm': '自動でインストール',
   'common.risk.updateAuto.keep': '通知のみ',
+  'common.risk.userVerification.title': 'システムによる確認をオフにしますか？',
+  'common.risk.userVerification.text':
+    '現在は、保存済みのサインインがブローカーの外へ出る前、保護を弱める前、エージェントを通す前に、オペレーティングシステムが画面で確認しています。オフにすると、これらの操作は確認なしで実行され、あなたの権限で動くプロセスも保護を変更できます。アカウントで動くすべてのものを信頼できるコンピューターでのみ、オフにしてください。',
+  'common.risk.userVerification.confirm': 'それでもオフにする',
 } satisfies Dict;

@@ -76,7 +76,7 @@ interface Status {
   memory_only: boolean;
   policy: { default_server?: string };
   protection: { ask_on_first_use: boolean; bind_host: boolean };
-  verification: { mode: string };
+  verification: { mode: string; strict: boolean; setting: string; pinned: boolean };
 }
 const apiStatus = async (page: Page) => (await api<Status>(page, '/status')).body;
 
@@ -305,10 +305,10 @@ test('settings: turning off the question is confirmed by the system (here: yes),
   await ask.click();
   const dlg = page.getByRole('dialog');
   await expect(dlg).toContainText('without your knowledge');
-  // the daemon says how the person is asked, the window shows no code of its own, and no call hands out a code
-  await expect(dlg.getByTestId('risk-verify-note')).toContainText('the system asks you once more on the screen of this computer');
+  // the default is the trusted same-user model: no question of the system and no note about one; the window shows no code of its own
+  await expect(dlg.getByTestId('risk-verify-note')).toHaveCount(0);
   await expect(dlg.getByTestId('risk-code')).toHaveCount(0);
-  expect((await apiStatus(page)).verification).toEqual({ mode: 'system' });
+  expect((await apiStatus(page)).verification).toEqual({ mode: 'off', strict: false, setting: 'off', pinned: false });
   const gone = await api<{ error: { code: string } }>(page, '/settings/confirm', { method: 'POST', body: {} });
   expect(gone.status).toBe(404);
   await dlg.getByRole('button', { name: 'Turn off anyway' }).click();

@@ -97,5 +97,21 @@ export default {
   'settings.language.system': 'Padrão do sistema',
   'settings.language.systemNow': 'agora {language}',
   'settings.verifyUnavailable':
-    'Este computador não consegue perguntar a você na tela dele, então as alterações que reduzem a proteção e as respostas que liberam um agente são recusadas aqui.',
+    'A confirmação pelo sistema está ativada, mas este computador não consegue perguntar a você na tela dele, então as alterações que reduzem a proteção e as respostas que liberam um agente são recusadas aqui.',
+  'settings.verification.title':
+    'Confirmação pelo sistema operacional',
+  'settings.verification.description':
+    'Modo estrito opcional. Quando ativado, o sistema operacional pergunta a você na tela deste computador antes de o login salvo sair do broker, antes de reduzir uma proteção e antes de liberar um agente.',
+  'settings.verification.label':
+    'Perguntar a mim na tela',
+  'settings.verification.hint':
+    'Desativado por padrão: o broker confia em quem está conectado a este computador. O sistema pergunta com PIN, impressão digital ou a senha da conta.',
+  'settings.verification.limits':
+    'É um reforço opcional. Processos do mesmo usuário neste computador podem ler o login salvo de qualquer forma, e enquanto este modo está desativado, um agente executado como você também pode alterar estas configurações. Em computadores gerenciados, usuários separados ou contêineres protegem melhor.',
+  'settings.verification.pinned':
+    'O administrador exige esta confirmação, então ela não pode ser desativada aqui.',
+  'settings.verification.turnedOn':
+    'A confirmação pelo sistema está ativada.',
+  'settings.verification.turnedOff':
+    'A confirmação pelo sistema está desativada.',
 } satisfies Dict;

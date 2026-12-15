@@ -1,6 +1,6 @@
 # The broker in a terminal: machines without a screen
 
-Everything a person does in the management window is also available as `vaultwarden-mcp-broker` commands: unlocking, answering agent requests, the audit trail, "Always allow" decisions, settings. This mode is for a remote machine with no browser or desktop that the person reaches over SSH. It also covers handing the vault key from a laptop to such a machine without sending the vault password.
+Everything a person does in the management window is also available as `vaultwarden-mcp-broker` commands: unlocking, answering agent requests, the audit trail, "Always allow" decisions, settings. This mode is for a remote machine with no browser or desktop: a server, a container, a service, a machine that a person reaches over SSH. It is a first-class way to run the broker, not a fallback: every command works from a script, a service or an agent as well as from a person at a keyboard ([headless.md](headless.md), [trusted-user.md](trusted-user.md)). It also covers handing the vault key from a laptop to such a machine without sending the vault password.
 
 Code: `crates/cli` (commands, terminal, transfer), `crates/broker/src/cli_cmd.rs` (arguments), `crates/daemon/src/cli_api.rs` (the `cli_*` IPC methods). Texts and terms are the same as in the window ([ui-glossary.md](ui-glossary.md)). The IPC contract is in [daemon-api.md](daemon-api.md), section "Terminal IPC". The code and tests were checked on Windows 11; the Linux port is a later stage, and the terminal, paths and channels are already behind abstractions (`Term`, `Paths`, `Endpoint`).
 
@@ -12,55 +12,63 @@ The keys of the answers in `watch` belong to the dictionary (`cli.approve.keyOnc
 
 ## Commands
 
-| Command | Action | A human at the terminal is required |
+| Command | Action | Terminal required in the strict mode |
 |---|---|---|
-| `unlock [--server URL] [--email E] [--days N] [--password-stdin]` | unlock the vault: address, email, vault password (input hidden), the second-factor method and code if needed (up to 3 attempts), the password retention period chosen from a list with a recommendation. Result: "Unlocked until …" | yes |
-| `watch` | live queue of agent requests: card, bell (BEL), timer, and the prompt `Reply: [o] Allow once  [a] Always allow  [d] Deny  [s] Skip > ` (once / always / deny / skip; see "Choice keys") | yes |
+| `unlock [--server URL] [--email E] [--days N] [--password-stdin] [--code C] [--yes]` | unlock the vault: address, email, vault password (input hidden), the second-factor method and code if needed (up to 3 attempts), the password retention period chosen from a list with a recommendation. Result: "Unlocked until …". With `--password-stdin` (and `--code` for an authenticator code) it asks nothing and needs no terminal | yes |
+| `watch` | live queue of agent requests: card, bell (BEL), timer, and the prompt `Reply: [o] Allow once  [a] Always allow  [d] Deny  [s] Skip > ` (once / always / deny / skip; see "Choice keys"). It is interactive and needs a terminal in both modes; without one use `approvals` and `approve` | yes |
 | `approvals` | list of pending requests (cards without the prompt) | no |
 | `approve <number> once\|always\|deny` | answer a request | yes |
 | `log [--since 1h] [--follow] [--agent X] [--result ok\|denied\|error] [--limit N]` | audit trail; `--follow` prints new events | no |
-| `decisions [list]`, `decisions revoke <number>`, `decisions revoke-all` | "Always allow" decisions | revoking: yes |
-| `settings [get [key]]`, `settings set <key> <value> [--for 1h\|24h\|7d]` | settings (including `language`); weakening a protection, and turning the unattended mode on, ask the operating system for the verification of the person ([user-verification.md](user-verification.md)) | `set`: yes |
+| `decisions [list]`, `decisions revoke <number>`, `decisions revoke-all [--yes]` | "Always allow" decisions | revoking: yes |
+| `settings [get [key]]`, `settings set <key> <value> [--for 1h\|24h\|7d\|forever] [--yes]` | settings (including `language` and `user_verification`); in the strict mode a change that weakens a protection, and turning the unattended mode on, ask the operating system for the verification of the person ([user-verification.md](user-verification.md)) | `set`: yes |
 | `lock` | Lock now | no (same as in the window) |
-| `status` | key lifetime, number of pending requests, open windows and terminals, warnings (`tamper_notice`, weakened protection, unattended mode and its end), screenless mode | no |
+| `status` | key lifetime, number of pending requests, open windows and terminals, warnings (`tamper_notice`, weakened protection, unattended mode and its end), screenless mode, the verification mode | no |
 | `send <ssh-target> [--days N] [--remote-bin path] [-- ssh arguments]` | send the key to a remote machine | yes |
 | `receive [--days N]` | receive the key (`send` starts it over ssh; you do not run it by hand) | yes |
 
-Exit codes: 0 success, 1 refusal or error, 2 invalid arguments, 3 a human-only command was run by something other than a human (no terminal, or an agent among the ancestors).
+Exit codes: 0 success, 1 refusal or error, 2 invalid arguments, 3 a human-only command was run by something other than a human (no terminal, or an agent among the ancestors); code 3 happens only in the strict mode.
 
-The vault password and confirmation codes are accepted neither as an argument nor from an environment variable. `unlock` asks for them with hidden input. The exception is `--password-stdin`, allowed only when standard input is not a terminal (a script run by a human); with a terminal the flag is rejected. With `--password-stdin` the second-factor code cannot be asked for: the command says a code is needed and asks you to run it in a terminal. After the call, the client overwrites the password strings in memory.
+The vault password is accepted neither as an argument nor from an environment variable. `unlock` asks for it with hidden input. The exception is `--password-stdin`, allowed only when standard input is not a terminal (a script, a service or an agent that pipes the password in; [headless.md](headless.md)); with a terminal the flag is rejected. The code of the second factor (an authenticator app) comes as `--code C`; without it, with `--password-stdin` the command says a code is needed and stops. A wrong `--code` is not repeated: nobody is there to type another. After the call, the client overwrites the password strings in memory.
 
-## Protection against an agent (window session binding applied to the terminal)
+`--yes` answers every yes/no question of `unlock`, `settings set` and `decisions revoke-all` with yes, for a run that has nobody to answer. It does not skip the confirmation of a changed server address, it answers it: pass it only for an address you mean (the vault password goes there).
 
-Commands that change state or accept a password (`unlock`, `watch`, `approve`, `settings set`, `decisions revoke*`, `send`, `receive`) work only when three conditions hold:
+## Protection against an agent (strict mode only)
+
+In the default mode the commands above run for whoever can reach the broker as the user, with or without a terminal, and the daemon refuses nobody for who they are: it writes the caller (the client, the agent found among the parents of the process) to the audit trail as a `cli` event with the command (`note`), the result, the initiator (`terminal` or the agent's name) and the pid ([trusted-user.md](trusted-user.md)).
+
+In the strict mode (`user_verification = ask`, [user-verification.md](user-verification.md)) the commands that change state or accept a password (`unlock`, `watch`, `approve`, `settings set`, `decisions revoke*`, `send`, `receive`) work only when three conditions hold:
 
 1. the process's standard input and output are a terminal (the client checks this and tells the daemon);
 2. there is no recognized agent among the process's ancestors (the client checks this up front);
 3. the daemon itself checks the client's ancestor chain over IPC, with the same code as for `open_window`. This is the check that decides: the client cannot use it or bypass it.
 
-From an agent's process the answer is: "This action is for a person. Open a terminal yourself (on this machine over SSH, or at the keyboard) and run the command there. It does not work from an agent's process or without a terminal". Every such call, refused or successful, is written to the audit trail as a `cli` event with the command (`note`), the result, the initiator (`terminal` or the agent's name) and the pid. Queue polling by `watch` does not flood the audit trail (the login and refusals are recorded). Reading (`status`, `log`, `approvals`, `decisions`, `settings get`) has no conditions: it returns what the window shows after login, and secret values are never among that.
+From an agent's process the answer is: "This action is for a person. Open a terminal yourself (on this machine over SSH, or at the keyboard) and run the command there. It does not work from an agent's process or without a terminal". Every such call, refused or successful, is written to the audit trail as a `cli` event. Queue polling by `watch` does not flood the audit trail (the login and refusals are recorded). Reading (`status`, `log`, `approvals`, `decisions`, `settings get`) has no conditions in either mode: it returns what the window shows after login, and secret values are never among that.
+
+The terminal flag and the process chain are hints: a detached process passes them. In the strict mode what hands out the key or weakens a protection also needs the answer of the person on the screen.
 
 Debug build (`dev-env`): `VW_MCP_BROKER_SKIP_AGENT_CHECK` and `VW_MCP_BROKER_ASSUME_TTY` for tests, `VW_MCP_BROKER_SSH` replaces the `ssh` program, `VW_MCP_BROKER_SESSION=screen|headless` sets whether there is a screen. A release build does not read them.
 
-Limit: 60 human commands per minute; password entry has the same limit of 5 per minute as in the window.
+Limit: 60 commands that change something per minute; password entry has the same limit of 5 per minute as in the window.
 
 ## A machine without a screen
 
+A machine without a screen is a first-class case, described in [headless.md](headless.md): a server over SSH, a container, a service session, an agent that runs as a service. All commands work there, and none of them needs a screen, a terminal, a typed phrase or an administrator's file. `send`, the settings that weaken a protection, `settings set approval_mode allow_all`, `setup --approval-mode` and `update --from <file> --sha256 <hash>` run at once and are written to the audit trail with their caller.
+
 The `headless` setting in `settings.json`: `auto` (default), `true`, `false`.
 
-- `auto`: there is no screen in Windows session 0 (services, the OpenSSH server session, Task Scheduler jobs outside a logon); on Linux (L2) there is no `DISPLAY` and no `WAYLAND_DISPLAY`.
+- `auto`: there is no screen in Windows session 0 (services, the OpenSSH server session, Task Scheduler jobs outside a logon); on Linux there is no `DISPLAY` and no `WAYLAND_DISPLAY`.
 - `true`: no screen, whatever the session says. `false`: there is a screen.
 
-**Sending the key and weakening settings are refused without a screen** (`verification_unavailable`): there is nothing on the machine that an agent running as the same user cannot reach. An administrator who accepts that writes `{"user_verification": "off"}` into `policy.json` (`%PROGRAMDATA%\vaultwarden-mcp-broker\policy.json`, `/etc/vaultwarden-mcp-broker/policy.json`; not writable by the user account); the sensitive commands then rely on the terminal flag, the parent chain and the question, as versions up to 0.2.1 did. `setup --approval-mode allow_all` and `setup --update-policy auto` follow the same rule. The answers to requests (`approve`, `watch`) keep working without a screen on the hints. Details: [user-verification.md](user-verification.md), "A machine without a screen".
+The setting only decides whether the daemon tries to show a browser, a notification or a dialog. Without a screen the daemon does not open a browser or show a notification, `vaultwarden-mcp-broker open` answers that there is no window, and `setup` does not open the window. When the vault is locked, the agent gets a refusal that says there is no screen for the window and asks the user to run `vaultwarden-mcp-broker watch` (requests) or `vaultwarden-mcp-broker unlock` (vault password) on this machine (the text is `daemon.proto.lockedHeadless`, in the language of the daemon). A request waits for an answer for up to 5 minutes as usual; but if nobody has polled the queue for 20 seconds (`watch` is not running and there is no window), the agent gets a refusal with the same hint. The mode is visible in `status`, in `GET /api/status` (`mode.headless`, `mode.setting`) and in `GET /api/settings`.
 
-Without a screen the daemon does not open a browser or show a notification, `vaultwarden-mcp-broker open` answers that there is no window, and `setup` does not open the window. When the vault is locked, the agent gets a refusal that says there is no screen for the window and asks the user to run `vaultwarden-mcp-broker watch` (requests) or `vaultwarden-mcp-broker unlock` (vault password) on this machine (the text is `daemon.proto.lockedHeadless`, in the language of the daemon). A request waits for an answer for up to 5 minutes as usual; but if nobody has polled the queue for 20 seconds (`watch` is not running and there is no window), the agent gets a refusal with the same hint. The mode is visible in `status`, in `GET /api/status` (`mode.headless`, `mode.setting`) and in `GET /api/settings`.
+Only the strict mode needs a screen: it refuses `send`, the weakening settings and the answers to requests where nothing can ask ([user-verification.md](user-verification.md), "Without a screen").
 
 ## Scenarios
 
 ### Set up a remote server over SSH
 
 1. Install the broker on the server and connect the agent: `vaultwarden-mcp-broker setup`. No window opens; the command prints the next step ("run `vaultwarden-mcp-broker unlock`"). `--no-open` still exists here.
-2. On the server (over SSH, in a terminal): `vaultwarden-mcp-broker unlock`. The command asks for the vault address (it suggests the one from the settings or from `policy.json`), the email, the vault password (input hidden), the second factor if enabled, and the password retention period. Result: "Unlocked until 20 December 2026, 18:10 (UTC)".
+2. On the server (over SSH, in a terminal): `vaultwarden-mcp-broker unlock`. Without a terminal (a provisioning script, a service) pipe the password in: `vaultwarden-mcp-broker unlock --password-stdin --server https://vault.example.com --email user@example.com --days 7` (add `--code` for an authenticator code). The interactive command asks for the vault address (it suggests the one from the settings or from `policy.json`), the email, the vault password (input hidden), the second factor if enabled, and the password retention period. Result: "Unlocked until 20 December 2026, 18:10 (UTC)".
 3. Restart the agent so that it sees the broker.
 
 Or without typing the password on the server: see "Send the key from a laptop".
@@ -68,12 +76,20 @@ Or without typing the password on the server: see "Send the key from a laptop".
 ### Daily use
 
 - Requests: keep `vaultwarden-mcp-broker watch` running in a separate tmux window. When a request arrives you get a bell, a card (agent, item, fields, address, method and path, or command/file) and a timer. Answers: `o` allow once, `a` always (only for requests to a site whose address matched), `d` deny, `s` skip (the card stays, the rest of the queue is not blocked; the window, another terminal or the timeout will answer it); the letters follow the language, see "Choice keys". Warnings ("The request host does not match the item's host", "The agent gave its own name: the broker could not verify who it is from the running processes") are shown in bold and color, and "always" is not offered with them. `watch` does not break on a narrow terminal (lines wrap to the width), survives an SSH drop (when the terminal is lost it exits and answers nothing on the person's behalf; requests wait for their timeout) and a daemon restart (it reconnects by itself).
-- Without `watch`: `vaultwarden-mcp-broker approvals`, then `vaultwarden-mcp-broker approve <number> once`.
+- Without `watch` (and where there is no terminal): `vaultwarden-mcp-broker approvals`, then `vaultwarden-mcp-broker approve <number> once|always|deny`.
 - Audit trail: `vaultwarden-mcp-broker log --since 1h --result denied`, `vaultwarden-mcp-broker log --follow --agent claude-code`.
 - "Always allow" decisions: `vaultwarden-mcp-broker decisions`, `decisions revoke <number>`, `decisions revoke-all`.
 - Lock: `vaultwarden-mcp-broker lock`.
 
-Settings: `settings` shows all of them, `settings get retention_days`, `settings set retention_days 3`. Keys: `server`, `email`, `retention_days`, `ask_on_first_use`, `bind_host`, `idle_lock_minutes`, `approval_mode`, `headless`, `language` (`auto`, the default, follows the system, or a language id: `en`, `ru`, `zh-CN`, `es`, `pt-BR`, `de`, `fr`, `ja`, `ko`, `th`; the window shows the same setting, and it also changes the language of the daemon's texts that agents receive), `update_policy` (`notify`: only tell, the default; `auto`: install new releases by itself; `off`: do not look; a forced update, see [releasing.md](releasing.md), is shown under `notify` and never installed without you; `auto` is the explicit choice). A change that weakens a protection does not pass silently: `ask_on_first_use false`, `bind_host false`, `approval_mode allow_all` (or a later end), `update_policy auto` or `off`, `idle_lock_minutes` longer (or `0`), `retention_days` above 7 and up, a changed `server`, `headless true`. The daemon returns what it costs, the command prints it and asks "Make this change anyway?", and then **the operating system asks you on the screen of this computer** (Windows Hello, the password prompt, polkit; the command says so while it waits). Where the system has only a dialog with a code, the dialog shows a six-digit code and the command asks "Type the code from it:"; the code is never printed by the command or sent by the daemon to the terminal. There is no phrase to type any more: a phrase that the daemon handed out was readable by any process that called it. `approval_mode`: `ask` (the default) or `allow_all`, the unattended mode ([unattended-mode.md](unattended-mode.md)). `settings set approval_mode allow_all --for 24h` (`1h`, `24h`, `7d`; without `--for` it has no end) prints the risk and asks the same question; an agent among the parents or a pipe instead of a terminal gets exit code 3. `settings set approval_mode ask` turns it off and asks nothing; moving the end of a running mode further away is a new question. `status` shows the mode and its end. Changing `server` and `email` is possible only while the vault is locked and with a "yes" confirmation: the vault password will be sent to the new address. The password retention ceiling from `policy.json` always applies.
+Settings: `settings` shows all of them, `settings get retention_days`, `settings set retention_days 3`. Keys: `server`, `email`, `retention_days`, `ask_on_first_use`, `bind_host`, `idle_lock_minutes`, `approval_mode`, `user_verification`, `headless`, `language` (`auto`, the default, follows the system, or a language id: `en`, `ru`, `zh-CN`, `es`, `pt-BR`, `de`, `fr`, `ja`, `ko`, `th`; the window shows the same setting, and it also changes the language of the daemon's texts that agents receive), `update_policy` (`notify`: only tell, the default; `auto`: install new releases by itself; `off`: do not look; a forced update, see [releasing.md](releasing.md), is shown under `notify` and never installed without you; `auto` is the explicit choice).
+
+A change that weakens a protection: `ask_on_first_use false`, `bind_host false`, `approval_mode allow_all` (or a later end), `update_policy auto` or `off`, `idle_lock_minutes` longer (or `0`), `retention_days` above 7 and up, a changed `server`, `headless true`, `user_verification off` while it is `ask`. In the default mode such a change is made at once; the command prints what it costs and the change is written to the audit trail with its caller. In the strict mode the command prints the cost and asks "Make this change anyway?", and then **the operating system asks you on the screen of this computer** (Windows Hello, the password prompt, polkit; the command says so while it waits). Where the system has only a dialog with a code, the dialog shows a six-digit code and the command asks "Type the code from it:"; the code is never printed by the command or sent by the daemon to the terminal. There is no phrase to type: a phrase that the daemon handed out was readable by any process that called it.
+
+`approval_mode`: `ask` (the default) or `allow_all`, the unattended mode ([unattended-mode.md](unattended-mode.md)). `settings set approval_mode allow_all --for 24h` (`1h`, `24h`, `7d`) ends after the time; **without `--for` the mode has no end**, and `--for forever` says so explicitly. `settings set approval_mode ask` turns it off. In the strict mode an agent among the parents or a pipe instead of a terminal gets exit code 3, and moving the end of a running mode further away is a new question. `status` shows the mode and its end.
+
+`user_verification`: `off` (the default) or `ask`, the strict mode ([user-verification.md](user-verification.md)). `settings set user_verification ask` needs nothing; turning it back to `off` needs a successful verification, and an administrator's `policy.json` with `{"user_verification": "ask"}` pins it.
+
+Changing `server` and `email` is possible only while the vault is locked and with a "yes" confirmation (`--yes` answers it): the vault password will be sent to the new address. The password retention ceiling from `policy.json` always applies.
 
 ### Send the key from a laptop
 
@@ -85,7 +101,7 @@ vaultwarden-mcp-broker send me@server --days 3
 
 1. `send` runs `ssh -T me@server vaultwarden-mcp-broker receive --days 3` (on Linux and macOS the program is installed in `~/.local/bin`, which a non-interactive ssh session often does not have on its `PATH`: pass `--remote-bin` with the full path, for example `/home/me/.local/bin/vaultwarden-mcp-broker`) (your own ssh arguments go after `--`, for example `-- -p 2222`).
 2. The server prints "Confirmation code: 1234 5678". This text arrives over ssh in your terminal on the laptop.
-3. `send` asks for the code: type it in.
+3. `send` asks for the code: type it in. It reads the code from its standard input, and the server prints it on the standard error of ssh, so a script needs a wrapper that carries the code from one to the other (no terminal is required, but nothing supplies the code by itself).
 4. The laptop asks its daemon for a session export and sends it encrypted. The server decrypts it, checks the format and version, restores the unlocked state and answers: "Vault unlocked until …". The vault password is neither typed nor transferred.
 
 What is transferred: the server and email, the user key and the refresh token (the same data the daemon keeps in `session.bin`), the time the password was entered, and the end of the retention period. The daemon does not store the master (vault) password, so it cannot transfer it.
@@ -107,17 +123,17 @@ The ssh channel is already encrypted. The code protects against something else: 
 
 - Vault locked, no screen: a refusal without values and a hint to run `vaultwarden-mcp-broker watch` or `vaultwarden-mcp-broker unlock`.
 - A request with no terminal watching: a refusal with a hint to run `watch`; the request is in the audit trail.
-- The agent itself runs `unlock`, `approve`, `send` or `receive`: "This action is for a person…", and a `cli` entry with the agent's name in the audit trail.
+- The agent itself runs `unlock`, `approve`, `send` or `receive`: in the default mode the command runs and a `cli` entry with the agent's name is written to the audit trail; in the strict mode it gets "This action is for a person…" (exit code 3) and a `cli` entry with the refusal.
 - The agent never receives values from the vault in any mode.
 
 ## Limitations and residual risks
 
-- The "standard input and output are a terminal" flag comes from the client; the daemon cannot verify it. An agent that speaks IPC itself is stopped by the check of the process image and the ancestor chain, not by the flag; the window has the same limit (window session binding, [daemon.md](daemon.md)). An agent the daemon does not recognize (an unknown name, a process outside the chain) bypasses this protection. Hardening on Linux (L2): matching the session's controlling terminal (`/proc/<pid>/stat`, `tty_nr`).
+- In the strict mode the "standard input and output are a terminal" flag comes from the client; the daemon cannot verify it. An agent that speaks IPC itself is stopped by the check of the process image and the ancestor chain, not by the flag; the window has the same limit (window session binding, [daemon.md](daemon.md)). An agent the daemon does not recognize (an unknown name, a process outside the chain) bypasses this check. Hardening on Linux (L2): matching the session's controlling terminal (`/proc/<pid>/stat`, `tty_nr`).
 - The transfer code has 8 digits. Only someone who also sees ssh's standard error can decrypt the blob. An attacker who reads both the channel and the laptop's terminal already owns the laptop. Offline guessing of the code with Argon2id at 64 MiB is expensive but not impossible for a powerful attacker holding an intercepted blob.
 - The key in the blob is as strong as `session.bin`: an intercepted and decrypted blob gives access to the vault until the retention period ends or the refresh token is revoked (change the master password or revoke the device on the server).
 - Clocks: the retention period is computed with the clocks of both machines; a difference of more than 5 minutes rejects the transfer.
 - `watch` holds a connection to the daemon; losing SSH without tmux ends the command, and requests wait for the timeout or an answer from another terminal.
-- The terminal flag and the process chain are hints, and a detached process (`nohup`, `setsid`, a pty from `script`) passes them. What stops it from sending the key or weakening a setting is the verification of the person on the screen of the computer ([user-verification.md](user-verification.md)); on a machine without a screen there is none: see "A machine without a screen".
+- In the default mode nothing stops a process of the same user, an agent included, from running any command here: `send` hands out the key, `settings` weakens a protection. This is the trusted same-user model: such a process reads the key store directly anyway ([trusted-user.md](trusted-user.md), [daemon.md](daemon.md#threat-model-and-limits)). What the broker keeps in both modes is that secret values do not reach the agent through the tools, and every command is in the audit trail. The strict mode adds the verification of the person on the screen ([user-verification.md](user-verification.md)); it cannot work on a machine without a screen.
 - There are no ConPTY tests on a real console: the commands were tested against a fake terminal (`cli::fake`), and the real `StdTerm` is built on `rpassword` and the standard streams. On Linux and macOS the terminal functions are the standard ones: `isatty`, `rpassword` for the hidden password, `TIOCGWINSZ` for the width, the bell character. A live check over SSH to a Windows server and to a Linux server is still to do (L2).
 - There has been no independent security audit of the transfer scheme or of the rest of the broker.
 

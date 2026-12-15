@@ -45,4 +45,8 @@ export default {
   'common.verify.cancelled': 'Nicht bestätigt. Es wurde nichts geändert.',
   'common.risk.updateAuto.confirm': 'Automatisch installieren',
   'common.risk.updateAuto.keep': 'Nur benachrichtigen',
+  'common.risk.userVerification.title': 'Bestätigung durch das System ausschalten?',
+  'common.risk.userVerification.text':
+    'Derzeit fragt das Betriebssystem Sie auf dem Bildschirm, bevor die gespeicherte Anmeldung den Broker verlässt, bevor ein Schutz abgeschwächt wird und bevor ein Agent durchgelassen wird. Wenn Sie das ausschalten, laufen diese Schritte ohne Frage durch, und ein Prozess unter Ihrem Konto kann den Schutz ebenfalls ändern. Schalten Sie es nur auf einem Computer aus, bei dem Sie allem vertrauen, was unter Ihrem Konto läuft.',
+  'common.risk.userVerification.confirm': 'Trotzdem ausschalten',
 } satisfies Dict;
