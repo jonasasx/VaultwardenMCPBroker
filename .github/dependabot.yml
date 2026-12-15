@@ -43,6 +43,9 @@ updates:
       # vite 8 needs @vitejs/plugin-react 5+ and vitest 5 together: moved by hand
       - dependency-name: vite
         update-types: [version-update:semver-major]
+      # Playwright 1.66 (new Chromium) fails the axe check "wizard, 2FA: color-contrast" of the dark theme on Linux CI: bump by hand with the test
+      - dependency-name: "@playwright/test"
+        update-types: [version-update:semver-minor, version-update:semver-major]
       # tailwindcss 4.3.5 fails the dark-theme contrast checks of the UI end-to-end tests (axe, field borders) on Linux
       - dependency-name: tailwindcss
         versions: ["4.3.5"]
