@@ -43,7 +43,11 @@ Release file names: `<BIN_NAME>-windows-x64.exe`, `<BIN_NAME>-linux-x64`, `<BIN_
 
 ### Runners
 
-`windows-latest`, `ubuntu-22.04` (older glibc for the Linux binary), `macos-15` (Apple silicon) and `macos-15-intel` (the Intel macOS runner; `macos-13` and `macos-14` are no longer offered by GitHub).
+`windows-latest`, `ubuntu-22.04` (older glibc for the Linux binary) and `macos-15-intel` (the Intel macOS runner; `macos-13` and `macos-14` are no longer offered by GitHub).
+
+Both macOS binaries are built on `macos-15-intel`. The Apple-silicon file (`macos-arm64`) is cross-compiled there: the leg adds the target `aarch64-apple-darwin` (`targets:` of the toolchain step), builds with the same command plus `--target aarch64-apple-darwin`, and takes the file from `target/aarch64-apple-darwin/release/`. The reason is capacity: the hosted Apple-silicon runners (`macos-15`) are often not acquired ("The job was not acquired by Runner of type hosted ... capacity constraints") and the job is cancelled, as happened to v0.2.6. The C code of `aws-lc` is compiled for arm64 by the Xcode toolchain of the runner, no extra flags.
+
+An Intel runner cannot run an arm64 binary, so the check step differs on that leg: it does not run `build-info` and `version`. It runs `lipo -info` on every macOS file and fails unless the file is a single-architecture binary of the architecture in its name (`arm64` or `x86_64`), and for the cross leg it also looks for the workspace version inside the binary. The flavour (`release`) is proven by the `macos-x64` leg, which builds the same commit with the same command and runs `build-info`. The arm64 binary is run for the first time on a real Apple-silicon Mac (the self-update test of a release, or `status` after an update). The optional job `sign-macos` still runs on `macos-15`; it only signs and does not run the files, so it can move to `macos-15-intel` the same way if its runner is not acquired.
 
 ## Releasing a version
 

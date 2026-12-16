@@ -74,11 +74,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { target: windows-x64, runner: windows-latest, os: windows, arch: x64, ext: ".exe" }
-          - { target: linux-x64, runner: ubuntu-22.04, os: linux, arch: x64, ext: "" }
-          - { target: macos-arm64, runner: macos-15, os: macos, arch: arm64, ext: "" }
-          # macos-13 and macos-14 are no longer offered; macos-15 is Apple silicon, macos-15-intel the Intel runner
-          - { target: macos-x64, runner: macos-15-intel, os: macos, arch: x64, ext: "" }
+          # bin_dir: where cargo puts the binary (a build with --target adds the target to the path)
+          - { target: windows-x64, runner: windows-latest, os: windows, arch: x64, ext: ".exe", rust_target: "", bin_dir: target/release }
+          - { target: linux-x64, runner: ubuntu-22.04, os: linux, arch: x64, ext: "", rust_target: "", bin_dir: target/release }
+          # The Apple-silicon binary is cross-compiled on the Intel runner: the hosted Apple-silicon runners (macos-15)
+          # are often not acquired ("capacity constraints") and the job is cancelled. The Intel runner cannot run an
+          # arm64 binary, so this leg checks the file's architecture instead of running it (see the check step).
+          - { target: macos-arm64, runner: macos-15-intel, os: macos, arch: arm64, ext: "", rust_target: aarch64-apple-darwin, bin_dir: target/aarch64-apple-darwin/release }
+          # macos-13 and macos-14 are no longer offered; macos-15-intel is the Intel runner
+          - { target: macos-x64, runner: macos-15-intel, os: macos, arch: x64, ext: "", rust_target: "", bin_dir: target/release }
     defaults:
       run:
         shell: bash
@@ -97,6 +101,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch; the version comes from the input
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
+          # `rustup target add` for a cross build (empty: the host only)
+          targets: ${{ matrix.rust_target }}
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -114,6 +120,8 @@ jobs:
       # names, so that it carries no user name and no directory of the machine that built it, and two builds of one
       # commit differ in no path. The next step checks it.
       - name: Build the binary
+        env:
+          RUST_TARGET: ${{ matrix.rust_target }}
         run: |
           win() { if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else printf '%s' "$1"; fi; }
           ws="$(win "$GITHUB_WORKSPACE")"
@@ -125,14 +133,19 @@ jobs:
             export CFLAGS="/d1trimfile:${ws} /d1trimfile:${cargo_home} /d1trimfile:${rustup_home}"
             export CXXFLAGS="$CFLAGS"
           fi
-          cargo build --release --locked -p "$CARGO_PACKAGE"
+          args=(--release --locked -p "$CARGO_PACKAGE")
+          # a cross build: the same command with --target (the C sources of aws-lc are compiled for that target by
+          # the Xcode toolchain of the runner)
+          if [ -n "$RUST_TARGET" ]; then args+=(--target "$RUST_TARGET"); fi
+          cargo build "${args[@]}"
 
       - name: No build paths in the binary
         env:
           EXT: ${{ matrix.ext }}
+          BIN_DIR: ${{ matrix.bin_dir }}
         run: |
           win() { if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else printf '%s' "$1"; fi; }
-          bin="target/release/${CARGO_BIN}${EXT}"
+          bin="${BIN_DIR}/${CARGO_BIN}${EXT}"
           fail=0
           for dir in "$GITHUB_WORKSPACE" "${CARGO_HOME:-$HOME/.cargo}" "${RUSTUP_HOME:-$HOME/.rustup}" "$RUNNER_TEMP" "$HOME"; do
             [ -n "$dir" ] || continue
@@ -151,13 +164,38 @@ jobs:
       - name: Check the build flavour and the version
         env:
           EXT: ${{ matrix.ext }}
+          BIN_DIR: ${{ matrix.bin_dir }}
+          OS_LABEL: ${{ matrix.os }}
+          ARCH_LABEL: ${{ matrix.arch }}
+          RUST_TARGET: ${{ matrix.rust_target }}
           EVENT_NAME: ${{ github.event_name }}
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
           INPUT_REF: ${{ inputs.ref }}
         run: |
-          bin="target/release/${CARGO_BIN}${EXT}"
+          bin="${BIN_DIR}/${CARGO_BIN}${EXT}"
           test -f "$bin" || { echo "::error::$bin was not produced"; exit 1; }
+          if [ "$OS_LABEL" = macos ]; then
+            # the file must be for the architecture its name promises (a cross build must not leave a host binary)
+            case "$ARCH_LABEL" in arm64) want=arm64 ;; x64) want=x86_64 ;; *) want="$ARCH_LABEL" ;; esac
+            info="$(lipo -info "$bin")"
+            echo "$info"
+            file "$bin"
+            case "$info" in
+              "Non-fat file: "*"is architecture: $want") ;;
+              *) echo "::error::$bin is not a single-architecture $want binary"; exit 1 ;;
+            esac
+          fi
+          if [ -n "$RUST_TARGET" ]; then
+            # Cross build: this runner cannot run the binary. The flavour is the one of the host leg of the same
+            # platform (the same command with the same features), which runs `build-info`; here the version the
+            # binary carries is looked up instead.
+            ver="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -n 1)"
+            [ -n "$ver" ] || { echo "::error::the workspace version was not found in Cargo.toml"; exit 1; }
+            grep -a -F -q -- "$ver" "$bin" || { echo "::error::the binary does not carry the version $ver"; exit 1; }
+            echo "cross build for $RUST_TARGET: architecture and version $ver checked, not run"
+            exit 0
+          fi
           flavour="$("$bin" build-info)"
           echo "build-info: $flavour"
           [ "$flavour" = release ] || { echo "::error::build-info must print 'release', got '$flavour'"; exit 1; }
@@ -172,12 +210,13 @@ jobs:
       - name: Collect the artifact
         env:
           EXT: ${{ matrix.ext }}
+          BIN_DIR: ${{ matrix.bin_dir }}
           OS_LABEL: ${{ matrix.os }}
           ARCH_LABEL: ${{ matrix.arch }}
         run: |
           mkdir dist
           name="${BIN_NAME}-${OS_LABEL}-${ARCH_LABEL}${EXT}"
-          cp "target/release/${CARGO_BIN}${EXT}" "dist/$name"
+          cp "${BIN_DIR}/${CARGO_BIN}${EXT}" "dist/$name"
           cd dist
           if command -v sha256sum >/dev/null; then sha256sum "$name" > "$name.sha256"; else shasum -a 256 "$name" > "$name.sha256"; fi
           cat "$name.sha256"
