@@ -38,6 +38,7 @@ export default {
   'format.lock.idle': 'Le coffre a été verrouillé après une longue période d’inactivité. Saisissez le mot de passe du coffre.',
   'format.lock.tampered': 'La connexion enregistrée était endommagée et a été supprimée. Saisissez de nouveau le mot de passe du coffre.',
   'format.lock.server_unreachable': 'Le serveur du coffre est indisponible pour le moment. Le broker réessaie une fois par minute, vous n’avez pas besoin de saisir le mot de passe.',
+  'format.lock.restoring': 'Le broker rétablit la connexion enregistrée auprès du serveur. Cela prend quelques secondes, vous n’avez pas besoin de saisir le mot de passe.',
 
   // password retention and idle lock
   'format.retention.untilRestart': 'Jusqu’au redémarrage de l’ordinateur',

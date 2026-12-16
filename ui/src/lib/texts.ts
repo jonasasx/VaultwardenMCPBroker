@@ -84,7 +84,7 @@ export function scopeReach(scope: string): string | null {
   return null;
 }
 
-export const LOCK_REASONS: readonly LockReason[] = ['not_unlocked', 'manual', 'expired', 'auth_failed', 'idle', 'tampered', 'server_unreachable'];
+export const LOCK_REASONS: readonly LockReason[] = ['not_unlocked', 'manual', 'expired', 'auth_failed', 'idle', 'tampered', 'server_unreachable', 'restoring'];
 
 const LOCK_REASON_KEYS = {
   not_unlocked: 'format.lock.not_unlocked',
@@ -94,6 +94,7 @@ const LOCK_REASON_KEYS = {
   idle: 'format.lock.idle',
   tampered: 'format.lock.tampered',
   server_unreachable: 'format.lock.server_unreachable',
+  restoring: 'format.lock.restoring',
 } as const satisfies Record<LockReason, MessageKey>;
 
 export function lockReasonText(r: LockReason): string {

@@ -79,7 +79,7 @@ describe('texts (English)', () => {
       expect(t).not.toMatch(FORBIDDEN_WORDS);
       expect(t).not.toMatch(FORBIDDEN_KEY);
     }
-    expect(LOCK_REASONS).toHaveLength(7);
+    expect(LOCK_REASONS).toHaveLength(8);
     expect(lockReasonText('not_unlocked')).toMatch(/vault password/);
     expect(lockReasonText('manual')).toMatch(/Agents cannot use items/);
     expect(texts.join(' ')).not.toMatch(/master password|terminal/i);

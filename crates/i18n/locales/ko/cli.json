@@ -99,6 +99,7 @@
   "cli.lockReason.idle": "사용하지 않아 자동으로 잠금",
   "cli.lockReason.tampered": "저장된 키가 손상됨",
   "cli.lockReason.server_unreachable": "서버에 연결할 수 없음, 브로커가 계속 시도 중",
+  "cli.lockReason.restoring": "저장된 로그인을 복원하는 중",
 
   "cli.approvals.none": "답변을 기다리는 요청이 없습니다.",
   "cli.approvals.answerHint": "답변: vaultwarden-mcp-broker approve {id} once|always|deny",

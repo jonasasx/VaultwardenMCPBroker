@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use daemon::app::App;
 use daemon::clock::ManualClock;
+use daemon::vault::RestoreTiming;
 use daemon::verify::{Mode, Outcome, Scripted};
 use daemon::window::{Notifier, Opener};
 use daemon::{ClientConfig, Daemon, DaemonClient, DaemonConfig, Paths};
@@ -124,6 +125,9 @@ pub struct Env {
     pub verifier: Arc<Scripted>,
     pub opts: Opts,
     pub daemon: Option<Daemon>,
+    /// How the stored key is restored at the next start. The default: one attempt (no quick retries) and the
+    /// start waits for it, as before the quick retries existed; the tests of the retries set their own.
+    pub restore_timing: RestoreTiming,
 }
 
 fn test_endpoint(dir: &std::path::Path) -> String {
@@ -173,6 +177,11 @@ impl Env {
             verifier: Arc::new(Scripted::new(Some(Mode::System), Outcome::Granted)),
             opts,
             daemon: None,
+            restore_timing: RestoreTiming {
+                backoff: Vec::new(),
+                start_wait: Duration::from_secs(10),
+                ..RestoreTiming::default()
+            },
         };
         e.start().await;
         e
@@ -208,6 +217,7 @@ impl Env {
         c.screen = Some(true);
         c.headless_grace = Duration::from_millis(300);
         c.tick_every = None;
+        c.restore_timing = self.restore_timing.clone();
         c
     }
 

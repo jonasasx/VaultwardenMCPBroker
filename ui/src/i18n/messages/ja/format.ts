@@ -38,6 +38,7 @@ export default {
   'format.lock.idle': '長時間操作がなかったため、保管庫をロックしました。保管庫のパスワードを入力してください。',
   'format.lock.tampered': '保存済みのサインインが破損していたため、削除しました。保管庫のパスワードをもう一度入力してください。',
   'format.lock.server_unreachable': '保管庫のサーバーに現在接続できません。ブローカーは1分ごとに再試行するため、パスワードを入力する必要はありません。',
+  'format.lock.restoring': 'ブローカーは保存済みのサインインをサーバーで復元しています。数秒かかります。パスワードを入力する必要はありません。',
 
   // password retention and idle lock
   'format.retention.untilRestart': 'コンピューターを再起動するまで',

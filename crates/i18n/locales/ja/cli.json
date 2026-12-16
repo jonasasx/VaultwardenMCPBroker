@@ -99,6 +99,7 @@
   "cli.lockReason.idle": "無操作のため自動でロック",
   "cli.lockReason.tampered": "保存済みのキーが破損",
   "cli.lockReason.server_unreachable": "サーバーに接続できません。ブローカーは再試行を続けています",
+  "cli.lockReason.restoring": "保存済みのサインインを復元しています",
 
   "cli.approvals.none": "回答待ちのリクエストはありません。",
   "cli.approvals.answerHint": "回答するには: vaultwarden-mcp-broker approve {id} once|always|deny",

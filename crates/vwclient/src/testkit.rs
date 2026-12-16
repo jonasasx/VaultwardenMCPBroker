@@ -269,6 +269,10 @@ impl Resp {
             body: body.as_bytes().to_vec(),
         }
     }
+    /// Closes the connection without an answer (a transport failure for the client).
+    pub fn drop_connection() -> Resp {
+        Resp::empty(0)
+    }
     pub fn empty(status: u16) -> Resp {
         Resp {
             status,
@@ -360,6 +364,10 @@ where
 {
     if let Some(req) = read_req(&mut sock).await {
         let resp = h(req);
+        if resp.status == 0 {
+            let _ = sock.shutdown().await;
+            return;
+        }
         let mut head = format!(
             "HTTP/1.1 {} X\r\nContent-Length: {}\r\nConnection: close\r\n",
             resp.status,
@@ -450,6 +458,12 @@ pub struct FakeState {
     pub email_sent: u32,
     pub sync_status: u16,
     pub sync_delay_ms: u64,
+    /// holds every request at the token endpoint this long before it is handled
+    pub token_delay_ms: u64,
+    /// the next this many requests to the token endpoint and to sync answer 503 (a server that is not ready)
+    pub fail_next: u32,
+    /// the next this many requests to the token endpoint and to sync are cut off without an answer (a transport error)
+    pub drop_next: u32,
     /// holds the next `refresh_token` grant at the token endpoint until the test lets it go
     pub refresh_hold: Option<RefreshHold>,
     /// every Authorization header seen on /api/sync
@@ -551,6 +565,7 @@ fn handle(acct: &Account, state: &Mutex<FakeState>, r: &Req) -> Resp {
         .flatten();
         let delay = match r.path.as_str() {
             "/api/sync" => st.sync_delay_ms,
+            "/identity/connect/token" => st.token_delay_ms,
             _ => 0,
         };
         (delay, hold)
@@ -565,6 +580,14 @@ fn handle(acct: &Account, state: &Mutex<FakeState>, r: &Req) -> Resp {
     }
     let mut f = state.lock().expect("state");
     *f.calls.entry(r.path.clone()).or_insert(0) += 1;
+    if f.drop_next > 0 && matches!(r.path.as_str(), "/identity/connect/token" | "/api/sync") {
+        f.drop_next -= 1;
+        return Resp::drop_connection();
+    }
+    if f.fail_next > 0 && matches!(r.path.as_str(), "/identity/connect/token" | "/api/sync") {
+        f.fail_next -= 1;
+        return Resp::empty(503);
+    }
     match r.path.as_str() {
         "/api/config" => Resp::json(
             200,

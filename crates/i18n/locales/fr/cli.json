@@ -99,6 +99,7 @@
   "cli.lockReason.idle": "verrouillé automatiquement après inactivité",
   "cli.lockReason.tampered": "la clé enregistrée est endommagée",
   "cli.lockReason.server_unreachable": "le serveur est injoignable, le broker continue d’essayer",
+  "cli.lockReason.restoring": "restauration de la connexion enregistrée",
 
   "cli.approvals.none": "Aucune demande n’attend de réponse.",
   "cli.approvals.answerHint": "Répondre : vaultwarden-mcp-broker approve {id} once|always|deny",
