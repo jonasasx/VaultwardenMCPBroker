@@ -18,7 +18,7 @@ The keys of the answers in `watch` belong to the dictionary (`cli.approve.keyOnc
 | `watch` | live queue of agent requests: card, bell (BEL), timer, and the prompt `Reply: [o] Allow once  [a] Always allow  [d] Deny  [s] Skip > ` (once / always / deny / skip; see "Choice keys"). It is interactive and needs a terminal in both modes; without one use `approvals` and `approve` | yes |
 | `approvals` | list of pending requests (cards without the prompt) | no |
 | `approve <number> once\|always\|deny` | answer a request | yes |
-| `log [--since 1h] [--follow] [--agent X] [--result ok\|denied\|error] [--limit N]` | audit trail; `--follow` prints new events | no |
+| `log [--since 1h] [--follow] [--agent X] [--result ok\|denied\|error] [--limit N]` | audit trail; `--follow` prints new events; a refused lookup is told in words ("item not found: "X"; closest: A, B"), the raw fields `code`, `ref`, `hint`, `options` are in the files of the audit trail and in `GET /api/audit` | no |
 | `decisions [list]`, `decisions revoke <number>`, `decisions revoke-all [--yes]` | "Always allow" decisions | revoking: yes |
 | `settings [get [key]]`, `settings set <key> <value> [--for 1h\|24h\|7d\|forever] [--yes]` | settings (including `language` and `user_verification`); in the strict mode a change that weakens a protection, and turning the unattended mode on, ask the operating system for the verification of the person ([user-verification.md](user-verification.md)) | `set`: yes |
 | `lock` | Lock now | no (same as in the window) |

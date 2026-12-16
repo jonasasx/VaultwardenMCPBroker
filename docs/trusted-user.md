@@ -36,6 +36,10 @@ These protect secrets in normal operation and do not depend on who the caller is
 - the browser hygiene of the window: 127.0.0.1, Host and Origin checks, the session header, the one-time login token;
 - the approval workflow itself: `ask` mode questions, "Always allow" for a site only, the unattended mode and its end.
 
+## Metadata of the vault
+
+The names, ids, folders, field names and URI hosts of the items are metadata, not secrets, in this model: a process of the same user reads the vault without the broker anyway. The tool `find_items` therefore lists them for an agent without a question (both modes, the vault must be unlocked), and the errors of a failed placeholder name the closest items, the fields of the item and the addresses it allows. A value is never in any of it ([engine.md](engine.md)). Up to 0.2.5 a missing item and a refused address produced one text so that an agent could not list the vault by trial; that protection is dropped for the reason above.
+
 ## Audit
 
 Nothing is asked in the default mode, so the audit trail is where an action is recorded. Every settings change (the server address given at an unlock or a `receive` included), answer "allow", revoked decision, key export, program replacement (`update`, `update --from`, `rollback`, the window's Install button) and window opening is written with the way in (`cli`, `window`, `installer`), the client and the agent found among the parent processes, and that it was a settings, approval, export or program action. `tool: verify` entries carry `mode: off`, the purpose, the caller and what was being done.

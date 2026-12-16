@@ -47,6 +47,14 @@ The window remembers its sign-in only in the open tab. After refreshing the page
 
 A secret is bound to the addresses stored in its vault item. Open the item in your vault, add the needed address to the "Website" (URI) field, and repeat the request.
 
+## When an agent cannot find an item
+
+A placeholder that does not resolve is refused with a reason, not with a general "not found". The agent is told the code (`item_not_found`, `field_not_found`, `field_empty`, `item_ambiguous`, `host_not_allowed`, `vault_locked`) and what to do: the closest item names with their ids, the fields the item has, the addresses the item allows. The agent can also call `find_items`, which lists items by a word of the name, the folder, the address or a field name, and gives the placeholders to copy: `{{vw:Exact name}}` and `{{vw:id:<uuid>}}`. Item names, ids, folders, field names and the hosts of the addresses are shown to the agent; values never are, and `find_items` does not ask you.
+
+- A name that differs from the item in case, dashes, spaces or in a typographic character still finds the item when exactly one item matches. When two do, the agent gets both with their ids and never the first.
+- An item whose name has a colon or `}}` cannot be written by name; the agent uses `{{vw:id:<uuid>}}`.
+- The log shows the reason in words, for example "Item not found: "ivolynkin sudo (Hetzner…"; closest: ivolynkin sudo (Hetzner/corp servers)" (the window, and `vaultwarden-mcp-broker log`).
+
 ## Log in, then use the token on an internal host
 
 Many internal services (Metabase, Jira, GitLab, Grafana) answer a login with a session token that is not stored in the vault. The login uses the item's placeholders; the token is not a placeholder, so the next call has nothing that ties it to an address, and the broker refuses a local or private address that no item names (`the destination address is closed`).

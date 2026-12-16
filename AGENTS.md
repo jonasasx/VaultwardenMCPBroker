@@ -13,7 +13,7 @@ Cargo workspace, crates in `crates/`:
 | Crate | Role |
 |---|---|
 | `vwclient` | Vaultwarden/Bitwarden protocol client: login, KDF, decryption, sync. No `bw` CLI. `forbid(unsafe_code)`. |
-| `engine` | Placeholders, output scrubbing, approvals, audit, the tools `http_request`, `exec`, `write_file`, the MCP server and the `wrap` shell for other MCP servers. |
+| `engine` | Placeholders, output scrubbing, approvals, audit, the tools `http_request`, `exec`, `write_file`, `find_items`, the item lookup (`lookup.rs`), the MCP server and the `wrap` shell for other MCP servers. |
 | `daemon` | Holds the unlocked vault and its key lifetime, the policy gate, approvals, IPC for clients, the management window over HTTP on 127.0.0.1, the opt-in strict mode (`verify.rs`: with `user_verification = ask` the operating system asks the person on the screen before the key leaves or a protection is weakened, `docs/user-verification.md`; the default model is `docs/trusted-user.md`). |
 | `i18n` | Embedded dictionaries and language selection for the terminal, installer, daemon and engine texts: ten languages, English source (`locales/<id>/<namespace>.json`), see `docs/i18n.md`. Library code never detects the language; entry points call `set_language`. |
 | `cli` | Terminal commands, with or without a screen and a terminal (`docs/headless.md`): `unlock`, `watch`, `approvals`, `approve`, `log`, `decisions`, `settings`, `send`, `receive`. |

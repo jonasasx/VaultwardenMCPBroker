@@ -53,7 +53,7 @@ Agent   gets: 200 OK, the list of issues. The token is not in the reply, and an 
         would read [REDACTED:GitHub token:password].
 ```
 
-Placeholders: `{{vw:item}}` is the item's password; `{{vw:item:field}}` is `username`, `totp` (the current one-time code), `notes`, `uri` or a custom field. The agent has three tools: `http_request` (instead of `curl`), `exec` (a command that needs a secret, which becomes an environment variable of that command only) and `write_file` (a `.env` or a config with a secret).
+Placeholders: `{{vw:item}}` is the item's password; `{{vw:item:field}}` is `username`, `totp` (the current one-time code), `notes`, `uri` or a custom field; `{{vw:id:<uuid>}}` names an item by its id. The agent has four tools: `http_request` (instead of `curl`), `exec` (a command that needs a secret, which becomes an environment variable of that command only), `write_file` (a `.env` or a config with a secret) and `find_items` (the exact names, ids, field names and addresses of the items, no values).
 
 ## What it looks like
 
@@ -178,9 +178,10 @@ English is the source. The other translations were written without a review by n
 | ✅ **Confirmations with context** | The card shows the method and path, the command or the file, the agent and a timer. Answers: once, deny, always (for a site only). |
 | 🎯 **Bound to the item's address** | A token goes only to the host in the item's URI. A request elsewhere is refused. Redirects drop the credentials. |
 | 🔑 **Log in, then work with the token** | A login with placeholders returns a session token that is not in the vault. The next calls name the item with `destination_item`: its URI admits the address (an internal host included), nothing of the item is sent. See [the recipe](docs/user-guide.md#log-in-then-use-the-token-on-an-internal-host). |
+| 🔎 **Errors that say why** | A placeholder that does not resolve answers with a code (`item_not_found`, `field_not_found`, `item_ambiguous`, `host_not_allowed`, `vault_locked`) and a hint: the closest item names with their ids, the fields the item has, the addresses it allows. A name that differs in case, dashes or spaces still resolves when one item matches; `find_items` gives the exact names and `{{vw:id:<uuid>}}` placeholders. See [docs/engine.md](docs/engine.md). |
 | 🧼 **Output scrubbing** | The response, command output and stderr lose the value in about 40 encodings (percent, base64, hex, JSON, reversed and others). |
 | ⏱️ **Key lifetime you choose** | 1 to 30 days, or until restart. The key sits under OS protection and is wiped at the end or on "Lock now". |
-| 🧾 **Activity log without values** | Every use is logged: who, which item, where, what was decided. Kept 90 days, filterable, CSV export. |
+| 🧾 **Activity log without values** | Every use is logged: who, which item, where, what was decided; a refused lookup says why ("Item not found: "X"; closest: A, B"). Kept 90 days, filterable, CSV export. |
 | 🤖 **Unattended mode (optional)** | For a machine where nobody answers: `approval_mode` is switched to `allow_all` (for 1 hour, 24 hours, 7 days or until turned off) and agents get values without a question. Host binding, the locked vault and scrubbing stay; every call is logged as `allowed_auto`. See the risk below. |
 | 🖥️ **Machines without a screen** | Servers, containers and services are a normal deployment: `setup`, `unlock --password-stdin`, `approve`, `settings` and `log` work from scripts and services; `watch` gives a bell and a card in tmux ([docs/headless.md](docs/headless.md)). |
 | 🔒 **Strict mode (opt-in)** | `settings set user_verification ask`: the operating system asks you on the screen (Windows Hello, the password prompt, polkit) before the key leaves, a protection is weakened or an agent is let in. For desktops and managed machines, not for servers ([docs/user-verification.md](docs/user-verification.md)). |
