@@ -27,14 +27,11 @@ use crate::protector::{Protector, Purpose, platform_protector};
 use crate::session_store::SessionStore;
 use crate::settings::{DecisionsFileStore, HeadlessMode, Policy, SettingsStore, UserVerification};
 use crate::sys;
-use crate::vault::Vault;
+use crate::vault::{RestoreTiming, Vault};
 use crate::verify::{UserVerifier, Verifier};
 use crate::window::{
     BrowserOpener, NoBrowser, NoNotifier, Notifier, Opener, SystemNotifier, Window,
 };
-
-/// The longest start-up wait for the stored key to come back before the daemon serves anyway.
-const RESTORE_WAIT: Duration = Duration::from_secs(10);
 
 /// Everything configurable about a daemon. [`DaemonConfig::new`] gives the production defaults for a data
 /// directory; tests override single fields.
@@ -68,8 +65,10 @@ pub struct DaemonConfig {
     pub headless_grace: Duration,
     /// Period of the background timer; `None`: the caller drives `Vault::tick` itself.
     pub tick_every: Option<Duration>,
-    /// Restore the stored key at start (and wait for it).
+    /// Restore the stored key at start (the start waits a little for it, the restore goes on in the background).
     pub restore: bool,
+    /// Pauses, per-attempt limit and waits of the restore (see [`RestoreTiming`]).
+    pub restore_timing: RestoreTiming,
     /// Agents and wrapping for the window.
     pub integrations: Option<Arc<dyn Integrations>>,
     /// Updates of the program (checks, install); `None`: this build has none.
@@ -121,6 +120,7 @@ impl DaemonConfig {
             headless_grace: crate::approvals::HEADLESS_GRACE,
             tick_every: Some(Duration::from_secs(10)),
             restore: true,
+            restore_timing: RestoreTiming::default(),
             integrations: None,
             updater: None,
             update_timing: crate::updates::AutoTiming::default(),
@@ -431,14 +431,22 @@ impl Daemon {
                 ("key_store", crate::protector::key_store_json()),
             ],
         );
-        // The stored key is restored before anyone is served: a client that connects meanwhile waits in the
-        // pipe backlog instead of being told "locked" for a vault that is about to open.
-        if cfg.restore
-            && tokio::time::timeout(RESTORE_WAIT, app.vault.restore())
-                .await
-                .is_err()
-        {
-            app.vault.mark_server_unreachable();
+        // The stored key comes back in the background, with short pauses after a transient failure. The start
+        // waits a little for it: a client that connects meanwhile waits in the pipe backlog instead of being told
+        // "locked" for a vault that is about to open. A slow server does not hold the daemon back: it serves in the
+        // state "restoring", and a request that needs the vault waits for the restore for a bounded time.
+        app.vault.set_restore_timing(cfg.restore_timing.clone());
+        let s_restore = Arc::new(Notify::new());
+        let mut restore_task = None;
+        if cfg.restore && app.vault.begin_restore() {
+            let (vault, stop) = (Arc::clone(&app.vault), Arc::clone(&s_restore));
+            restore_task = Some(tokio::spawn(async move {
+                tokio::select! {
+                    () = stop.notified() => {}
+                    () = vault.run_restore() => {}
+                }
+            }));
+            app.vault.wait_restored(cfg.restore_timing.start_wait).await;
         }
         let (s_ipc, s_http, s_tick) = (
             Arc::new(Notify::new()),
@@ -458,6 +466,10 @@ impl Daemon {
             )),
         ];
         let mut stops = vec![s_ipc, s_http];
+        if let Some(t) = restore_task {
+            tasks.push(t);
+            stops.push(s_restore);
+        }
         if app.updater().is_some() {
             let stop = Arc::new(Notify::new());
             tasks.push(tokio::spawn(crate::updates::run_auto(

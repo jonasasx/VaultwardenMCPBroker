@@ -54,6 +54,32 @@ const RESYNC_EVERY: Duration = Duration::from_secs(15 * 60);
 const RESYNC_ON_MISS: Duration = Duration::from_secs(30);
 const RESTORE_RETRY: Duration = Duration::from_secs(60);
 
+/// How the stored key is brought back after a start, and how long a call waits for it. The defaults are the
+/// product's; tests shorten them.
+#[derive(Clone, Debug)]
+pub struct RestoreTiming {
+    /// The longest one attempt (token refresh and sync) may take before it is dropped and tried again.
+    pub attempt_timeout: Duration,
+    /// Pauses before the next attempts after a transient failure (a network error, a timeout, a 5xx answer);
+    /// once they are used up the vault waits for the regular retry of the timer (once a minute).
+    pub backoff: Vec<Duration>,
+    /// How long a request that needs the vault waits for a restore in progress instead of failing at once.
+    pub call_wait: Duration,
+    /// How long the start of the daemon waits for the first restore before it serves (the restore goes on).
+    pub start_wait: Duration,
+}
+
+impl Default for RestoreTiming {
+    fn default() -> Self {
+        RestoreTiming {
+            attempt_timeout: Duration::from_secs(10),
+            backoff: [1, 2, 4, 8].map(Duration::from_secs).to_vec(),
+            call_wait: Duration::from_secs(15),
+            start_wait: Duration::from_secs(3),
+        }
+    }
+}
+
 /// Why the vault is locked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -72,6 +98,9 @@ pub enum LockReason {
     Tampered,
     /// The stored session is valid but the server cannot be reached; the daemon retries.
     ServerUnreachable,
+    /// The saved sign-in is being checked with the server right now (after a start); a few seconds, no action
+    /// is needed.
+    Restoring,
 }
 
 /// Why an operation failed. Mapped to API codes and agent messages by the callers.
@@ -272,6 +301,16 @@ struct Live {
     last_restore_try: SystemTime,
 }
 
+/// The result of one restore attempt.
+enum Step {
+    /// The key is back.
+    Restored,
+    /// Not reachable now (a network error, a bad status): try again.
+    Transient(String),
+    /// Decided: restored by somebody else, or locked with a reason that is already set.
+    Final,
+}
+
 enum UnlockEvent {
     Challenge(TwoFactorChallenge),
     Done(Result<(), vwclient::Error>),
@@ -308,6 +347,9 @@ pub struct Vault {
     pending: tokio::sync::Mutex<Option<Pending>>,
     epoch: AtomicU64,
     hold_lock: Mutex<()>,
+    /// `true` while a restore after a start is in progress; calls wait on it.
+    restoring: tokio::sync::watch::Sender<bool>,
+    timing: Mutex<RestoreTiming>,
 }
 
 fn map_err(e: &vwclient::Error) -> VaultError {
@@ -363,6 +405,8 @@ impl Vault {
             pending: tokio::sync::Mutex::new(None),
             epoch: AtomicU64::new(0),
             hold_lock: Mutex::new(()),
+            restoring: tokio::sync::watch::channel(false).0,
+            timing: Mutex::new(RestoreTiming::default()),
         })
     }
 
@@ -404,7 +448,10 @@ impl Vault {
                     memory_only: false,
                     server: s.server,
                     email: s.email,
-                    restore_pending: l.reason == LockReason::ServerUnreachable,
+                    restore_pending: matches!(
+                        l.reason,
+                        LockReason::ServerUnreachable | LockReason::Restoring
+                    ),
                 }
             }
         }
@@ -444,6 +491,7 @@ impl Vault {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         self.epoch.fetch_add(1, Ordering::SeqCst);
+        self.restoring.send_replace(false);
         let old = {
             let mut l = self.live_w();
             l.info = None;
@@ -463,6 +511,7 @@ impl Vault {
             LockReason::Idle => "idle_lock",
             LockReason::Tampered => "tampered",
             LockReason::ServerUnreachable => "server_unreachable",
+            LockReason::Restoring => "restoring",
             LockReason::NotUnlocked => "locked",
         });
     }
@@ -470,6 +519,7 @@ impl Vault {
     /// Wipes memory only and keeps `session.bin` (orderly stop of the daemon).
     pub fn shutdown(&self) {
         self.epoch.fetch_add(1, Ordering::SeqCst);
+        self.restoring.send_replace(false);
         let old = {
             let mut l = self.live_w();
             l.info = None;
@@ -997,23 +1047,156 @@ impl Vault {
 
     // ------------------------------------------------------------ restore
 
-    /// Restores the key from `session.bin` without a password. Called at start and while the server is
-    /// unreachable.
-    pub async fn restore(&self) {
-        let now = self.clock.now();
-        self.live_w().last_restore_try = now;
-        let stored = match self.store.load(now) {
-            Ok(s) => s,
-            Err(LoadError::Missing) => return,
-            Err(LoadError::Expired) => {
-                self.live_w().reason = LockReason::Expired;
-                self.vault_event("expired");
+    /// Sets the timing of the restore and of the calls that wait for it (the daemon does it once at start).
+    pub fn set_restore_timing(&self, t: RestoreTiming) {
+        *self.timing.lock().unwrap_or_else(PoisonError::into_inner) = t;
+    }
+
+    fn restore_timing(&self) -> RestoreTiming {
+        self.timing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Marks the vault as restoring when a saved sign-in exists and nothing is unlocked; returns whether a
+    /// restore is due. Synchronous on purpose: whoever calls it and then waits for the restore must not see the
+    /// state before the mark. [`Vault::run_restore`] does the work.
+    pub fn begin_restore(&self) -> bool {
+        if !self.store.exists() {
+            return false;
+        }
+        {
+            let mut l = self.live_w();
+            if l.client.is_some() {
+                return false;
+            }
+            l.reason = LockReason::Restoring;
+        }
+        self.restoring.send_replace(true);
+        true
+    }
+
+    /// Whether a restore after a start is in progress.
+    #[must_use]
+    pub fn is_restoring(&self) -> bool {
+        *self.restoring.borrow()
+    }
+
+    /// Waits up to `max` for a restore in progress (returns at once when there is none or it has ended).
+    pub async fn wait_restored(&self, max: Duration) {
+        let mut rx = self.restoring.subscribe();
+        let _ = tokio::time::timeout(max, rx.wait_for(|busy| !*busy)).await;
+    }
+
+    /// What a request that needs the vault does first: when a restore is in progress it waits for it, for the
+    /// bounded time of [`RestoreTiming::call_wait`], instead of being told "locked" for a vault that is about
+    /// to open.
+    pub async fn wait_for_call(&self) {
+        if self.is_restoring() {
+            self.wait_restored(self.restore_timing().call_wait).await;
+        }
+    }
+
+    /// The restore after a start (after [`Vault::begin_restore`]): attempts with the short pauses of
+    /// [`RestoreTiming::backoff`] while the failure is transient. A permanent refusal (the server rejects the
+    /// saved sign-in, the file is damaged or expired) ends it at once with its reason. When the attempts are
+    /// used up the vault is `server_unreachable` and the timer retries once a minute.
+    pub async fn run_restore(&self) {
+        struct Done<'a>(&'a Vault);
+        impl Drop for Done<'_> {
+            fn drop(&mut self) {
+                self.0.restoring.send_replace(false);
+            }
+        }
+        let _done = Done(self);
+        let timing = self.restore_timing();
+        let epoch = self.epoch.load(Ordering::SeqCst);
+        let mut n: usize = 0;
+        loop {
+            n += 1;
+            let started = std::time::Instant::now();
+            let step = tokio::time::timeout(timing.attempt_timeout, self.restore_once(epoch)).await;
+            let cause = match step {
+                Ok(Step::Transient(cause)) => cause,
+                Ok(_) => return,
+                Err(_) => "attempt timed out".to_string(),
+            };
+            self.audit.daemon_event(
+                "vault",
+                &[
+                    ("note", serde_json::json!("restore_attempt_failed")),
+                    ("attempt", serde_json::json!(n)),
+                    (
+                        "ms",
+                        serde_json::json!(
+                            u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
+                        ),
+                    ),
+                    ("cause", serde_json::json!(cause)),
+                ],
+            );
+            let Some(pause) = timing.backoff.get(n - 1) else {
+                break;
+            };
+            tokio::time::sleep(*pause).await;
+            if self.epoch.load(Ordering::SeqCst) != epoch || self.live_r().client.is_some() {
                 return;
             }
+        }
+        self.mark_server_unreachable(epoch);
+    }
+
+    /// One attempt, as the timer makes it: the stored key stays when the server cannot be reached.
+    pub async fn restore(&self) {
+        let epoch = self.epoch.load(Ordering::SeqCst);
+        if let Step::Transient(_) = self.restore_once(epoch).await {
+            self.mark_server_unreachable(epoch);
+        }
+    }
+
+    /// The attempts are over and the server did not answer: the stored key stays, the timer retries.
+    fn mark_server_unreachable(&self, epoch: u64) {
+        if self.epoch.load(Ordering::SeqCst) != epoch || self.live_r().client.is_some() {
+            return;
+        }
+        self.live_w().reason = LockReason::ServerUnreachable;
+        self.vault_event("restore_server_unreachable");
+    }
+
+    /// Sets the reason of the lock unless the vault was locked or unlocked since the restore began.
+    fn set_reason(&self, epoch: u64, reason: LockReason) {
+        let mut l = self.live_w();
+        if self.epoch.load(Ordering::SeqCst) == epoch {
+            l.reason = reason;
+        }
+    }
+
+    /// Restores the key from `session.bin` without a password: one attempt. A transient failure leaves the
+    /// state as it is (the caller decides); every other outcome sets its own.
+    async fn restore_once(&self, epoch: u64) -> Step {
+        let now = self.clock.now();
+        self.live_w().last_restore_try = now;
+        if self.epoch.load(Ordering::SeqCst) != epoch {
+            // locked since this restore began: the lock stands
+            return Step::Final;
+        }
+        let nothing = |this: &Self| {
+            this.set_reason(epoch, LockReason::NotUnlocked);
+            Step::Final
+        };
+        let stored = match self.store.load(now) {
+            Ok(s) => s,
+            Err(LoadError::Missing) => return nothing(self),
+            Err(LoadError::Expired) => {
+                self.set_reason(epoch, LockReason::Expired);
+                self.vault_event("expired");
+                return Step::Final;
+            }
             Err(LoadError::Tampered) => {
-                self.live_w().reason = LockReason::Tampered;
+                self.set_reason(epoch, LockReason::Tampered);
                 self.vault_event("tampered");
-                return;
+                return Step::Final;
             }
         };
         let ceiling = stored.unlocked_at
@@ -1021,19 +1204,19 @@ impl Vault {
         let expires_at = stored.expires_at.min(ceiling);
         if now >= expires_at {
             self.store.wipe();
-            self.live_w().reason = LockReason::Expired;
+            self.set_reason(epoch, LockReason::Expired);
             self.vault_event("expired");
-            return;
+            return Step::Final;
         }
         let server = self.settings.get().server;
         if server.is_empty() {
             self.store.wipe();
-            self.live_w().reason = LockReason::Tampered;
-            return;
+            self.set_reason(epoch, LockReason::Tampered);
+            return Step::Final;
         }
         let client = match self.new_client(&server) {
             Ok(c) => c,
-            Err(_) => return,
+            Err(_) => return nothing(self),
         };
         let r = client.unlock_from_session(&stored.json).await;
         let r = match r {
@@ -1053,6 +1236,12 @@ impl Vault {
                 .unwrap_or(0);
                 {
                     let mut l = self.live_w();
+                    if self.epoch.load(Ordering::SeqCst) != epoch || l.client.is_some() {
+                        // somebody locked or unlocked the vault while the server was answering: that wins
+                        drop(l);
+                        client.lock();
+                        return Step::Final;
+                    }
                     l.client = Some(Arc::clone(&client));
                     l.info = Some(Info {
                         server: s.server,
@@ -1067,25 +1256,20 @@ impl Vault {
                 }
                 self.persist_if_dirty();
                 self.vault_event("restored");
+                Step::Restored
             }
-            Err(vwclient::Error::Server(_)) => {
+            Err(vwclient::Error::Server(e)) => {
                 client.lock();
-                self.live_w().reason = LockReason::ServerUnreachable;
-                self.vault_event("restore_server_unreachable");
+                Step::Transient(e.to_string())
             }
             Err(_) => {
                 client.lock();
                 self.store.wipe();
-                self.live_w().reason = LockReason::AuthFailed;
+                self.set_reason(epoch, LockReason::AuthFailed);
                 self.vault_event("auth_failed");
+                Step::Final
             }
         }
-    }
-
-    /// A start-up restore took too long: the stored key stays, the timer retries.
-    pub fn mark_server_unreachable(&self) {
-        self.live_w().reason = LockReason::ServerUnreachable;
-        self.vault_event("restore_timeout");
     }
 
     /// Rewrites `session.bin` when the server rotated the refresh token.

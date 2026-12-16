@@ -38,6 +38,7 @@ export default {
   'format.lock.idle': '密码库在长时间无操作后已被锁定。请输入密码库密码。',
   'format.lock.tampered': '发现已保存的登录已损坏，并已将其删除。请再次输入密码库密码。',
   'format.lock.server_unreachable': '密码库服务器目前无法访问。Broker 每分钟重试一次，您无需输入密码。',
+  'format.lock.restoring': 'Broker 正在向服务器恢复已保存的登录。需要几秒钟，您无需输入密码。',
 
   // password retention and idle lock
   'format.retention.untilRestart': '直到我重启电脑',

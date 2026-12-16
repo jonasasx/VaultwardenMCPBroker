@@ -38,6 +38,7 @@ export default {
   'format.lock.idle': '오랫동안 사용하지 않아 보관함이 잠겼습니다. 보관함 비밀번호를 입력하세요.',
   'format.lock.tampered': '저장된 로그인이 손상된 것을 발견하여 삭제했습니다. 보관함 비밀번호를 다시 입력하세요.',
   'format.lock.server_unreachable': '지금은 보관함 서버를 사용할 수 없습니다. 브로커가 1분마다 다시 시도하므로 비밀번호를 입력할 필요가 없습니다.',
+  'format.lock.restoring': '브로커가 저장된 로그인을 서버에서 복원하는 중입니다. 몇 초 걸리며 비밀번호를 입력할 필요가 없습니다.',
 
   // password retention and idle lock
   'format.retention.untilRestart': '컴퓨터를 다시 시작할 때까지',

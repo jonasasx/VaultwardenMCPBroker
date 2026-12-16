@@ -38,6 +38,7 @@ export default {
   'format.lock.idle': 'La caja fuerte se bloqueó tras un largo periodo de inactividad. Introduce la contraseña de la caja fuerte.',
   'format.lock.tampered': 'El inicio de sesión guardado estaba dañado y se eliminó. Introduce de nuevo la contraseña de la caja fuerte.',
   'format.lock.server_unreachable': 'El servidor de la caja fuerte no está disponible ahora mismo. El broker lo reintenta cada minuto, no necesitas introducir la contraseña.',
+  'format.lock.restoring': 'El broker está restaurando el inicio de sesión guardado con el servidor. Tarda unos segundos, no necesitas introducir la contraseña.',
 
   // password retention and idle lock
   'format.retention.untilRestart': 'Hasta que reinicie el equipo',

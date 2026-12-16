@@ -99,6 +99,7 @@
   "cli.lockReason.idle": "bloqueado automaticamente por inatividade",
   "cli.lockReason.tampered": "a chave salva está danificada",
   "cli.lockReason.server_unreachable": "o servidor está inacessível, o broker continua tentando",
+  "cli.lockReason.restoring": "restaurando o login salvo",
 
   "cli.approvals.none": "Nenhuma solicitação aguardando resposta.",
   "cli.approvals.answerHint": "Resposta: vaultwarden-mcp-broker approve {id} once|always|deny",

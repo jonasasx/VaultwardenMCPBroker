@@ -99,6 +99,7 @@
   "cli.lockReason.idle": "nach Inaktivität automatisch gesperrt",
   "cli.lockReason.tampered": "der gespeicherte Schlüssel ist beschädigt",
   "cli.lockReason.server_unreachable": "der Server ist nicht erreichbar, der Broker versucht es weiter",
+  "cli.lockReason.restoring": "der gespeicherte Login wird wiederhergestellt",
 
   "cli.approvals.none": "Keine Anfragen warten auf eine Antwort.",
   "cli.approvals.answerHint": "Antwort: vaultwarden-mcp-broker approve {id} once|always|deny",

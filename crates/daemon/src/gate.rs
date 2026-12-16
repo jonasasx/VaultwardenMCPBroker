@@ -321,7 +321,9 @@ impl Gate {
         Arc::clone(m.entry(key).or_default())
     }
 
-    fn require_unlocked(&self) -> Result<(), GateError> {
+    async fn require_unlocked(&self) -> Result<(), GateError> {
+        // a restore after a start is on its way: wait for it (bounded) instead of refusing a vault about to open
+        self.vault.wait_for_call().await;
         if self.vault.is_unlocked() {
             Ok(())
         } else if self.window.unattended() && !self.window.is_open() {
@@ -462,7 +464,7 @@ impl Gate {
     /// # Errors
     /// See [`GateError`].
     pub async fn resolve(&self, conn: &ConnCtx, r: &ResolveReq) -> Result<ResolveOk, GateFail> {
-        self.require_unlocked()?;
+        self.require_unlocked().await?;
         self.vault.touch();
         let (item, exact) = self.vault.lookup_how(&r.item).await?;
         // a field that the item does not have is refused before the user is asked about it
@@ -555,7 +557,7 @@ impl Gate {
         conn: &ConnCtx,
         r: &DestinationReq,
     ) -> Result<DestinationOk, GateFail> {
-        self.require_unlocked()?;
+        self.require_unlocked().await?;
         self.vault.touch();
         let (item, exact) = self.vault.lookup_how(&r.item).await?;
         // a record without URIs has nothing to bind the address to: the engine refuses with its own text
@@ -628,7 +630,7 @@ impl Gate {
         _conn: &ConnCtx,
         r: &FindReq,
     ) -> Result<(Vec<ItemMeta>, usize), GateFail> {
-        self.require_unlocked()?;
+        self.require_unlocked().await?;
         self.vault.touch();
         let found = self
             .vault
@@ -643,7 +645,7 @@ impl Gate {
     /// # Errors
     /// See [`GateError`].
     pub async fn approve(&self, conn: &ConnCtx, r: &ApproveReq) -> Result<Decision, GateFail> {
-        self.require_unlocked()?;
+        self.require_unlocked().await?;
         let client = if r.client.is_empty() {
             conn.agent.as_deref().unwrap_or("unknown")
         } else {

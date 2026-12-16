@@ -32,9 +32,12 @@ fn b_of(v: &Value, k: &str) -> bool {
 /// Why the vault is locked, in words; `None` for a reason this version does not know.
 fn lock_reason(r: &str) -> Option<String> {
     match r {
-        "manual" | "expired" | "auth_failed" | "idle" | "tampered" | "server_unreachable" => Some(
-            i18n::translate(i18n::language(), &format!("cli.lockReason.{r}"), &[]),
-        ),
+        "manual" | "expired" | "auth_failed" | "idle" | "tampered" | "server_unreachable"
+        | "restoring" => Some(i18n::translate(
+            i18n::language(),
+            &format!("cli.lockReason.{r}"),
+            &[],
+        )),
         _ => None,
     }
 }
@@ -91,7 +94,8 @@ pub async fn status(client: &Arc<DaemonClient>, term: &mut dyn Term) -> i32 {
                 None => i18n::t!("cli.status.locked"),
             }
         ));
-        if s_of(&s, "state") == "locked" {
+        // a restore after a start needs nothing from the person: the broker is checking the saved sign-in
+        if s_of(&s, "state") == "locked" && s_of(&s, "lock_reason") != "restoring" {
             o.push_str(&format!("{}\n", i18n::t!("cli.status.howToUnlock")));
         }
     }

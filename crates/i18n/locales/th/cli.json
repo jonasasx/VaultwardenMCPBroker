@@ -99,6 +99,7 @@
   "cli.lockReason.idle": "ล็อกอัตโนมัติหลังไม่มีการใช้งาน",
   "cli.lockReason.tampered": "คีย์ที่บันทึกไว้เสียหาย",
   "cli.lockReason.server_unreachable": "เข้าถึงเซิร์ฟเวอร์ไม่ได้ โบรกเกอร์ยังลองต่อไป",
+  "cli.lockReason.restoring": "กำลังกู้คืนการลงชื่อเข้าใช้ที่บันทึกไว้",
 
   "cli.approvals.none": "ไม่มีคำขอที่รอคำตอบ",
   "cli.approvals.answerHint": "ตอบ: vaultwarden-mcp-broker approve {id} once|always|deny",

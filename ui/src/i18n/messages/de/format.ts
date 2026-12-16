@@ -38,6 +38,7 @@ export default {
   'format.lock.idle': 'Der Tresor wurde nach längerer Inaktivität gesperrt. Geben Sie das Tresor-Passwort ein.',
   'format.lock.tampered': 'Die gespeicherte Anmeldung war beschädigt und wurde gelöscht. Geben Sie das Tresor-Passwort erneut ein.',
   'format.lock.server_unreachable': 'Der Tresor-Server ist derzeit nicht erreichbar. Der Broker versucht es jede Minute erneut, Sie müssen das Passwort nicht eingeben.',
+  'format.lock.restoring': 'Der Broker stellt den gespeicherten Login beim Server wieder her. Das dauert einige Sekunden, Sie müssen das Passwort nicht eingeben.',
 
   // password retention and idle lock
   'format.retention.untilRestart': 'Bis zum Neustart des Computers',

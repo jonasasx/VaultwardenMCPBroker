@@ -7,7 +7,8 @@ export type LockReason =
   | 'auth_failed'
   | 'idle'
   | 'tampered'
-  | 'server_unreachable';
+  | 'server_unreachable'
+  | 'restoring';
 
 export interface AgentInfo {
   id: string;

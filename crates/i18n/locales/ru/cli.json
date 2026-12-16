@@ -99,6 +99,7 @@
   "cli.lockReason.idle": "автоблокировка по бездействию",
   "cli.lockReason.tampered": "сохранённый ключ повреждён",
   "cli.lockReason.server_unreachable": "сервер недоступен, брокер повторяет попытку",
+  "cli.lockReason.restoring": "восстанавливается сохранённый вход",
 
   "cli.approvals.none": "Запросов, которые ждут ответа, нет.",
   "cli.approvals.answerHint": "Ответить: vaultwarden-mcp-broker approve {id} once|always|deny",

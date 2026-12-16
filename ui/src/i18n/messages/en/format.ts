@@ -36,6 +36,7 @@ export default {
   'format.lock.idle': 'The vault was locked after a long period of inactivity. Enter the vault password.',
   'format.lock.tampered': 'The saved sign-in was found damaged and has been deleted. Enter the vault password again.',
   'format.lock.server_unreachable': 'The vault server is unavailable right now. The broker retries once a minute, you do not need to enter the password.',
+  'format.lock.restoring': 'The broker is restoring the saved sign-in with the server. This takes a few seconds, you do not need to enter the password.',
 
   // password retention and idle lock
   'format.retention.untilRestart': 'Until I restart the computer',

@@ -99,6 +99,7 @@
   "cli.lockReason.idle": "locked automatically after inactivity",
   "cli.lockReason.tampered": "the saved key is damaged",
   "cli.lockReason.server_unreachable": "the server is unreachable, the broker keeps trying",
+  "cli.lockReason.restoring": "restoring the saved sign-in",
 
   "cli.approvals.none": "No requests are waiting for an answer.",
   "cli.approvals.answerHint": "Reply: vaultwarden-mcp-broker approve {id} once|always|deny",

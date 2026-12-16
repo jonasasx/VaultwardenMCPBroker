@@ -99,6 +99,7 @@
   "cli.lockReason.idle": "无操作后已自动锁定",
   "cli.lockReason.tampered": "已保存的密钥已损坏",
   "cli.lockReason.server_unreachable": "服务器无法访问，Broker 会持续重试",
+  "cli.lockReason.restoring": "正在恢复已保存的登录",
 
   "cli.approvals.none": "没有等待回复的请求。",
   "cli.approvals.answerHint": "回复：vaultwarden-mcp-broker approve {id} once|always|deny",

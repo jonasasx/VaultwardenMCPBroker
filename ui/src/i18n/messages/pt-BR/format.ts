@@ -38,6 +38,7 @@ export default {
   'format.lock.idle': 'O cofre foi bloqueado após um longo período de inatividade. Digite a senha do cofre.',
   'format.lock.tampered': 'O login salvo estava danificado e foi excluído. Digite a senha do cofre novamente.',
   'format.lock.server_unreachable': 'O servidor do cofre está indisponível no momento. O broker tenta novamente a cada minuto, você não precisa digitar a senha.',
+  'format.lock.restoring': 'O broker está restaurando o login salvo no servidor. Leva alguns segundos, você não precisa digitar a senha.',
 
   // password retention and idle lock
   'format.retention.untilRestart': 'Até eu reiniciar o computador',
