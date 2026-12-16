@@ -363,7 +363,16 @@ where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
     if let Some(req) = read_req(&mut sock).await {
-        let resp = h(req);
+        // a handler may block (a delayed answer): on a multi-thread runtime the worker hands its queue over, so
+        // that a held request does not stall the tasks that were scheduled behind it
+        let resp = if matches!(
+            tokio::runtime::Handle::current().runtime_flavor(),
+            tokio::runtime::RuntimeFlavor::MultiThread
+        ) {
+            tokio::task::block_in_place(|| h(req))
+        } else {
+            h(req)
+        };
         if resp.status == 0 {
             let _ = sock.shutdown().await;
             return;
