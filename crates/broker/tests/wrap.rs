@@ -244,11 +244,14 @@ fn unknown_placeholder_is_not_sent() {
     let before = call_count(c);
     let (text, is_err) = c.call_tool("echo", &json!({"v": "{{vw:нет-такой}}"}));
     assert!(
-        is_err && !text.contains("нет-такой") && text.contains("not found"),
+        is_err && text.contains("no item named") && text.contains("find_items"),
         "{is_err} {text}"
     );
     let (text, is_err) = c.call_tool("echo", &json!({"v": "{{vw:sample-item:нет-поля}}"}));
-    assert!(is_err && !text.contains("нет-поля"), "{is_err} {text}");
+    assert!(
+        is_err && text.contains("has no field") && text.contains("password"),
+        "{is_err} {text}"
+    );
     assert_eq!(call_count(c), before, "the call reached the server");
     let ab = std::fs::read_to_string(&w.audit).unwrap();
     assert!(
