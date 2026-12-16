@@ -92,9 +92,15 @@ export async function expectVocabulary(page: Page, where: string) {
   expect(bad?.[0] ?? null, `forbidden word on "${where}"`).toBeNull();
 }
 
-/** The WCAG contrast of an element border color to the background under it; the background is composed of the transparent layers of the ancestors. */
+/**
+ * The WCAG contrast of an element border color to the background under it; the background is composed of the transparent layers of the ancestors.
+ * A border (or the background under it) read in the middle of a CSS transition is a blend of two colors, not the color the user ends up with:
+ * the transitions running on the page (the ancestors' backgrounds count too) finish before the measuring (an event, not a pause).
+ */
 export async function borderContrast(page: Page, selector: string): Promise<{ n: number; ratio: number }[]> {
-  return page.evaluate((sel) => {
+  return page.evaluate(async (sel) => {
+    const running = document.getAnimations().filter((a) => a instanceof CSSTransition);
+    await Promise.all(running.map((a) => a.finished.catch(() => undefined)));
     const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true }) as CanvasRenderingContext2D;
     const rgba = (css: string): [number, number, number, number] => {
       ctx.clearRect(0, 0, 1, 1);

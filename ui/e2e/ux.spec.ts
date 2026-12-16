@@ -171,7 +171,10 @@ test.describe('field border contrast of at least 3:1 in both themes', () => {
       for (const c of inputs) expect(c.ratio, `field #${c.n}`).toBeGreaterThanOrEqual(3);
       await scenario(request, { capabilities: { clients: true, wrap: true } });
       await page.goto('/settings#token=good-token');
-      await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible();
+      // the title is already on the page under the loading skeleton: wait for the controls of the loaded form, not for the title (the agents and wrap panels inside it load on their own)
+      for (const id of ['set-server', 'set-email', 'set-retention', 'set-idle', 'set-ask', 'set-bind', 'set-user-verification', 'set-sound', 'set-notify']) {
+        await expect(page.locator(`#${id}`), `#${id}`).toBeVisible();
+      }
       const all = await borderContrast(page, '[data-slot="input"], [data-slot="select-trigger"], [data-slot="switch"]');
       expect(all.length).toBeGreaterThanOrEqual(6);
       for (const c of all) expect(c.ratio, `element #${c.n}`).toBeGreaterThanOrEqual(3);
