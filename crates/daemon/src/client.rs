@@ -14,7 +14,8 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use engine::{
     ApprovalRequest, ApproveError, Approver, Auditor, CallContext, Decision, DecisionStore,
-    ErrorKind, Event, Ref, Resolver, Secret, SecretBytes, SecretError, Settings, SettingsSource,
+    ErrorKind, Event, ItemMeta, LookupDetail, Ref, Resolver, Secret, SecretBytes, SecretError,
+    Settings, SettingsSource,
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -25,8 +26,9 @@ use zeroize::Zeroizing;
 use crate::gate::scope_of;
 use crate::ipc::{self, IoStream, PROTOCOL_VERSION, read_frame, write_frame};
 use crate::proto::{
-    ApproveParams, ApproveResult, DestinationParams, DestinationResult, HelloParams, HelloResult,
-    ResolveParams, ResolveResult, StatusResult, WireSettings,
+    ApproveParams, ApproveResult, DestinationParams, DestinationResult, FindItemsParams,
+    FindItemsResult, HelloParams, HelloResult, ResolveParams, ResolveResult, StatusResult,
+    WireSettings,
 };
 
 /// How long a call may take: the approval wait plus a margin.
@@ -90,15 +92,24 @@ impl CallError {
         }
     }
 
-    /// The matching engine error class.
+    /// The matching engine error class. An answer that names the exact reason (`data.reason`: a missing field is
+    /// not a missing item) gives that; an older daemon gives the class only.
     #[must_use]
     pub fn kind(&self) -> ErrorKind {
         use crate::proto::code;
+        if let CallError::Detail { data, .. } = self
+            && let Some(k) = data
+                .get("reason")
+                .and_then(Value::as_str)
+                .and_then(ErrorKind::from_code)
+        {
+            return k;
+        }
         match self {
             CallError::Daemon(c) => match c.as_str() {
                 code::LOCKED => ErrorKind::Locked,
-                code::NOT_FOUND => ErrorKind::NotFound,
-                code::AMBIGUOUS => ErrorKind::Ambiguous,
+                code::NOT_FOUND => ErrorKind::ItemNotFound,
+                code::AMBIGUOUS => ErrorKind::ItemAmbiguous,
                 code::BAD_RESPONSE => ErrorKind::BadResponse,
                 code::DENIED => ErrorKind::Denied,
                 code::HOST_DENIED => ErrorKind::HostDenied,
@@ -109,6 +120,26 @@ impl CallError {
             },
             CallError::Detail { code, .. } => CallError::Daemon(code.clone()).kind(),
             CallError::NoDaemon | CallError::Io => ErrorKind::Unavailable,
+        }
+    }
+
+    /// The names that explain a refused lookup (`data.detail` of the answer).
+    #[must_use]
+    pub fn lookup_detail(&self) -> Option<LookupDetail> {
+        match self {
+            CallError::Detail { data, .. } => data
+                .get("detail")
+                .and_then(|d| serde_json::from_value(d.clone()).ok()),
+            _ => None,
+        }
+    }
+
+    /// The error of a [`Resolver`]: the class and the names.
+    #[must_use]
+    pub fn secret_error(&self) -> SecretError {
+        match self.lookup_detail() {
+            Some(d) => SecretError::with_detail(self.kind(), d),
+            None => SecretError::new(self.kind()),
         }
     }
 }
@@ -514,7 +545,7 @@ impl Resolver for DaemonResolver {
             scope_name: ctx.scope_name.clone(),
             details: (&ctx.details).into(),
         })
-        .map_err(|_| SecretError(ErrorKind::Unavailable))?;
+        .map_err(|_| SecretError::new(ErrorKind::Unavailable))?;
         let res: ResolveResult = c.call("resolve", params).await.map_err(|e| {
             if matches!(e, CallError::NoDaemon) {
                 eprintln!(
@@ -525,12 +556,12 @@ impl Resolver for DaemonResolver {
                     )
                 );
             }
-            SecretError(e.kind())
+            e.secret_error()
         })?;
         c.set_settings(res.settings);
         let bytes = STANDARD
             .decode(res.value_b64.as_bytes())
-            .map_err(|_| SecretError(ErrorKind::BadResponse))?;
+            .map_err(|_| SecretError::new(ErrorKind::BadResponse))?;
         let scope = scope_of(&ctx.action, &ctx.host, &ctx.scope_name);
         c.grants
             .record(DaemonClient::key(&ctx.client, &r.item, &scope), &res.note);
@@ -547,6 +578,34 @@ impl Resolver for DaemonResolver {
     ) -> Result<Vec<String>, SecretError> {
         self.destination(item, ctx).await
     }
+
+    async fn find_items(
+        &self,
+        query: &str,
+        limit: usize,
+        ctx: &CallContext,
+    ) -> Result<(Vec<ItemMeta>, usize), SecretError> {
+        let c = &self.0;
+        let params = serde_json::to_value(FindItemsParams {
+            client: ctx.client.clone(),
+            query: query.to_string(),
+            limit,
+        })
+        .map_err(|_| SecretError::new(ErrorKind::Unavailable))?;
+        let res: FindItemsResult = c.call("find_items", params).await.map_err(|e| {
+            if matches!(e, CallError::NoDaemon) {
+                eprintln!(
+                    "{}",
+                    i18n::t!(
+                        "daemon.client.noDaemon",
+                        seconds = c.cfg.start_wait.as_secs()
+                    )
+                );
+            }
+            e.secret_error()
+        })?;
+        Ok((res.items, res.matched))
+    }
 }
 
 impl DaemonResolver {
@@ -560,7 +619,7 @@ impl DaemonResolver {
             host: ctx.host.clone(),
             details: (&ctx.details).into(),
         })
-        .map_err(|_| SecretError(ErrorKind::Unavailable))?;
+        .map_err(|_| SecretError::new(ErrorKind::Unavailable))?;
         let res: DestinationResult = c.call("destination", params).await.map_err(|e| {
             if matches!(e, CallError::NoDaemon) {
                 eprintln!(
@@ -571,7 +630,7 @@ impl DaemonResolver {
                     )
                 );
             }
-            SecretError(e.kind())
+            e.secret_error()
         })?;
         c.set_settings(res.settings);
         // the answer to a question the daemon asked is remembered like the one to a value: the engine asks the

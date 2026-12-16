@@ -1,6 +1,8 @@
-//! Placeholders `{{vw:record}}`, `{{vw:record:field}}`, `{{vw:record:field:name}}`.
+//! Placeholders `{{vw:record}}`, `{{vw:record:field}}`, `{{vw:record:field:name}}` and the id form
+//! `{{vw:id:<uuid>}}`, `{{vw:id:<uuid>:field}}`.
 
 use crate::json::{Json, visit_strings};
+use crate::lookup::{id_item, is_uuid};
 use crate::types::{DEFAULT_FIELD, Ref};
 
 const OPEN: &str = "{{vw:";
@@ -24,6 +26,11 @@ pub fn has_placeholder(s: &str) -> bool {
 
 /// Finds all placeholders, left to right. Grammar: `{{vw:` item (`[^:}]+`), optionally `:` field (`[^}]+`), `}}`.
 /// Record and field are trimmed; an empty field means `password`.
+///
+/// The id form: when the item is `id` and the field starts with a UUID (`{{vw:id:1f6b009f-...-...}}` or
+/// `{{vw:id:<uuid>:field}}`), the reference is the item with that id: its `item` is `id:<uuid>` (lower case,
+/// see [`crate::lookup::reference`]) and the rest is the field. `id:` followed by anything else is an item named
+/// `id` as before. A name that holds `:` or `}` cannot be written by name; the id form is the way to name it.
 #[must_use]
 pub fn parse_placeholders(s: &str) -> Vec<Placeholder> {
     let mut out = Vec::new();
@@ -51,8 +58,8 @@ fn match_at(s: &str, start: usize) -> Option<Placeholder> {
     if i == item_start || i >= b.len() {
         return None;
     }
-    let item = s[item_start..i].trim();
-    let mut field = DEFAULT_FIELD;
+    let mut item = s[item_start..i].trim().to_string();
+    let mut field = DEFAULT_FIELD.to_string();
     if b[i] == b':' {
         let f_start = i + 1;
         let mut j = f_start;
@@ -63,8 +70,16 @@ fn match_at(s: &str, start: usize) -> Option<Placeholder> {
             return None;
         }
         let f = s[f_start..j].trim();
-        if !f.is_empty() {
-            field = f;
+        let (first, rest) = f
+            .split_once(':')
+            .map_or((f, ""), |(a, b)| (a.trim(), b.trim()));
+        if item.eq_ignore_ascii_case("id") && is_uuid(first) {
+            item = id_item(first);
+            if !rest.is_empty() {
+                field = rest.to_string();
+            }
+        } else if !f.is_empty() {
+            field = f.to_string();
         }
         i = j;
     }
@@ -130,6 +145,66 @@ mod tests {
             parse_placeholders("{{vw:a}} и {{vw:b:c}} и {{vw:a}}").len(),
             3
         );
+    }
+
+    #[test]
+    fn the_id_form() {
+        let id = "1f6b009f-aaaa-4bbb-8ccc-000000000001";
+        let up = id.to_uppercase();
+        let one = |t: &str| {
+            let p = parse_placeholders(t);
+            assert_eq!(p.len(), 1, "{t}");
+            (p[0].reference.item.clone(), p[0].reference.field.clone())
+        };
+        assert_eq!(
+            one(&format!("{{{{vw:id:{id}}}}}")),
+            (format!("id:{id}"), "password".into())
+        );
+        assert_eq!(
+            one(&format!("{{{{vw:id:{id}:token}}}}")),
+            (format!("id:{id}"), "token".into())
+        );
+        // the field keeps its own colons, like a name does
+        assert_eq!(
+            one(&format!("{{{{vw:id:{id}:field:API key}}}}")),
+            (format!("id:{id}"), "field:API key".into())
+        );
+        // spaces, an upper-case id and `ID` are read alike; an empty field is the password
+        assert_eq!(
+            one(&format!("{{{{vw: ID : {up} : totp }}}}")),
+            (format!("id:{id}"), "totp".into())
+        );
+        assert_eq!(
+            one(&format!("{{{{vw:id:{id}:}}}}")),
+            (format!("id:{id}"), "password".into())
+        );
+        // not a uuid after `id`: the item is named `id`, as before the id form existed
+        assert_eq!(one("{{vw:id:token}}"), ("id".into(), "token".into()));
+        assert_eq!(one("{{vw:id:1f6b009f}}"), ("id".into(), "1f6b009f".into()));
+        // a bare uuid is an item name: the lookup decides (the name first, then the id)
+        assert_eq!(
+            one(&format!("{{{{vw:{id}}}}}")),
+            (id.into(), "password".into())
+        );
+        assert_eq!(
+            one(&format!("{{{{vw:{id}:notes}}}}")),
+            (id.into(), "notes".into())
+        );
+        // two in a row, and the id form next to a name
+        let p = parse_placeholders(&format!("{{{{vw:id:{id}}}}} {{{{vw:Git:token}}}}"));
+        assert_eq!(p.len(), 2);
+        assert_eq!(p[1].reference.item, "Git");
+    }
+
+    #[test]
+    fn a_name_with_a_colon_cannot_be_written_by_name() {
+        // `Git: example` is the item `Git` with the field `example`: the id form is the way to name the other
+        let p = parse_placeholders("{{vw:Git: example}}");
+        assert_eq!(p[0].reference.item, "Git");
+        assert_eq!(p[0].reference.field, "example");
+        // a `}` ends the item: `{{vw:a}b}}` is the item `a}b`? no: it never parses as one placeholder with it
+        let p = parse_placeholders("{{vw:a}b}}");
+        assert!(p.is_empty(), "{p:?}");
     }
 
     #[test]

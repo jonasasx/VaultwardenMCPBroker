@@ -1,11 +1,8 @@
 {
   "engine.nothingSent": "没有发送或运行任何内容",
 
-  "engine.secret.unavailable": "机密不可用：未找到条目或字段，或者此条目不允许使用该地址：{nothing}。请检查占位符的拼写和地址；如果两者都正确，请不要重复调用，并请用户在密码库中检查该条目及其地址。",
-  "engine.secret.locked": "密码库已锁定：{nothing}。请不要重复调用；请用户在 Broker 窗口（已打开）中解锁密码库，并在用户回复后重试。",
   "engine.secret.lockedHeadless": "密码库已锁定，而 Broker 无法自行显示窗口（这台机器没有显示器，或者 Broker 没有运行在用户的会话中）：{nothing}。请不要重复调用；请用户通过“开始”菜单中的“Vaultwarden MCP Broker”快捷方式打开窗口，或在这台机器的终端中运行下列命令之一：`vaultwarden-mcp-broker unlock`（密码库密码）或 `vaultwarden-mcp-broker watch`（请求），并在用户回复后重试。",
   "engine.secret.notLoggedIn": "尚未登录密码库：{nothing}。请不要重复调用；请用户连接密码库。",
-  "engine.secret.ambiguous": "{place} 中的机密有歧义（有多个条目或字段使用了该名称）：{nothing}。请用户重命名该条目或字段。",
   "engine.secret.sourceDown": "机密来源不可用（Broker 未运行或没有响应）：{nothing}。请不要重复调用；请用户启动 Broker（vaultwarden-mcp-broker daemon）。",
   "engine.secret.badResponse": "机密来源返回了无效的响应：{nothing}。请不要循环重复调用；请告知用户。",
 
@@ -92,7 +89,7 @@
   "engine.wrap.notSent": "vaultwarden-mcp-broker：{message} 调用未发送。",
   "engine.wrap.contentHidden": "[{kind} 已被 Broker 隐藏：它可能显示机密]",
 
-  "engine.mcp.instructions": "只能用这些工具使用机密：代理始终看不到该值。不要索要或打印密码、令牌或密钥；请在参数字符串中写占位符 {{vw:item}}（密码）或 {{vw:item:field}}。字段：username、totp、notes、uri；任何其他名称都是自定义字段（{{vw:item:name}}）；只有当自定义字段的名称与内置字段相同时才需要前缀 field:（field:notes）。用 http_request 代替 curl：带令牌的请求，Basic 通过 basic_auth。当命令需要机密时，用 exec 代替 Bash/PowerShell：占位符会变成环境变量（在 bash 中请使用双引号）。用 write_file 代替手动写入带机密的文件（.env、netrc、JSON）。输出中的该值会被清除。普通 Bash 会按字面原样运行占位符。遇到拒绝或密码库已锁定时：不要重复调用，请告知用户。",
+  "engine.mcp.instructions": "只能用这些工具使用机密：代理始终看不到该值。不要索要或打印密码、令牌或密钥；请在参数中写 {{vw:item}}（密码）或 {{vw:item:field}}。字段：username、totp、notes、uri；其他名称都是自定义字段（{{vw:item:name}}）；field: 仅用于与内置字段同名的字段（field:notes）。不确定名称？find_items 会给出准确的名称和 id；{{vw:id:uuid}} 按 id 指定条目。用 http_request 代替 curl（Basic：basic_auth）。命令需要机密时用 exec 代替 Bash/PowerShell：占位符会变成环境变量。用 write_file 代替手动写入带机密的文件（.env、netrc）。输出中的该值会被清除。拒绝会带有代码和提示；若密码库已锁定或用户拒绝，请不要重复调用，告知用户。",
   "engine.mcp.httpRequest.description": "带机密的 HTTP 请求，代替 curl。url（主机除外）、headers、query、body、json、basic_auth 中允许使用占位符 {{vw:item[:field]}}。Basic：basic_auth {username, password}，base64 由 Broker 计算。响应包含：status、headers（Set-Cookie 的值会被隐藏）、body，均已清除该值。重定向到另一个主机时，请求不会带上授权头和替换后的值。字段：username、totp、notes、uri 或自定义字段的名称（若其名称与内置字段相同，则用 field:name）。 destination_item：用于不含自身占位符的请求（例如使用服务器先前给出的令牌），其 URI 指明该地址的条目；不会发送条目的任何内容。",
   "engine.mcp.httpRequest.url": "http(s) URL；占位符的值会按 URL 组件进行编码",
   "engine.mcp.httpRequest.destinationItem": "其 URI 指明本次请求地址的条目，用于不含该条目占位符的调用（例如使用服务器先前给出的令牌）；不会替换条目的任何内容。没有它，本地或私有地址是封闭的",
@@ -105,5 +102,33 @@
   "engine.mcp.exec.timeoutMs": "默认 60000，最大 600000；到期后整个进程树会被终止",
   "engine.mcp.exec.maxBytes": "响应中 stdout 和 stderr 的大小限制，默认 100000",
   "engine.mcp.writeFile.description": "根据带机密的模板写入文件，代替手动写入（.env、netrc、JSON）。占位符 {{vw:item[:field]}} 会被原样替换。返回路径、大小和 sha256，不返回内容。路径必须是绝对路径；位于没有 .gitignore 的 git 仓库、同步文件夹、代理配置中，或位于 Broker 旁边的文件会被拒绝。字段：username、totp、notes、uri 或自定义字段的名称（若其名称与内置字段相同，则用 field:name）。",
-  "engine.mcp.writeFile.overwrite": "默认 false：不会覆盖已有文件"
+  "engine.mcp.writeFile.overwrite": "默认 false：不会覆盖已有文件",
+
+  "engine.lookup.itemNotFound": "密码库中没有名为“{item}”的条目：{nothing}。",
+  "engine.lookup.itemNotFoundShortId": "没有 id 为“{item}”的条目；这看起来是缩短的 id：{nothing}。",
+  "engine.lookup.idNotFound": "没有 id 为“{item}”的条目：{nothing}。",
+  "engine.lookup.fieldNotFound": "条目“{item}”没有字段“{field}”：{nothing}。",
+  "engine.lookup.fieldEmpty": "条目“{item}”的字段“{field}”为空：{nothing}。",
+  "engine.lookup.itemAmbiguous": "名为“{item}”的条目有多个（{count} 个）：{nothing}。",
+  "engine.lookup.fieldAmbiguous": "条目“{item}”有多个名为“{field}”的自定义字段：{nothing}。",
+  "engine.lookup.hostNotAllowed": "地址 {host} 不允许用于条目“{item}”：{nothing}。",
+  "engine.lookup.vaultLocked": "密码库已锁定：{nothing}。",
+  "engine.hint.itemNotFoundNear": "最接近的条目：{list}。请写准确的名称，或 id 形式，例如 {form}。find_items 会搜索密码库并给出这两者。",
+  "engine.hint.itemNotFoundNone": "没有名称相近的条目。请用名称中的一个词调用 find_items 搜索密码库；如果那里也没有，请询问用户该条目是否存在。",
+  "engine.hint.shortIdOne": "这是 {list} 的 id 开头部分。请写完整的 id：{form}。",
+  "engine.hint.shortIdMany": "id 以此开头的条目：{list}。请写出你指的那个条目的完整 id，例如 {form}。",
+  "engine.hint.shortIdNone": "没有 id 以此开头的条目。请调用 find_items 获取准确的名称和完整 id。",
+  "engine.hint.idUnknown": "密码库中没有此 id 的条目（可能已被删除，或在另一个密码库中）。请调用 find_items 查看可用的条目。",
+  "engine.hint.fieldNotFound": "该条目有以下字段：{fields}。请用其中之一写 {{vw:item:field}}；与内置字段同名的自定义字段需要前缀 field:。",
+  "engine.hint.fieldNotFoundNone": "该条目没有任何带值的字段。请用户在密码库中填写。",
+  "engine.hint.fieldEmpty": "该字段存在但没有值：请用户在密码库中填写。",
+  "engine.hint.fieldEmptyOthers": "该字段存在但没有值：请用户在密码库中填写，或改用有值的字段：{fields}。",
+  "engine.hint.itemAmbiguous": "候选项：{list}。请写出你指的那个条目的 id 形式，例如 {form}，或请用户重命名这些条目。",
+  "engine.hint.fieldAmbiguous": "请用户在密码库中重命名其中一个字段。",
+  "engine.hint.hostNotAllowed": "该条目只允许这些地址：{hosts}。请把请求发到其中之一；如果确实需要此地址，请用户在密码库中把它添加到该条目。不要用此地址重复调用。",
+  "engine.hint.hostNotAllowedNoUri": "该条目没有可匹配此地址的 http(s) URI。请用户在密码库中把 {host} 添加到该条目。",
+  "engine.hint.vaultLocked": "请不要重复调用；请用户在 Broker 窗口（已打开）中解锁密码库，并在其回复后重试。",
+  "engine.mcp.findItems.description": "按名称中的词、文件夹、地址或字段名在密码库中查找条目。返回准确的名称、id、字段名、地址以及可复制的占位符（{{vw:name}}、{{vw:id:uuid}}）。绝不返回值。在写下不确定的占位符之前使用它。",
+  "engine.mcp.findItems.query": "要查找的词；留空则列出所有条目。",
+  "engine.mcp.findItems.limit": "返回多少个条目（默认 20，最多 100）。"
 }

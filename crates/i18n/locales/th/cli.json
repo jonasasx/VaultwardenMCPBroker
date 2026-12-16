@@ -267,5 +267,17 @@
   "cli.unlock.needTerminal": "ไม่มีเทอร์มินัลสำหรับพิมพ์รหัสผ่าน ให้ส่งรหัสผ่านทางอินพุตมาตรฐานด้วย --password-stdin (เพิ่ม --server และ --email หากยังไม่ได้บันทึก และ --code สำหรับแอปยืนยันตัวตน): vaultwarden-mcp-broker unlock --server URL --email E --password-stdin < ไฟล์",
   "cli.watch.needTerminal": "`watch` เป็นคำสั่งโต้ตอบและต้องใช้เทอร์มินัล หากไม่มีเทอร์มินัล ให้แสดงรายการคำขอด้วย `vaultwarden-mcp-broker approvals` และตอบด้วย `vaultwarden-mcp-broker approve <หมายเลข> once|always|deny`",
   "cli.settings.desc.user_verification": "off (ค่าเริ่มต้น) หรือ ask (ระบบปฏิบัติการจะถามคุณบนหน้าจอก่อนส่งการลงชื่อเข้าใช้ ลดการป้องกัน หรืออนุญาตเอเจนต์)",
-  "cli.unlock.emailCodeSent": "ส่งรหัสไปยังอีเมลของบัญชีแล้ว ให้รันคำสั่งอีกครั้งภายในสองนาทีโดยเพิ่ม --code <รหัส> (ส่งรหัสผ่านทางอินพุตมาตรฐานอีกครั้ง)"
+  "cli.unlock.emailCodeSent": "ส่งรหัสไปยังอีเมลของบัญชีแล้ว ให้รันคำสั่งอีกครั้งภายในสองนาทีโดยเพิ่ม --code <รหัส> (ส่งรหัสผ่านทางอินพุตมาตรฐานอีกครั้ง)",
+
+  "cli.log.findItems": "ค้นหารายการ: “{query}”",
+  "cli.log.refused.itemNotFound": "ไม่พบรายการ: “{item}”",
+  "cli.log.refused.itemNotFoundNear": "ไม่พบรายการ: “{item}” ที่ใกล้เคียง: {options}",
+  "cli.log.refused.fieldNotFound": "“{item}” ไม่มีช่อง “{field}” มีช่อง: {options}",
+  "cli.log.refused.fieldNotFoundBare": "“{item}” ไม่มีช่อง “{field}”",
+  "cli.log.refused.fieldEmpty": "ช่อง “{field}” ของ “{item}” ว่างเปล่า",
+  "cli.log.refused.itemAmbiguous": "มีหลายรายการที่ชื่อ “{item}”: {options}",
+  "cli.log.refused.fieldAmbiguous": "“{item}” มีช่อง “{field}” หลายช่อง",
+  "cli.log.refused.hostNotAllowed": "ที่อยู่ไม่ได้รับอนุญาตสำหรับ “{item}” ที่อนุญาต: {options}",
+  "cli.log.refused.hostNotAllowedBare": "ที่อยู่ไม่ได้รับอนุญาตสำหรับ “{item}”",
+  "cli.log.refused.vaultLocked": "คลังรหัสผ่านถูกล็อก"
 }

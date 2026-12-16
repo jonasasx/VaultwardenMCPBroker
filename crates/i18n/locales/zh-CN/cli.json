@@ -267,5 +267,17 @@
   "cli.unlock.needTerminal": "没有可以输入密码的终端。请使用 --password-stdin 通过标准输入传入密码（如果服务器和邮箱尚未保存，请加上 --server 和 --email；使用验证器应用时加上 --code）：vaultwarden-mcp-broker unlock --server URL --email E --password-stdin < 文件",
   "cli.watch.needTerminal": "`watch` 是交互式命令，需要终端。没有终端时，请用 `vaultwarden-mcp-broker approvals` 列出请求，并用 `vaultwarden-mcp-broker approve <编号> once|always|deny` 答复。",
   "cli.settings.desc.user_verification": "off（默认）或 ask（在发送登录、削弱保护或放行代理之前，操作系统会在屏幕上询问您）",
-  "cli.unlock.emailCodeSent": "验证码已发送到账户邮箱。请在两分钟内再次运行该命令并加上 --code <验证码>（密码仍通过标准输入传入）。"
+  "cli.unlock.emailCodeSent": "验证码已发送到账户邮箱。请在两分钟内再次运行该命令并加上 --code <验证码>（密码仍通过标准输入传入）。",
+
+  "cli.log.findItems": "搜索条目：“{query}”",
+  "cli.log.refused.itemNotFound": "未找到条目：“{item}”",
+  "cli.log.refused.itemNotFoundNear": "未找到条目：“{item}”；最接近的：{options}",
+  "cli.log.refused.fieldNotFound": "“{item}”中没有字段“{field}”；它有：{options}",
+  "cli.log.refused.fieldNotFoundBare": "“{item}”中没有字段“{field}”",
+  "cli.log.refused.fieldEmpty": "“{item}”的字段“{field}”为空",
+  "cli.log.refused.itemAmbiguous": "有多个条目名为“{item}”：{options}",
+  "cli.log.refused.fieldAmbiguous": "“{item}”中有多个字段“{field}”",
+  "cli.log.refused.hostNotAllowed": "“{item}”不允许该地址；允许：{options}",
+  "cli.log.refused.hostNotAllowedBare": "“{item}”不允许该地址",
+  "cli.log.refused.vaultLocked": "密码库已锁定"
 }

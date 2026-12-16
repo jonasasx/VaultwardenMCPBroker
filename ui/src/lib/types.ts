@@ -168,8 +168,16 @@ export interface AuditEvent {
   status?: string;
   http_status?: number;
   error?: string;
-  /** The item and the field as the agent wrote them (on "vault is locked" refusals). */
+  /** The item and the field as the agent wrote them (on refusals: the item was not found, the vault was locked, ...). */
   ref?: string;
+  /** A refused call: the stable code of the reason (`item_not_found`, `field_not_found`, `field_empty`, `item_ambiguous`, `host_not_allowed`, `vault_locked`, ...). */
+  code?: string;
+  /** A refused call: the advice the agent got, in English. The window words the reason from `code`, `ref` and `options`. */
+  hint?: string;
+  /** A refused call: the names that go with the code (the closest items, the items that share a name, the fields of the item, the addresses it allows). */
+  options?: string[];
+  /** `find_items`: the query as the agent wrote it. */
+  query?: string;
   action?: string;
   note?: string;
   ms?: number;

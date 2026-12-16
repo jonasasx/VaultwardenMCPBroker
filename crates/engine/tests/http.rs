@@ -207,22 +207,18 @@ async fn limits_and_errors() {
         "timeout: {is_err} {text} {:?}",
         t0.elapsed()
     );
-    // unknown record and field: the same text without names, no request goes out
+    // unknown record and field: told apart by code, no value in either text, no request goes out
     let n = x.srv.log().len();
     let (t1, e1) = x.call("http_request", json!({"method": "GET", "url": format!("{a}/bearer"), "headers": {"Authorization": "Bearer {{vw:нет-такой-записи}}"}})).await;
     let (t2, e2) = x.call("http_request", json!({"method": "GET", "url": format!("{a}/bearer"), "headers": {"Authorization": "Bearer {{vw:sample-item:нет-поля}}"}})).await;
     assert!(
         e1 && e2
-            && !t1.contains("нет-такой-записи")
-            && !t2.contains("нет-поля")
-            && !t2.contains("sample-item"),
+            && t1.contains("\"code\":\"item_not_found\"")
+            && t2.contains("\"code\":\"field_not_found\""),
         "unknown: {t1:?} {t2:?}"
     );
-    assert_eq!(
-        t1.replace("headers.Authorization", ""),
-        t2.replace("headers.Authorization", ""),
-        "record and field texts differ"
-    );
+    require_no_leak("unknown record", &t1);
+    require_no_leak("unknown field", &t2);
     assert_eq!(
         x.srv.log().len(),
         n,
@@ -315,7 +311,7 @@ async fn host_binding() {
         .await;
     assert!(
         is_err
-            && text.contains("the address is not allowed for this item")
+            && text.contains("host_not_allowed")
             && x.srv.log().len() == n
             && x.approver.count() == 0,
         "locked: {is_err} {text} asked={}",
@@ -375,7 +371,7 @@ async fn unattended_mode_asks_nobody_and_keeps_the_host_binding() {
         .await;
     assert!(
         is_err
-            && text.contains("the address is not allowed for this item")
+            && text.contains("host_not_allowed")
             && x.srv.log().len() == n
             && x.approver.count() == 0,
         "mismatch: {is_err} {text} asked={}",

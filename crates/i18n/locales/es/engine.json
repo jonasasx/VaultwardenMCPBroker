@@ -1,11 +1,8 @@
 {
   "engine.nothingSent": "no se envió ni se ejecutó nada",
 
-  "engine.secret.unavailable": "secreto no disponible: no se encontró el elemento o el campo, o la dirección no está permitida para este elemento: {nothing}. Comprueba cómo está escrito el marcador y la dirección; si ambos son correctos, no repitas la llamada y pide al usuario que revise el elemento y sus direcciones en la caja fuerte.",
-  "engine.secret.locked": "la caja fuerte está bloqueada: {nothing}. No repitas la llamada; pide al usuario que desbloquee la caja fuerte en la ventana del broker (está abierta) y vuelve a intentarlo cuando responda.",
   "engine.secret.lockedHeadless": "la caja fuerte está bloqueada y el broker no puede mostrar una ventana por sí mismo (este equipo no tiene pantalla, o el broker no se ejecuta en la sesión del usuario): {nothing}. No repitas la llamada; pide al usuario que abra la ventana con el acceso directo \"Vaultwarden MCP Broker\" del menú Inicio, o que ejecute uno de estos comandos en un terminal de este equipo: `vaultwarden-mcp-broker unlock` (contraseña de la caja fuerte) o `vaultwarden-mcp-broker watch` (solicitudes), y vuelve a intentarlo cuando responda.",
   "engine.secret.notLoggedIn": "no se ha iniciado sesión en la caja fuerte: {nothing}. No repitas la llamada; pide al usuario que conecte la caja fuerte.",
-  "engine.secret.ambiguous": "el secreto en {place} es ambiguo (varios elementos o campos tienen ese nombre): {nothing}. Pide al usuario que cambie el nombre del elemento o del campo.",
   "engine.secret.sourceDown": "la fuente de secretos no está disponible (el broker no está en ejecución o no responde): {nothing}. No repitas la llamada; pide al usuario que inicie el broker (vaultwarden-mcp-broker daemon).",
   "engine.secret.badResponse": "la fuente de secretos dio una respuesta no válida: {nothing}. No repitas la llamada en bucle; díselo al usuario.",
 
@@ -92,7 +89,7 @@
   "engine.wrap.notSent": "vaultwarden-mcp-broker: {message} La llamada no se envió.",
   "engine.wrap.contentHidden": "[{kind} oculto por el broker: puede mostrar un secreto]",
 
-  "engine.mcp.instructions": "Aplica los secretos solo con estas herramientas: el agente nunca ve el valor. No pidas ni imprimas una contraseña, un token o una clave; escribe el marcador {{vw:item}} (contraseña) o {{vw:item:field}} en una cadena de argumentos. Campo: username, totp, notes, uri; cualquier otro nombre es un campo personalizado ({{vw:item:name}}); el prefijo field: solo hace falta cuando el campo personalizado se llama como uno integrado (field:notes). http_request en lugar de curl: una petición con un token, Basic mediante basic_auth. exec en lugar de Bash/PowerShell cuando un comando necesita un secreto: el marcador se convierte en una variable de entorno (en bash usa comillas dobles). write_file en lugar de escribir un archivo (.env, netrc, JSON) con un secreto. La salida se depura del valor. Bash normal ejecuta el marcador literalmente. Ante una negativa o una caja fuerte bloqueada: no repitas la llamada, díselo al usuario.",
+  "engine.mcp.instructions": "Aplica los secretos solo con estas herramientas: el agente nunca ve el valor. No pidas ni imprimas una contraseña, un token o una clave; escribe {{vw:item}} (contraseña) o {{vw:item:field}} en un argumento. Campo: username, totp, notes, uri; cualquier otro nombre es un campo personalizado ({{vw:item:name}}); field: solo si se llama como uno integrado (field:notes). ¿No sabes el nombre? find_items da nombres exactos e id; {{vw:id:uuid}} nombra un elemento por su id. http_request en lugar de curl (Basic: basic_auth). exec en lugar de Bash/PowerShell cuando un comando necesita un secreto: el marcador se convierte en una variable de entorno. write_file en lugar de escribir un archivo (.env, netrc) con un secreto. La salida se depura del valor. Una negativa trae código y pista; si la caja fuerte está bloqueada o el usuario dijo que no, no repitas la llamada, díselo al usuario.",
   "engine.mcp.httpRequest.description": "Una petición HTTP con un secreto, en lugar de curl. Se permiten marcadores {{vw:item[:field]}} en url (excepto el host), headers, query, body, json y basic_auth. Basic: basic_auth {username, password}, el broker calcula el base64. La respuesta: status, headers (los valores de Set-Cookie se ocultan) y body, todo depurado del valor. Una redirección a otro host se envía sin cabeceras de autorización ni valores sustituidos. Campo: username, totp, notes, uri o el nombre de un campo personalizado (field:name, si se llama como uno integrado). destination_item: el elemento cuya URI nombra la dirección, para una petición sin marcador propio (por ejemplo, con un token que el servidor entregó antes); no se envía nada del elemento.",
   "engine.mcp.httpRequest.url": "URL http(s); el valor de un marcador se codifica como componente de URL",
   "engine.mcp.httpRequest.destinationItem": "un elemento cuya URI nombra la dirección de esta petición, para una llamada sin marcador de ese elemento (por ejemplo, con un token que el servidor entregó antes); no se sustituye nada del elemento. Sin él, una dirección local o privada está cerrada",
@@ -105,5 +102,33 @@
   "engine.mcp.exec.timeoutMs": "por defecto 60000, máximo 600000; al vencer, se termina el árbol de procesos",
   "engine.mcp.exec.maxBytes": "límite de stdout y stderr en la respuesta, por defecto 100000",
   "engine.mcp.writeFile.description": "Escribe un archivo a partir de una plantilla con un secreto, en lugar de escribirlo a mano (.env, netrc, JSON). Los marcadores {{vw:item[:field]}} se sustituyen tal cual. Devuelve la ruta, el tamaño y el sha256, no el contenido. La ruta es absoluta; se rechaza un archivo en un repositorio git sin .gitignore, en una carpeta sincronizada, en una configuración de agente o junto al broker. Campo: username, totp, notes, uri o el nombre de un campo personalizado (field:name, si se llama como uno integrado).",
-  "engine.mcp.writeFile.overwrite": "por defecto false: un archivo existente no se sobrescribe"
+  "engine.mcp.writeFile.overwrite": "por defecto false: un archivo existente no se sobrescribe",
+
+  "engine.lookup.itemNotFound": "no hay ningún elemento llamado «{item}» en la caja fuerte: {nothing}.",
+  "engine.lookup.itemNotFoundShortId": "ningún elemento tiene el id «{item}»; parece un id abreviado: {nothing}.",
+  "engine.lookup.idNotFound": "ningún elemento tiene el id «{item}»: {nothing}.",
+  "engine.lookup.fieldNotFound": "el elemento «{item}» no tiene el campo «{field}»: {nothing}.",
+  "engine.lookup.fieldEmpty": "el campo «{field}» del elemento «{item}» está vacío: {nothing}.",
+  "engine.lookup.itemAmbiguous": "hay varios elementos llamados «{item}» ({count}): {nothing}.",
+  "engine.lookup.fieldAmbiguous": "el elemento «{item}» tiene varios campos personalizados llamados «{field}»: {nothing}.",
+  "engine.lookup.hostNotAllowed": "la dirección {host} no está permitida para el elemento «{item}»: {nothing}.",
+  "engine.lookup.vaultLocked": "la caja fuerte está bloqueada: {nothing}.",
+  "engine.hint.itemNotFoundNear": "Elementos más cercanos: {list}. Escribe el nombre exacto o la forma con id, por ejemplo {form}. find_items busca en la caja fuerte y da ambos.",
+  "engine.hint.itemNotFoundNone": "Ningún elemento tiene un nombre parecido. Llama a find_items con una palabra del nombre para buscar en la caja fuerte; si el elemento no está, pregunta al usuario si existe.",
+  "engine.hint.shortIdOne": "Eso es el comienzo del id de {list}. Escribe el id completo: {form}.",
+  "engine.hint.shortIdMany": "Elementos cuyo id empieza así: {list}. Escribe el id completo del que quieres, por ejemplo {form}.",
+  "engine.hint.shortIdNone": "Ningún elemento tiene un id que empiece así. Llama a find_items para obtener los nombres exactos y los id completos.",
+  "engine.hint.idUnknown": "La caja fuerte no tiene ningún elemento con este id (puede haberse eliminado o estar en otra caja fuerte). Llama a find_items para ver los elementos que puedes usar.",
+  "engine.hint.fieldNotFound": "El elemento tiene estos campos: {fields}. Escribe {{vw:item:field}} con uno de ellos; un campo personalizado con el nombre de uno integrado necesita el prefijo field:.",
+  "engine.hint.fieldNotFoundNone": "El elemento no tiene ningún campo con valor. Pide al usuario que lo rellene en la caja fuerte.",
+  "engine.hint.fieldEmpty": "El campo existe pero no tiene valor: pide al usuario que lo rellene en la caja fuerte.",
+  "engine.hint.fieldEmptyOthers": "El campo existe pero no tiene valor: pide al usuario que lo rellene en la caja fuerte, o usa un campo que lo tenga: {fields}.",
+  "engine.hint.itemAmbiguous": "Candidatos: {list}. Escribe la forma con id del que quieres, por ejemplo {form}, o pide al usuario que renombre los elementos.",
+  "engine.hint.fieldAmbiguous": "Pide al usuario que renombre uno de estos campos en la caja fuerte.",
+  "engine.hint.hostNotAllowed": "El elemento solo permite estas direcciones: {hosts}. Envía la petición a una de ellas; si esta dirección es la correcta, pide al usuario que la añada al elemento en la caja fuerte. No repitas la llamada con esta dirección.",
+  "engine.hint.hostNotAllowedNoUri": "El elemento no tiene ninguna URI http(s) que pueda coincidir con esta dirección. Pide al usuario que añada {host} al elemento en la caja fuerte.",
+  "engine.hint.vaultLocked": "No repitas la llamada; pide al usuario que desbloquee la caja fuerte en la ventana del broker (está abierta) y reintenta cuando responda.",
+  "engine.mcp.findItems.description": "Busca elementos en la caja fuerte por una palabra del nombre, la carpeta, la dirección o el nombre de un campo. Devuelve nombres exactos, id, nombres de campos, direcciones y los marcadores para copiar ({{vw:name}}, {{vw:id:uuid}}). Nunca devuelve un valor. Úsala antes de escribir un marcador del que no estés seguro.",
+  "engine.mcp.findItems.query": "Palabras que buscar; vacío lista los elementos.",
+  "engine.mcp.findItems.limit": "Cuántos elementos devolver (por defecto 20, como máximo 100)."
 }

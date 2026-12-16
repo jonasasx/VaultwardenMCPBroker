@@ -1,5 +1,5 @@
-//! The IPC server: verifies the client, then serves `hello`, `resolve`, `approve`, `audit`, `status`, `lock`,
-//! `open_window` (and, in a development build, `login_token`).
+//! The IPC server: verifies the client, then serves `hello`, `resolve`, `destination`, `find_items`, `approve`,
+//! `audit`, `status`, `lock`, `open_window` (and, in a development build, `login_token`).
 //!
 //! The client is verified by the image of its process (see [`sys::check_image`]): the daemon's own program, or
 //! that program renamed aside by an update. A client whose image cannot be read is not verified.
@@ -16,17 +16,45 @@ use zeroize::Zeroizing;
 use crate::agent::detect_agent;
 use crate::app::{App, ClientInfo};
 use crate::clock::rfc3339;
-use crate::gate::{ApproveReq, ConnCtx, DestinationReq, GateError, ResolveReq};
+use crate::gate::{ApproveReq, ConnCtx, DestinationReq, FindReq, GateError, GateFail, ResolveReq};
 use crate::ipc::{IoStream, Listener, PROTOCOL_VERSION, PeerInfo, read_frame, write_frame};
 use crate::proto::{
-    ApproveParams, ApproveResult, DestinationParams, DestinationResult, HelloParams, HelloResult,
-    Request, ResolveParams, StatusResult, WireSettings, code, message,
+    ApproveParams, ApproveResult, DestinationParams, DestinationResult, FindItemsParams,
+    FindItemsResult, HelloParams, HelloResult, MAX_FIND_LIMIT, MAX_QUERY_CHARS, Request,
+    ResolveParams, StatusResult, WireSettings, code, message,
 };
 use crate::sys;
 use crate::sys::ProcInfo;
 
 struct IpcError {
     code: &'static str,
+    /// What goes in the `data` of the answer (the reason of a refusal and the names that explain it).
+    data: Option<Value>,
+}
+
+impl IpcError {
+    const fn of(code: &'static str) -> Self {
+        IpcError { code, data: None }
+    }
+
+    /// A refusal of the gate: the class as the code (clients of an older version read only that), and the exact
+    /// reason and the names of the lookup as `data`.
+    fn gate(f: GateFail) -> Self {
+        let code = gate_code(f.error);
+        // `data` only where it says more than the code: the names of a lookup, or a reason the code does not give
+        // (a missing field is `not_found` like a missing item)
+        let field_level = matches!(
+            f.reason,
+            Some("field_not_found" | "field_empty" | "field_ambiguous")
+        );
+        let data = (f.detail.is_some() || field_level).then(|| {
+            json!({
+                "reason": f.reason,
+                "detail": f.detail,
+            })
+        });
+        IpcError { code, data }
+    }
 }
 
 fn wire_settings(app: &App) -> WireSettings {
@@ -106,6 +134,17 @@ fn answer_err(id: u64, code: &str) -> Zeroizing<Vec<u8>> {
             .to_string()
             .into_bytes(),
     )
+}
+
+fn answer_err_data(id: u64, code: &str, data: Option<Value>) -> Zeroizing<Vec<u8>> {
+    match data {
+        None => answer_err(id, code),
+        Some(d) => Zeroizing::new(
+            json!({"id": id, "ok": false, "error": {"code": code, "message": message(code), "data": d}})
+                .to_string()
+                .into_bytes(),
+        ),
+    }
 }
 
 fn answer_cli_err(id: u64, f: &crate::cli_api::CliFail) -> Zeroizing<Vec<u8>> {
@@ -226,6 +265,7 @@ async fn dispatch(
         "hello" => hello(app, st, peer, conn_id, &req.params),
         "resolve" => resolve(app, st, &req.params).await,
         "destination" => destination(app, st, &req.params).await,
+        "find_items" => find_items(app, st, &req.params).await,
         "approve" => approve(app, st, &req.params).await,
         "audit" => audit(app, st, &req.params),
         "status" => status(app),
@@ -247,13 +287,11 @@ async fn dispatch(
         // a development build only: tests need the address that a release build never gives to anyone
         #[cfg(any(test, feature = "dev-env"))]
         "login_token" => open_window(app, peer, &req.params, true),
-        _ => Err(IpcError {
-            code: code::NO_METHOD,
-        }),
+        _ => Err(IpcError::of(code::NO_METHOD)),
     };
     match r {
         Ok(bytes) => answer_ok(id, &bytes),
-        Err(e) => answer_err(id, e.code),
+        Err(e) => answer_err_data(id, e.code, e.data),
     }
 }
 
@@ -311,15 +349,11 @@ fn open_window(
                     ("pid", json!(peer.pid)),
                 ],
             );
-            return Err(IpcError {
-                code: code::WINDOW_FORBIDDEN,
-            });
+            return Err(IpcError::of(code::WINDOW_FORBIDDEN));
         }
     }
     if !with_url && !app.window.caller_has_screen(peer.session) {
-        return Err(IpcError {
-            code: code::HEADLESS,
-        });
+        return Err(IpcError::of(code::HEADLESS));
     }
     let url = if with_url {
         app.window.login_url_for(&view, None, "dev")
@@ -341,18 +375,14 @@ fn open_window(
     }
     match url {
         Some(url) => Ok(Zeroizing::new(json!({"url": url}).to_string().into_bytes())),
-        None => Err(IpcError {
-            code: code::UNAVAILABLE,
-        }),
+        None => Err(IpcError::of(code::UNAVAILABLE)),
     }
 }
 
 fn to_bytes<T: serde::Serialize>(v: &T) -> Result<Zeroizing<Vec<u8>>, IpcError> {
     serde_json::to_vec(v)
         .map(Zeroizing::new)
-        .map_err(|_| IpcError {
-            code: code::INTERNAL,
-        })
+        .map_err(|_| IpcError::of(code::INTERNAL))
 }
 
 fn hello(
@@ -362,9 +392,8 @@ fn hello(
     conn_id: u64,
     params: &Value,
 ) -> Result<Zeroizing<Vec<u8>>, IpcError> {
-    let p: HelloParams = serde_json::from_value(params.clone()).map_err(|_| IpcError {
-        code: code::BAD_REQUEST,
-    })?;
+    let p: HelloParams =
+        serde_json::from_value(params.clone()).map_err(|_| IpcError::of(code::BAD_REQUEST))?;
     let chain = peer
         .pid
         .map(|pid| sys::parent_chain(pid, 10))
@@ -414,18 +443,13 @@ async fn resolve(
     st: &ConnState,
     params: &Value,
 ) -> Result<Zeroizing<Vec<u8>>, IpcError> {
-    let p: ResolveParams = serde_json::from_value(params.clone()).map_err(|_| IpcError {
-        code: code::BAD_REQUEST,
-    })?;
+    let p: ResolveParams =
+        serde_json::from_value(params.clone()).map_err(|_| IpcError::of(code::BAD_REQUEST))?;
     let Some(ctx) = st.ctx.as_ref() else {
-        return Err(IpcError {
-            code: code::HELLO_REQUIRED,
-        });
+        return Err(IpcError::of(code::HELLO_REQUIRED));
     };
     if p.item.is_empty() || p.field.is_empty() {
-        return Err(IpcError {
-            code: code::BAD_REQUEST,
-        });
+        return Err(IpcError::of(code::BAD_REQUEST));
     }
     let ok = app
         .gate
@@ -443,7 +467,7 @@ async fn resolve(
             },
         )
         .await
-        .map_err(|e| IpcError { code: gate_code(e) })?;
+        .map_err(IpcError::gate)?;
     let mut b64 = Zeroizing::new(String::with_capacity(ok.secret.len() * 4 / 3 + 4));
     STANDARD.encode_string(ok.secret.expose(), &mut b64);
     let s = wire_settings(app);
@@ -464,18 +488,13 @@ async fn destination(
     st: &ConnState,
     params: &Value,
 ) -> Result<Zeroizing<Vec<u8>>, IpcError> {
-    let p: DestinationParams = serde_json::from_value(params.clone()).map_err(|_| IpcError {
-        code: code::BAD_REQUEST,
-    })?;
+    let p: DestinationParams =
+        serde_json::from_value(params.clone()).map_err(|_| IpcError::of(code::BAD_REQUEST))?;
     let Some(ctx) = st.ctx.as_ref() else {
-        return Err(IpcError {
-            code: code::HELLO_REQUIRED,
-        });
+        return Err(IpcError::of(code::HELLO_REQUIRED));
     };
     if p.item.is_empty() {
-        return Err(IpcError {
-            code: code::BAD_REQUEST,
-        });
+        return Err(IpcError::of(code::BAD_REQUEST));
     }
     let ok = app
         .gate
@@ -490,7 +509,7 @@ async fn destination(
             },
         )
         .await
-        .map_err(|e| IpcError { code: gate_code(e) })?;
+        .map_err(IpcError::gate)?;
     to_bytes(&DestinationResult {
         uris: ok.uris,
         note: ok.note.to_string(),
@@ -498,18 +517,41 @@ async fn destination(
     })
 }
 
+/// `find_items`: the metadata of the items that match a query (names, ids, folders, field names, addresses).
+async fn find_items(
+    app: &Arc<App>,
+    st: &ConnState,
+    params: &Value,
+) -> Result<Zeroizing<Vec<u8>>, IpcError> {
+    let p: FindItemsParams =
+        serde_json::from_value(params.clone()).map_err(|_| IpcError::of(code::BAD_REQUEST))?;
+    let Some(ctx) = st.ctx.as_ref() else {
+        return Err(IpcError::of(code::HELLO_REQUIRED));
+    };
+    let (items, matched) = app
+        .gate
+        .find_items(
+            ctx,
+            &FindReq {
+                client: p.client,
+                query: p.query.chars().take(MAX_QUERY_CHARS).collect(),
+                limit: p.limit.clamp(1, MAX_FIND_LIMIT),
+            },
+        )
+        .await
+        .map_err(IpcError::gate)?;
+    to_bytes(&FindItemsResult { items, matched })
+}
+
 async fn approve(
     app: &Arc<App>,
     st: &ConnState,
     params: &Value,
 ) -> Result<Zeroizing<Vec<u8>>, IpcError> {
-    let p: ApproveParams = serde_json::from_value(params.clone()).map_err(|_| IpcError {
-        code: code::BAD_REQUEST,
-    })?;
+    let p: ApproveParams =
+        serde_json::from_value(params.clone()).map_err(|_| IpcError::of(code::BAD_REQUEST))?;
     let Some(ctx) = st.ctx.as_ref() else {
-        return Err(IpcError {
-            code: code::HELLO_REQUIRED,
-        });
+        return Err(IpcError::of(code::HELLO_REQUIRED));
     };
     let d = match app
         .gate
@@ -530,8 +572,8 @@ async fn approve(
         .await
     {
         Ok(d) => d.as_str(),
-        Err(GateError::Denied) => "deny",
-        Err(e) => return Err(IpcError { code: gate_code(e) }),
+        Err(f) if f.error == GateError::Denied => "deny",
+        Err(e) => return Err(IpcError::gate(e)),
     };
     to_bytes(&ApproveResult {
         decision: d.to_string(),
@@ -541,9 +583,7 @@ async fn approve(
 
 fn audit(app: &Arc<App>, st: &ConnState, params: &Value) -> Result<Zeroizing<Vec<u8>>, IpcError> {
     let Some(mut ev) = params.get("event").cloned().filter(Value::is_object) else {
-        return Err(IpcError {
-            code: code::BAD_REQUEST,
-        });
+        return Err(IpcError::of(code::BAD_REQUEST));
     };
     if let Some(o) = ev.as_object_mut() {
         // the journal entries of the daemon itself cannot be written by a client: a client event that bears one

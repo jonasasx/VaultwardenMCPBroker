@@ -267,5 +267,17 @@
   "cli.unlock.needTerminal": "Il n’y a pas de terminal où saisir le mot de passe. Passez-le sur l’entrée standard avec --password-stdin (ajoutez --server et --email s’ils ne sont pas enregistrés, et --code pour une application d’authentification) : vaultwarden-mcp-broker unlock --server URL --email E --password-stdin < fichier",
   "cli.watch.needTerminal": "`watch` est interactif et nécessite un terminal. Sans terminal, listez les demandes avec `vaultwarden-mcp-broker approvals` et répondez avec `vaultwarden-mcp-broker approve <numéro> once|always|deny`.",
   "cli.settings.desc.user_verification": "off (par défaut) ou ask (le système d’exploitation vous demande à l’écran avant l’envoi de la connexion, l’affaiblissement d’une protection ou l’autorisation d’un agent)",
-  "cli.unlock.emailCodeSent": "Un code a été envoyé à l’adresse e-mail du compte. Relancez la commande dans les deux minutes avec --code <code> (le mot de passe passe de nouveau sur l’entrée standard)."
+  "cli.unlock.emailCodeSent": "Un code a été envoyé à l’adresse e-mail du compte. Relancez la commande dans les deux minutes avec --code <code> (le mot de passe passe de nouveau sur l’entrée standard).",
+
+  "cli.log.findItems": "recherche d’éléments : « {query} »",
+  "cli.log.refused.itemNotFound": "élément introuvable : « {item} »",
+  "cli.log.refused.itemNotFoundNear": "élément introuvable : « {item} » ; les plus proches : {options}",
+  "cli.log.refused.fieldNotFound": "pas de champ « {field} » dans « {item} » ; il a : {options}",
+  "cli.log.refused.fieldNotFoundBare": "pas de champ « {field} » dans « {item} »",
+  "cli.log.refused.fieldEmpty": "le champ « {field} » de « {item} » est vide",
+  "cli.log.refused.itemAmbiguous": "plusieurs éléments s’appellent « {item} » : {options}",
+  "cli.log.refused.fieldAmbiguous": "plusieurs champs « {field} » dans « {item} »",
+  "cli.log.refused.hostNotAllowed": "adresse non autorisée pour « {item} » ; il autorise : {options}",
+  "cli.log.refused.hostNotAllowedBare": "adresse non autorisée pour « {item} »",
+  "cli.log.refused.vaultLocked": "le coffre est verrouillé"
 }

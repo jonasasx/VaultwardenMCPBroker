@@ -49,6 +49,8 @@ impl ItemType {
 pub struct ItemRef {
     /// Item id (UUID).
     pub id: String,
+    /// The decrypted name of the item (metadata, not a secret).
+    pub name: String,
     /// Cipher type.
     pub kind: ItemType,
     /// Organization id; `None` for personal items.
@@ -83,11 +85,45 @@ fn uri_host(raw: &str) -> Option<String> {
     Some(host.to_lowercase())
 }
 
+/// What the lookup of items needs to know about one item: names and addresses, never a value. Built by
+/// [`Client::list_items`] and [`Client::item_info`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemInfo {
+    /// Item id (UUID).
+    pub id: String,
+    /// The decrypted name.
+    pub name: String,
+    /// Cipher type.
+    pub kind: ItemType,
+    /// Organization id; `None` for personal items.
+    pub org_id: Option<String>,
+    /// Organization name, when the server sent it.
+    pub org_name: Option<String>,
+    /// Folder name, for an item that is in a folder.
+    pub folder: Option<String>,
+    /// Login URIs, decrypted.
+    pub uris: Vec<String>,
+    /// The names an agent can put after the item in a placeholder: the built-in fields that hold a value
+    /// (`username`, `password`, `totp`, `notes`, `uri`) and the custom fields. A custom field named like a
+    /// built-in one is listed as `field:<name>`, the way a placeholder spells it. Linked fields have no value
+    /// and are left out.
+    pub fields: Vec<String>,
+}
+
 #[derive(Deserialize)]
 struct SyncResponse {
     profile: SyncProfile,
     #[serde(default)]
     ciphers: Option<Vec<ApiCipher>>,
+    #[serde(default)]
+    folders: Option<Vec<SyncFolder>>,
+}
+
+#[derive(Deserialize)]
+struct SyncFolder {
+    id: String,
+    #[serde(default)]
+    name: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -101,6 +137,8 @@ struct SyncOrg {
     id: String,
     #[serde(default)]
     key: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
 }
 
 const CUSTOM_PREFIX: &str = "field:";
@@ -145,6 +183,21 @@ impl Client {
         }
         let wipe_all = |m: &HashMap<String, Arc<KeyCell>>| m.values().for_each(|k| k.wipe());
 
+        let org_names: HashMap<String, String> = orgs
+            .iter()
+            .filter_map(|o| {
+                o.name
+                    .clone()
+                    .filter(|n| !n.is_empty())
+                    .map(|n| (o.id.clone(), n))
+            })
+            .collect();
+        let folders: HashMap<String, String> = resp
+            .folders
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|f| f.name.filter(|n| !n.is_empty()).map(|n| (f.id, n)))
+            .collect();
         let mut stats = SyncStats {
             organizations: org_keys.len(),
             ..SyncStats::default()
@@ -176,6 +229,8 @@ impl Client {
             k.wipe();
         }
         d.org_keys = org_keys;
+        d.org_names = org_names;
+        d.folders = folders;
         d.ciphers = list;
         d.by_id = by_id;
         d.synced = true;
@@ -212,36 +267,79 @@ impl Client {
                 continue;
             };
             let key = item_key.bytes();
-            let matches = match decrypt_opt(key, ci.name.as_deref()) {
-                Ok(Some(n)) => n.as_slice() == name.as_bytes(),
-                _ => false,
+            let Ok(Some(n)) = decrypt_opt(key, ci.name.as_deref()) else {
+                continue;
             };
-            if !matches {
+            if n.as_slice() != name.as_bytes() {
                 continue;
             }
-            let mut uris = Vec::new();
-            if let Some(l) = &ci.login {
-                for u in l.uris.iter().flatten() {
-                    if let Ok(Some(v)) = decrypt_opt(key, u.uri.as_deref())
-                        && !v.is_empty()
-                        && let Ok(t) = String::from_utf8(v.to_vec())
-                    {
-                        uris.push(t);
-                    }
-                }
-            }
-            out.push(ItemRef {
-                id: ci.id.clone(),
-                kind: ItemType::from_id(ci.kind),
-                org_id: ci.organization_id.clone().filter(|o| !o.is_empty()),
-                uris,
-            });
+            out.push(item_ref(ci, key, name.to_string()));
         }
         if out.is_empty() {
             Err(Error::NotFound)
         } else {
             Ok(out)
         }
+    }
+
+    /// The item with this id (case does not matter; deleted items are not found).
+    ///
+    /// # Errors
+    /// [`Error::Locked`], [`Error::NotSynced`], [`Error::NotFound`].
+    pub fn find_by_id(&self, id: &str) -> Result<ItemRef> {
+        let s = self.session()?;
+        let d = s.data();
+        if d.dead {
+            return Err(Error::Locked);
+        }
+        if !d.synced {
+            return Err(Error::NotSynced);
+        }
+        let ci = by_id(&d, id).ok_or(Error::NotFound)?;
+        let container = container_key(&d, ci)?;
+        let item_key = ItemKey::open(&container, ci)?;
+        let key = item_key.bytes();
+        let name = decrypt_opt(key, ci.name.as_deref())?.unwrap_or_default();
+        Ok(item_ref(
+            ci,
+            key,
+            String::from_utf8_lossy(&name).into_owned(),
+        ))
+    }
+
+    /// The metadata of every item the key opens (names, folders, addresses, field names; no value), for the
+    /// lookup of an item by an inexact name and for `find_items`. Items whose key cannot be opened are left out.
+    ///
+    /// # Errors
+    /// [`Error::Locked`], [`Error::NotSynced`].
+    pub fn list_items(&self) -> Result<Vec<ItemInfo>> {
+        let s = self.session()?;
+        let d = s.data();
+        if d.dead {
+            return Err(Error::Locked);
+        }
+        if !d.synced {
+            return Err(Error::NotSynced);
+        }
+        Ok(d.ciphers.iter().filter_map(|ci| info_of(&d, ci)).collect())
+    }
+
+    /// The metadata of one item (see [`Client::list_items`]).
+    ///
+    /// # Errors
+    /// [`Error::Locked`], [`Error::NotSynced`], [`Error::NotFound`].
+    pub fn item_info(&self, item: &ItemRef) -> Result<ItemInfo> {
+        let s = self.session()?;
+        let d = s.data();
+        if d.dead {
+            return Err(Error::Locked);
+        }
+        if !d.synced {
+            return Err(Error::NotSynced);
+        }
+        by_id(&d, &item.id)
+            .and_then(|ci| info_of(&d, ci))
+            .ok_or(Error::NotFound)
     }
 
     /// [`Client::find_exact`] that insists on a single match.
@@ -319,6 +417,111 @@ fn resolve_in(s: &Session, item: &ItemRef, field: &str) -> Result<Secret> {
         return Err(Error::NotFound);
     }
     Ok(Secret::from(value))
+}
+
+/// The cipher with this id; the id of the server is lower case, the one a person typed may not be.
+fn by_id<'a>(d: &'a VaultData, id: &str) -> Option<&'a ApiCipher> {
+    let id = id.trim();
+    d.by_id
+        .get(id)
+        .or_else(|| d.by_id.get(&id.to_ascii_lowercase()))
+        .and_then(|i| d.ciphers.get(*i))
+}
+
+fn item_ref(ci: &ApiCipher, key: &[u8], name: String) -> ItemRef {
+    let mut uris = Vec::new();
+    if let Some(l) = &ci.login {
+        for u in l.uris.iter().flatten() {
+            if let Ok(Some(v)) = decrypt_opt(key, u.uri.as_deref())
+                && !v.is_empty()
+                && let Ok(t) = String::from_utf8(v.to_vec())
+            {
+                uris.push(t);
+            }
+        }
+    }
+    ItemRef {
+        id: ci.id.clone(),
+        name,
+        kind: ItemType::from_id(ci.kind),
+        org_id: ci.organization_id.clone().filter(|o| !o.is_empty()),
+        uris,
+    }
+}
+
+/// The built-in field names, in the order the lookup lists them.
+const BUILTIN_FIELDS: [&str; 5] = ["username", "password", "totp", "notes", "uri"];
+
+fn info_of(d: &VaultData, ci: &ApiCipher) -> Option<ItemInfo> {
+    let container = container_key(d, ci).ok()?;
+    let item_key = ItemKey::open(&container, ci).ok()?;
+    let key = item_key.bytes();
+    let name = decrypt_opt(key, ci.name.as_deref()).ok()??;
+    let name = String::from_utf8_lossy(&name).into_owned();
+    let r = item_ref(ci, key, name.clone());
+    let has = |v: Option<&str>| v.is_some_and(|v| !v.is_empty());
+    let login = ci.login.as_ref();
+    let mut fields: Vec<String> = Vec::new();
+    for b in BUILTIN_FIELDS {
+        let present = match b {
+            "username" => login.is_some_and(|l| has(l.username.as_deref())),
+            "password" => login.is_some_and(|l| has(l.password.as_deref())),
+            "totp" => login.is_some_and(|l| has(l.totp.as_deref())),
+            "notes" => has(ci.notes.as_deref()),
+            _ => !r.uris.is_empty(),
+        };
+        if present {
+            fields.push(b.to_string());
+        }
+    }
+    for f in ci.fields.as_deref().unwrap_or_default() {
+        if f.kind == 3 {
+            continue;
+        }
+        let Ok(Some(n)) = decrypt_opt(key, f.name.as_deref()) else {
+            continue;
+        };
+        let n = String::from_utf8_lossy(&n).trim().to_string();
+        if n.is_empty() {
+            continue;
+        }
+        let lc = n.to_lowercase();
+        // a custom field named like a built-in one (or like the prefix itself) is written with `field:`
+        let shown = if BUILTIN_FIELDS.contains(&lc.as_str())
+            || lc == "login"
+            || lc.starts_with(CUSTOM_PREFIX)
+        {
+            format!("{CUSTOM_PREFIX}{n}")
+        } else {
+            n
+        };
+        if !fields.contains(&shown) {
+            fields.push(shown);
+        }
+    }
+    let folder = ci
+        .folder_id
+        .as_deref()
+        .filter(|f| !f.is_empty())
+        .and_then(|f| d.folders.get(f))
+        .and_then(|enc| {
+            let uk = d.user_key.as_ref()?.bytes()?;
+            let v = encstring::decrypt(&uk, enc).ok()?;
+            Some(String::from_utf8_lossy(&v).into_owned())
+        })
+        .filter(|f| !f.is_empty());
+    let org_id = r.org_id.clone();
+    let org_name = org_id.as_ref().and_then(|o| d.org_names.get(o)).cloned();
+    Some(ItemInfo {
+        id: r.id,
+        name,
+        kind: r.kind,
+        org_id,
+        org_name,
+        folder,
+        uris: r.uris,
+        fields,
+    })
 }
 
 /// The key that protects the item: the organization key or the user key.

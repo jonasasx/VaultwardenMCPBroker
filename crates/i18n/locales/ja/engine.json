@@ -1,11 +1,8 @@
 {
   "engine.nothingSent": "何も送信・実行されていません",
 
-  "engine.secret.unavailable": "シークレットを利用できません。アイテムまたはフィールドが見つからないか、このアイテムでは許可されていないアドレスです: {nothing}。プレースホルダーの綴りとアドレスを確認してください。どちらも正しい場合は呼び出しを繰り返さず、ユーザーに保管庫のアイテムとそのアドレスを確認するよう依頼してください。",
-  "engine.secret.locked": "保管庫はロックされています: {nothing}。呼び出しを繰り返さず、ユーザーにブローカーのウィンドウ (開いています) で保管庫のロックを解除するよう依頼し、回答があった後でやり直してください。",
   "engine.secret.lockedHeadless": "保管庫はロックされており、ブローカーはウィンドウを自動では表示できません (このコンピューターにディスプレイがないか、ブローカーがユーザーのセッションで実行されていません): {nothing}。呼び出しを繰り返さず、ユーザーに、スタートメニューの「Vaultwarden MCP Broker」ショートカットでウィンドウを開くか、このコンピューターのターミナルで次のいずれかのコマンドを実行するよう依頼してください: `vaultwarden-mcp-broker unlock` (保管庫のパスワード) または `vaultwarden-mcp-broker watch` (リクエスト)。回答があった後でやり直してください。",
   "engine.secret.notLoggedIn": "保管庫にサインインしていません: {nothing}。呼び出しを繰り返さず、ユーザーに保管庫を接続するよう依頼してください。",
-  "engine.secret.ambiguous": "{place}のシークレットが特定できません (その名前のアイテムまたはフィールドが複数あります): {nothing}。ユーザーにアイテムまたはフィールドの名前を変更するよう依頼してください。",
   "engine.secret.sourceDown": "シークレットのソースを利用できません (ブローカーが実行されていないか、応答しません): {nothing}。呼び出しを繰り返さず、ユーザーにブローカーを起動するよう依頼してください (vaultwarden-mcp-broker daemon)。",
   "engine.secret.badResponse": "シークレットのソースが無効な応答を返しました: {nothing}。ループで呼び出しを繰り返さず、ユーザーに伝えてください。",
 
@@ -92,7 +89,7 @@
   "engine.wrap.notSent": "vaultwarden-mcp-broker: {message} 呼び出しは送信されませんでした。",
   "engine.wrap.contentHidden": "[{kind}はブローカーによって非表示にされました。シークレットが表示されている可能性があります]",
 
-  "engine.mcp.instructions": "シークレットはこれらのツールでのみ使用してください。エージェントに値は見えません。パスワード、トークン、キーを尋ねたり出力したりせず、引数の文字列にプレースホルダー {{vw:item}} (パスワード) または {{vw:item:field}} を書いてください。field は username、totp、notes、uri のいずれかで、それ以外の名前はカスタムフィールドです ({{vw:item:name}})。接頭辞 field: が必要なのは、カスタムフィールドの名前が組み込みのものと同じ場合のみです (field:notes)。curl の代わりに http_request を使います。トークン付きのリクエストで、Basic認証は basic_auth を使います。コマンドにシークレットが必要な場合は、Bash/PowerShell の代わりに exec を使います。プレースホルダーは環境変数になります (bash では二重引用符を使ってください)。シークレットを含むファイル (.env、netrc、JSON) を書く代わりに write_file を使います。出力からは値が消去されます。通常の Bash ではプレースホルダーがそのまま実行されます。拒否された場合や保管庫がロックされている場合は、呼び出しを繰り返さず、ユーザーに伝えてください。",
+  "engine.mcp.instructions": "シークレットはこれらのツールでのみ使用してください。エージェントに値は見えません。パスワード、トークン、キーを尋ねたり出力したりせず、引数に {{vw:item}} (パスワード) または {{vw:item:field}} と書いてください。field は username、totp、notes、uri のいずれかで、それ以外の名前はカスタムフィールドです ({{vw:item:name}})。接頭辞 field: が必要なのは、組み込みと同じ名前のカスタムフィールドだけです (field:notes)。名前が不明なときは find_items で正確な名前と id を確認します。{{vw:id:uuid}} でアイテムを id で指定できます。curl の代わりに http_request を使います (Basic認証は basic_auth)。コマンドにシークレットが必要なときは、Bash/PowerShell の代わりに exec を使います。プレースホルダーは環境変数になります。シークレットを含むファイル (.env、netrc) は write_file で書き込みます。出力から値は消去されます。拒否にはコードとヒントが付きます。保管庫がロックされている場合やユーザーが拒否した場合は、呼び出しを繰り返さず、ユーザーに伝えてください。",
   "engine.mcp.httpRequest.description": "curl の代わりに使う、シークレット付きのHTTPリクエスト。プレースホルダー {{vw:item[:field]}} は url (ホストを除く)、headers、query、body、json、basic_auth で使えます。Basic認証: basic_auth {username, password} を指定すると、ブローカーが base64 を計算します。応答: status、headers (Set-Cookie の値は非表示)、body。すべて値が消去されます。別のホストへのリダイレクトは、認証ヘッダーと置換された値なしで送信されます。field は username、totp、notes、uri、またはカスタムフィールドの名前 (組み込みと同じ名前の場合は field:name) です。 destination_item: 自身のプレースホルダーを持たないリクエスト (例: サーバーが先に発行したトークンを使う場合) で、URIがそのアドレスを指定しているアイテム。アイテムの内容は何も送信されません。",
   "engine.mcp.httpRequest.url": "http(s) のURL。プレースホルダーの値はURLの構成要素としてエンコードされます",
   "engine.mcp.httpRequest.destinationItem": "このリクエストのアドレスをURIが指定しているアイテム。そのアイテムのプレースホルダーを使わない呼び出し (例: サーバーが先に発行したトークンを使う場合) 用です。アイテムの内容は何も置換されません。これがないと、ローカルまたはプライベートのアドレスは閉じられています",
@@ -105,5 +102,33 @@
   "engine.mcp.exec.timeoutMs": "既定は 60000、最大は 600000。期限が来るとプロセスツリーが強制終了されます",
   "engine.mcp.exec.maxBytes": "応答に含める stdout と stderr の上限。既定は 100000",
   "engine.mcp.writeFile.description": "シークレット付きのテンプレートからファイルを書き込みます。手作業で書く代わりに使います (.env、netrc、JSON)。プレースホルダー {{vw:item[:field]}} はそのまま置換されます。内容ではなく、パス、サイズ、sha256 を返します。パスは絶対パスです。.gitignore のないgitリポジトリ内、同期フォルダー内、エージェントの設定内、ブローカーの隣にあるファイルは拒否されます。field は username、totp、notes、uri、またはカスタムフィールドの名前 (組み込みと同じ名前の場合は field:name) です。",
-  "engine.mcp.writeFile.overwrite": "既定は false。既存のファイルは上書きされません"
+  "engine.mcp.writeFile.overwrite": "既定は false。既存のファイルは上書きされません",
+
+  "engine.lookup.itemNotFound": "保管庫に「{item}」という名前のアイテムはありません: {nothing}。",
+  "engine.lookup.itemNotFoundShortId": "id が「{item}」のアイテムはありません。短縮された id のようです: {nothing}。",
+  "engine.lookup.idNotFound": "id が「{item}」のアイテムはありません: {nothing}。",
+  "engine.lookup.fieldNotFound": "アイテム「{item}」にフィールド「{field}」はありません: {nothing}。",
+  "engine.lookup.fieldEmpty": "アイテム「{item}」のフィールド「{field}」は空です: {nothing}。",
+  "engine.lookup.itemAmbiguous": "「{item}」という名前のアイテムが{count}件あります: {nothing}。",
+  "engine.lookup.fieldAmbiguous": "アイテム「{item}」に「{field}」という名前のカスタムフィールドが複数あります: {nothing}。",
+  "engine.lookup.hostNotAllowed": "アイテム「{item}」では、アドレス {host} は許可されていません: {nothing}。",
+  "engine.lookup.vaultLocked": "保管庫がロックされています: {nothing}。",
+  "engine.hint.itemNotFoundNear": "近いアイテム: {list}。正確な名前か、{form} のような id 形式で書いてください。find_items で保管庫を検索すると、どちらも確認できます。",
+  "engine.hint.itemNotFoundNone": "名前の近いアイテムはありません。名前の一部を指定して find_items を呼び出し、保管庫を検索してください。見つからない場合は、そのアイテムが存在するかユーザーに確認してください。",
+  "engine.hint.shortIdOne": "これは {list} の id の先頭部分です。完全な id を書いてください: {form}。",
+  "engine.hint.shortIdMany": "id がその文字列で始まるアイテム: {list}。目的のアイテムの完全な id を {form} のように書いてください。",
+  "engine.hint.shortIdNone": "id がその文字列で始まるアイテムはありません。find_items を呼び出して、正確な名前と完全な id を確認してください。",
+  "engine.hint.idUnknown": "この id のアイテムは保管庫にありません (削除されたか、別の保管庫にある可能性があります)。find_items を呼び出して、使えるアイテムを確認してください。",
+  "engine.hint.fieldNotFound": "アイテムには次のフィールドがあります: {fields}。このうちの1つを使って {{vw:item:field}} と書いてください。組み込みと同じ名前のカスタムフィールドには、接頭辞 field: が必要です。",
+  "engine.hint.fieldNotFoundNone": "値のあるフィールドがアイテムにありません。保管庫で入力するようユーザーに依頼してください。",
+  "engine.hint.fieldEmpty": "フィールドは存在しますが、値がありません。保管庫で入力するようユーザーに依頼してください。",
+  "engine.hint.fieldEmptyOthers": "フィールドは存在しますが、値がありません。保管庫で入力するようユーザーに依頼するか、値のあるフィールドを使ってください: {fields}。",
+  "engine.hint.itemAmbiguous": "候補: {list}。目的のアイテムを {form} のような id 形式で書くか、アイテムの名前を変更するようユーザーに依頼してください。",
+  "engine.hint.fieldAmbiguous": "保管庫でこれらのフィールドのいずれかの名前を変更するよう、ユーザーに依頼してください。",
+  "engine.hint.hostNotAllowed": "このアイテムで許可されているアドレスは次のみです: {hosts}。そのいずれかにリクエストを送ってください。このアドレスが正しい場合は、保管庫のアイテムに追加するようユーザーに依頼してください。このアドレスで呼び出しを繰り返さないでください。",
+  "engine.hint.hostNotAllowedNoUri": "このアドレスに一致しうる http(s) の URI がアイテムにありません。保管庫のアイテムに {host} を追加するよう、ユーザーに依頼してください。",
+  "engine.hint.vaultLocked": "呼び出しを繰り返さないでください。ブローカーのウィンドウ (開いています) で保管庫のロックを解除するようユーザーに依頼し、回答があった後でやり直してください。",
+  "engine.mcp.findItems.description": "名前、フォルダー、アドレス、フィールド名の一部で保管庫のアイテムを検索します。正確な名前、id、フィールド名、アドレス、コピーして使えるプレースホルダー ({{vw:name}}、{{vw:id:uuid}}) を返します。値は返しません。プレースホルダーに自信がないときは、書く前に使ってください。",
+  "engine.mcp.findItems.query": "検索する語。空にするとアイテムの一覧を返します。",
+  "engine.mcp.findItems.limit": "返すアイテムの数 (既定は 20、最大は 100)。"
 }

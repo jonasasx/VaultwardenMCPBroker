@@ -148,6 +148,8 @@ pub struct Item {
     pub org_id: String,
     pub collection_ids: Vec<String>,
     pub deleted: bool,
+    /// id of a folder of the fake (`FakeState::folders`); empty for none
+    pub folder_id: String,
 }
 
 impl Item {
@@ -163,7 +165,12 @@ impl Item {
     pub fn json(&self, container: &[u8]) -> Value {
         let mut key = container.to_vec();
         let kind = if self.kind == 0 { 1 } else { self.kind };
-        let mut m = json!({"type": kind, "favorite": false, "folderId": null});
+        let folder = if self.folder_id.is_empty() {
+            Value::Null
+        } else {
+            json!(self.folder_id)
+        };
+        let mut m = json!({"type": kind, "favorite": false, "folderId": folder});
         if self.item_key {
             key = rand(64);
             m["key"] = json!(enc_bytes(container, &key));
@@ -416,12 +423,16 @@ async fn read_req<S: tokio::io::AsyncRead + Unpin>(sock: &mut S) -> Option<Req> 
 pub struct Org {
     pub id: String,
     pub key: Vec<u8>,
+    /// Shown in the sync answer when not empty.
+    pub name: String,
 }
 
 #[derive(Default)]
 pub struct FakeState {
     pub ciphers: Vec<Value>,
     pub orgs: Vec<Org>,
+    /// folders of the account: (id, name); the sync answer carries the names encrypted
+    pub folders: Vec<(String, String)>,
     /// when set, a 2FA code is demanded
     pub totp_code: Option<String>,
     /// JSON for TwoFactorProviders, default `[0]`
@@ -667,11 +678,22 @@ fn handle(acct: &Account, state: &Mutex<FakeState>, r: &Req) -> Resp {
             let orgs: Vec<Value> = f
                 .orgs
                 .iter()
-                .map(|o| json!({"id": o.id, "key": rsa_enc(&public, &o.key)}))
+                .map(|o| {
+                    let mut v = json!({"id": o.id, "key": rsa_enc(&public, &o.key)});
+                    if !o.name.is_empty() {
+                        v["name"] = json!(o.name);
+                    }
+                    v
+                })
+                .collect();
+            let folders: Vec<Value> = f
+                .folders
+                .iter()
+                .map(|(id, name)| json!({"id": id, "name": enc(&acct.user_key, name)}))
                 .collect();
             Resp::json(
                 200,
-                &json!({"profile": {"key": acct.enc_key, "privateKey": acct.enc_priv, "organizations": orgs}, "ciphers": f.ciphers}),
+                &json!({"profile": {"key": acct.enc_key, "privateKey": acct.enc_priv, "organizations": orgs}, "ciphers": f.ciphers, "folders": folders}),
             )
         }
         _ => Resp::empty(404),
@@ -690,6 +712,7 @@ pub async fn fake_with_data() -> (Fake, Arc<Account>) {
     f.st().orgs.push(Org {
         id: "11111111-1111-4111-8111-111111111111".into(),
         key: rand(64),
+        name: String::new(),
     });
     let org_id = f.st().orgs[0].id.clone();
     f.add_item(&Item {

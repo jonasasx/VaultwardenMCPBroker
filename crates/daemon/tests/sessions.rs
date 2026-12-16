@@ -29,7 +29,7 @@ fn ask_exec(
 
 fn code_of<T: std::fmt::Debug>(r: &Result<T, CallError>) -> String {
     match r {
-        Err(CallError::Daemon(c)) => c.clone(),
+        Err(CallError::Daemon(c) | CallError::Detail { code: c, .. }) => c.clone(),
         other => format!("not a daemon error: {other:?}"),
     }
 }

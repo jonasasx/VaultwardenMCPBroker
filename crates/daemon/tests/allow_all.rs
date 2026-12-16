@@ -229,7 +229,7 @@ async fn the_engine_question_is_answered_too() {
         )
         .await;
     assert!(
-        matches!(&r, Err(CallError::Daemon(code)) if code == "host_denied"),
+        matches!(&r, Err(CallError::Daemon(code) | CallError::Detail { code, .. }) if code == "host_denied"),
         "{r:?}"
     );
     assert_eq!(e.app().approvals.count(), 0);
@@ -279,7 +279,7 @@ async fn a_locked_vault_a_missing_item_and_an_ambiguous_one_are_still_refused() 
     enable(&w, "").await;
     let r = resolve(&c, params("no-such-item", 1, "exec", "", "")).await;
     assert!(
-        matches!(&r, Err(CallError::Daemon(code)) if code == "not_found"),
+        matches!(&r, Err(CallError::Daemon(code) | CallError::Detail { code, .. }) if code == "not_found"),
         "{:?}",
         r.err()
     );
@@ -289,7 +289,7 @@ async fn a_locked_vault_a_missing_item_and_an_ambiguous_one_are_still_refused() 
     )
     .await;
     assert!(
-        matches!(&r, Err(CallError::Daemon(code)) if code == "not_found"),
+        matches!(&r, Err(CallError::Daemon(code) | CallError::Detail { code, .. }) if code == "not_found"),
         "{:?}",
         r.err()
     );
@@ -303,7 +303,7 @@ async fn a_locked_vault_a_missing_item_and_an_ambiguous_one_are_still_refused() 
     assert_eq!(st, 200, "{v}");
     let r = resolve(&c, params("with-item-key", 3, "exec", "", "")).await;
     assert!(
-        matches!(&r, Err(CallError::Daemon(code)) if code == "locked"),
+        matches!(&r, Err(CallError::Daemon(code) | CallError::Detail { code, .. }) if code == "locked"),
         "{:?}",
         r.err()
     );
@@ -326,7 +326,7 @@ async fn the_host_binding_stays_a_hard_check_with_the_binding_on_and_off() {
     // another host: refused outright, and nobody is asked
     let refused = |r: Result<ResolveResult, CallError>| {
         assert!(
-            matches!(&r, Err(CallError::Daemon(code)) if code == "host_denied"),
+            matches!(&r, Err(CallError::Daemon(code) | CallError::Detail { code, .. }) if code == "host_denied"),
             "{:?}",
             r.err()
         );
@@ -366,7 +366,7 @@ async fn the_host_binding_stays_a_hard_check_with_the_binding_on_and_off() {
         )
         .await;
     assert!(
-        matches!(&r, Err(CallError::Daemon(code)) if code == "host_denied"),
+        matches!(&r, Err(CallError::Daemon(code) | CallError::Detail { code, .. }) if code == "host_denied"),
         "{r:?}"
     );
     assert_eq!(e.app().approvals.count(), 0);

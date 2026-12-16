@@ -44,7 +44,7 @@ async fn get(x: &TEnv, url: String, dest: Option<&str>, headers: Value) -> (Stri
 }
 
 const CLOSED: &str = "the destination address is closed";
-const NOT_ALLOWED: &str = "the address is not allowed for this item";
+const NOT_ALLOWED: &str = "\"code\":\"host_not_allowed\"";
 
 // ---------------------------------------------------------------- the scenario
 
@@ -358,11 +358,15 @@ async fn an_item_without_uris_is_refused_with_a_clear_message() {
 async fn a_locked_vault_an_unknown_item_and_an_ambiguous_item_are_refused() {
     let x = strict();
     let url = format!("{}/bearer", x.srv.a_url);
-    // unknown: the same words as a host the item does not admit (the agent cannot list the vault by trial)
+    // unknown and "the item does not admit this address" have their own codes
     let (unknown, e1) = get(&x, url.clone(), Some("no-such-item"), token_headers()).await;
     let (mismatch, e2) = get(&x, url.clone(), Some("locked"), token_headers()).await;
     assert!(e1 && e2);
-    assert_eq!(unknown, mismatch);
+    assert!(unknown.contains("\"code\":\"item_not_found\""), "{unknown}");
+    assert!(
+        mismatch.contains("\"code\":\"host_not_allowed\""),
+        "{mismatch}"
+    );
     // ambiguous
     x.resolver.set_ambiguous("sample-item");
     let (text, is_err) = get(&x, url.clone(), Some("sample-item"), token_headers()).await;
@@ -710,12 +714,16 @@ async fn spellings_of_the_admitted_host_are_the_same_address_others_are_not() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_item_that_admits_the_address_is_all_a_caller_learns() {
-    // the same words for "no such item" and "the item does not admit this address": the agent can test whether an
-    // item admits a host it names (documented), but cannot list items
+    // "no such item" and "the item does not admit this address" are told apart (the agent can list the items with
+    // `find_items` in any case); neither says anything about a value
     let x = strict();
     let url = format!("{}/bearer", x.srv.b_url);
     x.resolver.set_uris("sample-item", &[x.srv.a_url.as_str()]);
     let (a, _) = get(&x, url.clone(), Some("sample-item"), json!({})).await;
     let (b, _) = get(&x, url, Some("no-such"), json!({})).await;
-    assert_eq!(a, b);
+    assert!(
+        a.contains("host_not_allowed") && b.contains("item_not_found"),
+        "{a} {b}"
+    );
+    require_no_leak("answers", &format!("{a}{b}"));
 }

@@ -1,11 +1,8 @@
 {
   "engine.nothingSent": "nada foi enviado nem executado",
 
-  "engine.secret.unavailable": "segredo indisponível: o item ou o campo não foi encontrado, ou o endereço não é permitido para este item: {nothing}. Verifique a grafia do placeholder e do endereço; se ambos estiverem corretos, não repita a chamada e peça ao usuário que verifique o item e seus endereços no cofre.",
-  "engine.secret.locked": "o cofre está bloqueado: {nothing}. Não repita a chamada; peça ao usuário que desbloqueie o cofre na janela do broker (ela está aberta) e tente novamente depois que ele responder.",
   "engine.secret.lockedHeadless": "o cofre está bloqueado e o broker não consegue mostrar uma janela por conta própria (esta máquina não tem tela ou o broker não está em execução na sessão do usuário): {nothing}. Não repita a chamada; peça ao usuário que abra a janela pelo atalho “Vaultwarden MCP Broker” no menu Iniciar ou que execute um destes comandos em um terminal nesta máquina: `vaultwarden-mcp-broker unlock` (senha do cofre) ou `vaultwarden-mcp-broker watch` (solicitações), e tente novamente depois que ele responder.",
   "engine.secret.notLoggedIn": "sem login no cofre: {nothing}. Não repita a chamada; peça ao usuário que conecte o cofre.",
-  "engine.secret.ambiguous": "o segredo em {place} é ambíguo (vários itens ou campos têm esse nome): {nothing}. Peça ao usuário que renomeie o item ou o campo.",
   "engine.secret.sourceDown": "a fonte de segredos está indisponível (o broker não está em execução ou não responde): {nothing}. Não repita a chamada; peça ao usuário que inicie o broker (vaultwarden-mcp-broker daemon).",
   "engine.secret.badResponse": "a fonte de segredos deu uma resposta inválida: {nothing}. Não repita a chamada em loop; informe o usuário.",
 
@@ -92,7 +89,7 @@
   "engine.wrap.notSent": "vaultwarden-mcp-broker: {message} A chamada não foi enviada.",
   "engine.wrap.contentHidden": "[{kind} oculto pelo broker: pode mostrar um segredo]",
 
-  "engine.mcp.instructions": "Aplique segredos apenas com estas ferramentas: o agente nunca vê o valor. Não peça nem imprima uma senha, um token ou uma chave; escreva o placeholder {{vw:item}} (senha) ou {{vw:item:field}} em uma string de argumento. Campo: username, totp, notes, uri; qualquer outro nome é um campo personalizado ({{vw:item:name}}); o prefixo field: é necessário apenas quando o campo personalizado tem o mesmo nome de um embutido (field:notes). http_request em vez de curl: uma requisição com um token, Basic por meio de basic_auth. exec em vez de Bash/PowerShell quando um comando precisa de um segredo: o placeholder vira uma variável de ambiente (no bash, use aspas duplas). write_file em vez de gravar um arquivo (.env, netrc, JSON) com um segredo. A saída é limpa do valor. O Bash comum executa um placeholder literalmente. Em caso de recusa ou de cofre bloqueado: não repita a chamada, informe o usuário.",
+  "engine.mcp.instructions": "Aplique segredos apenas com estas ferramentas: o agente nunca vê o valor. Nunca peça nem imprima uma senha, um token ou uma chave; escreva {{vw:item}} (senha) ou {{vw:item:field}} em um argumento. Campo: username, totp, notes, uri; qualquer outro nome é um campo personalizado ({{vw:item:name}}); field: só para um campo com o nome de um embutido (field:notes). Dúvida sobre o nome? find_items mostra nomes e ids exatos; {{vw:id:uuid}} indica um item pelo id. http_request em vez de curl (Basic: basic_auth). exec em vez de Bash/PowerShell quando um comando precisa de um segredo: o placeholder vira uma variável de ambiente. write_file em vez de gravar um arquivo (.env, netrc) com um segredo. A saída é limpa do valor. Uma recusa traz um código e uma dica; se o cofre estiver bloqueado ou o usuário tiver negado, não repita a chamada, informe o usuário.",
   "engine.mcp.httpRequest.description": "Uma requisição HTTP com um segredo, em vez de curl. Placeholders {{vw:item[:field]}} são permitidos em url (exceto no host), headers, query, body, json, basic_auth. Basic: basic_auth {username, password}, o broker calcula o base64. A resposta: status, headers (os valores de Set-Cookie ficam ocultos), body, tudo limpo do valor. Um redirecionamento para outro host é enviado sem cabeçalhos de autorização e sem valores substituídos. Campo: username, totp, notes, uri ou o nome de um campo personalizado (field:name, se ele tiver o mesmo nome de um embutido). destination_item: o item cujo URI cita o endereço, para uma requisição sem placeholder próprio (por exemplo, com um token que o servidor entregou antes); nada do item é enviado.",
   "engine.mcp.httpRequest.url": "URL http(s); o valor de um placeholder é codificado como componente de URL",
   "engine.mcp.httpRequest.destinationItem": "um item cujo URI cita o endereço desta requisição, para uma chamada sem placeholder desse item (por exemplo, com um token que o servidor entregou antes); nada do item é substituído. Sem ele, um endereço local ou privado fica fechado",
@@ -105,5 +102,33 @@
   "engine.mcp.exec.timeoutMs": "padrão 60000, máximo 600000; ao expirar, a árvore de processos é encerrada",
   "engine.mcp.exec.maxBytes": "limite de stdout e stderr na resposta, padrão 100000",
   "engine.mcp.writeFile.description": "Grava um arquivo a partir de um modelo com um segredo, em vez de gravá-lo à mão (.env, netrc, JSON). Placeholders {{vw:item[:field]}} são substituídos como estão. Retorna o caminho, o tamanho e o sha256, não o conteúdo. O caminho é absoluto; um arquivo em um repositório git sem .gitignore, em uma pasta de sincronização, na configuração de um agente ou ao lado do broker é rejeitado. Campo: username, totp, notes, uri ou o nome de um campo personalizado (field:name, se ele tiver o mesmo nome de um embutido).",
-  "engine.mcp.writeFile.overwrite": "padrão false: um arquivo existente não é sobrescrito"
+  "engine.mcp.writeFile.overwrite": "padrão false: um arquivo existente não é sobrescrito",
+
+  "engine.lookup.itemNotFound": "nenhum item chamado “{item}” no cofre: {nothing}.",
+  "engine.lookup.itemNotFoundShortId": "nenhum item tem o id “{item}”; parece um id abreviado: {nothing}.",
+  "engine.lookup.idNotFound": "nenhum item tem o id “{item}”: {nothing}.",
+  "engine.lookup.fieldNotFound": "o item “{item}” não tem o campo “{field}”: {nothing}.",
+  "engine.lookup.fieldEmpty": "o campo “{field}” do item “{item}” está vazio: {nothing}.",
+  "engine.lookup.itemAmbiguous": "há {count} itens chamados “{item}”: {nothing}.",
+  "engine.lookup.fieldAmbiguous": "o item “{item}” tem vários campos personalizados chamados “{field}”: {nothing}.",
+  "engine.lookup.hostNotAllowed": "o endereço {host} não é permitido para o item “{item}”: {nothing}.",
+  "engine.lookup.vaultLocked": "o cofre está bloqueado: {nothing}.",
+  "engine.hint.itemNotFoundNear": "Itens mais próximos: {list}. Escreva o nome exato ou a forma com id, como {form}. find_items pesquisa o cofre e mostra ambos.",
+  "engine.hint.itemNotFoundNone": "Nenhum item tem um nome parecido. Chame find_items com uma palavra do nome para pesquisar o cofre; se o item não estiver lá, pergunte ao usuário se ele existe.",
+  "engine.hint.shortIdOne": "Este é o início do id de {list}. Escreva o id completo: {form}.",
+  "engine.hint.shortIdMany": "Itens cujo id começa assim: {list}. Escreva o id completo do item que você quer, como {form}.",
+  "engine.hint.shortIdNone": "Nenhum item tem um id que comece assim. Chame find_items para obter os nomes exatos e os ids completos.",
+  "engine.hint.idUnknown": "O cofre não tem nenhum item com este id (ele pode ter sido excluído ou estar em outro cofre). Chame find_items para ver os itens que você pode usar.",
+  "engine.hint.fieldNotFound": "O item tem estes campos: {fields}. Escreva {{vw:item:field}} com um deles; um campo personalizado com o nome de um campo embutido exige o prefixo field:.",
+  "engine.hint.fieldNotFoundNone": "O item não tem nenhum campo com valor. Peça ao usuário que o preencha no cofre.",
+  "engine.hint.fieldEmpty": "O campo existe, mas não tem valor: peça ao usuário que o preencha no cofre.",
+  "engine.hint.fieldEmptyOthers": "O campo existe, mas não tem valor: peça ao usuário que o preencha no cofre ou use um campo que tenha valor: {fields}.",
+  "engine.hint.itemAmbiguous": "Candidatos: {list}. Escreva a forma com id do item que você quer, como {form}, ou peça ao usuário que renomeie os itens.",
+  "engine.hint.fieldAmbiguous": "Peça ao usuário que renomeie um destes campos no cofre.",
+  "engine.hint.hostNotAllowed": "O item permite apenas estes endereços: {hosts}. Envie a requisição a um deles; se este endereço for o correto, peça ao usuário que o adicione ao item no cofre. Não repita a chamada com este endereço.",
+  "engine.hint.hostNotAllowedNoUri": "O item não tem nenhum URI http(s) que possa corresponder a este endereço. Peça ao usuário que adicione {host} ao item no cofre.",
+  "engine.hint.vaultLocked": "Não repita a chamada; peça ao usuário que desbloqueie o cofre na janela do broker (ela está aberta) e tente novamente depois que ele responder.",
+  "engine.mcp.findItems.description": "Encontra itens no cofre por uma palavra do nome, da pasta, do endereço ou do nome de um campo. Retorna nomes exatos, ids, nomes de campos, endereços e os placeholders para copiar ({{vw:name}}, {{vw:id:uuid}}). Nunca retorna um valor. Use antes de escrever um placeholder de que você não tem certeza.",
+  "engine.mcp.findItems.query": "Palavras a procurar; vazio lista os itens.",
+  "engine.mcp.findItems.limit": "Quantos itens retornar (padrão 20, no máximo 100)."
 }

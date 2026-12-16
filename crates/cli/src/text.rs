@@ -488,6 +488,73 @@ pub fn answers_line(p: &Value, st: Style, width: usize) -> String {
     out
 }
 
+/// A canonical UUID (8-4-4-4-12 hexadecimal digits).
+fn is_uuid(s: &str) -> bool {
+    s.len() == 36
+        && s.bytes().enumerate().all(|(i, c)| match i {
+            8 | 13 | 18 | 23 => c == b'-',
+            _ => c.is_ascii_hexdigit(),
+        })
+}
+
+/// The item and the field of the `ref` of a journal entry (`item:field`, or `id:<uuid>:field` for the id form).
+#[must_use]
+pub fn split_ref(r: &str) -> (&str, &str) {
+    let cut =
+        if r.len() >= 39 && r.starts_with("id:") && r.is_char_boundary(39) && is_uuid(&r[3..39]) {
+            r[39..].find(':').map(|i| i + 39)
+        } else {
+            r.find(':')
+        };
+    match cut {
+        Some(i) => (&r[..i], &r[i + 1..]),
+        None => (r, ""),
+    }
+}
+
+/// A refused call in words: what was not found, and the names the broker gave the agent to try instead. `None`
+/// for an entry that has no code (the line then shows the raw error).
+fn refusal_text(e: &Value) -> Option<String> {
+    let code = s_of(e, "code");
+    let (item, field) = split_ref(s_of(e, "ref"));
+    // the entry that an engine writes where it refused an address has no item: the one next to it has
+    if item.is_empty() && code != "vault_locked" {
+        return None;
+    }
+    let options = e
+        .get("options")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
+        .unwrap_or_default();
+    let key = match (code, options.is_empty()) {
+        ("item_not_found", true) => "cli.log.refused.itemNotFound",
+        ("item_not_found", false) => "cli.log.refused.itemNotFoundNear",
+        ("field_not_found", false) => "cli.log.refused.fieldNotFound",
+        ("field_not_found", true) => "cli.log.refused.fieldNotFoundBare",
+        ("field_empty", _) => "cli.log.refused.fieldEmpty",
+        ("item_ambiguous", _) => "cli.log.refused.itemAmbiguous",
+        ("field_ambiguous", _) => "cli.log.refused.fieldAmbiguous",
+        ("host_not_allowed", false) => "cli.log.refused.hostNotAllowed",
+        ("host_not_allowed", true) => "cli.log.refused.hostNotAllowedBare",
+        ("vault_locked", _) => "cli.log.refused.vaultLocked",
+        _ => return None,
+    };
+    Some(i18n::translate(
+        i18n::language(),
+        key,
+        &[
+            ("item", item.to_string()),
+            ("field", field.to_string()),
+            ("options", options),
+        ],
+    ))
+}
+
 /// One line of the journal for a person.
 #[must_use]
 pub fn event_line(e: &Value) -> String {
@@ -517,6 +584,7 @@ pub fn event_line(e: &Value) -> String {
             count = e.get("command_len").and_then(Value::as_u64).unwrap_or(0)
         ),
         "write_file" => i18n::t!("cli.log.file", path = s_of(e, "at")),
+        "find_items" => i18n::t!("cli.log.findItems", query = s_of(e, "query")),
         "approval" => i18n::t!(
             "cli.log.approval",
             decision = decision,
@@ -560,7 +628,9 @@ pub fn event_line(e: &Value) -> String {
         line.push_str(&format!("  {status}"));
     }
     let err = s_of(e, "error");
-    if !err.is_empty() {
+    if let Some(why) = refusal_text(e) {
+        line.push_str(&format!("  ({why})"));
+    } else if !err.is_empty() {
         line.push_str(&format!("  ({err})"));
     }
     line
@@ -595,6 +665,60 @@ mod tests {
         let used = serde_json::json!({"t": "2026-12-19T18:10:00Z", "tool": "http_request", "client": "agent",
             "placeholders": ["Metabase (prod):password"], "destination_item": "Other", "status": "ok"});
         assert!(!event_line(&used).contains("Other"));
+    }
+
+    #[test]
+    fn a_refused_lookup_is_told_in_words() {
+        let e = serde_json::json!({"t": "2026-12-19T18:10:00Z", "tool": "exec", "client": "agent",
+            "status": "error", "error": "secret item_not_found", "code": "item_not_found",
+            "ref": "ivolynkin sudo (Hetzner\u{2026}:password", "options": ["ivolynkin sudo (Hetzner/corp servers)"],
+            "hint": "Closest items: ..."});
+        let l = event_line(&e);
+        assert!(
+            l.contains("item not found: \u{201C}ivolynkin sudo (Hetzner\u{2026}\u{201D}; closest: ivolynkin sudo (Hetzner/corp servers)"),
+            "{l}"
+        );
+        assert!(!l.contains("secret item_not_found"), "{l}");
+        let f = serde_json::json!({"t": "2026-12-19T18:10:00Z", "tool": "exec", "client": "agent",
+            "code": "field_not_found", "ref": "Git:tokn", "options": ["username", "password"]});
+        assert!(
+            event_line(&f).contains(
+                "no field \u{201C}tokn\u{201D} in \u{201C}Git\u{201D}; it has: username, password"
+            ),
+            "{}",
+            event_line(&f)
+        );
+        let h = serde_json::json!({"t": "2026-12-19T18:10:00Z", "tool": "http_request", "client": "agent",
+            "code": "host_not_allowed", "ref": "Git", "options": ["https://git.example.test"]});
+        assert!(
+            event_line(&h).contains(
+                "address not allowed for \u{201C}Git\u{201D}; it allows: https://git.example.test"
+            ),
+            "{}",
+            event_line(&h)
+        );
+        // an entry without a code keeps the raw error; the search shows its query, not its results
+        let old = serde_json::json!({"t": "2026-12-19T18:10:00Z", "tool": "exec", "error": "secret not_found"});
+        assert!(event_line(&old).contains("(secret not_found)"));
+        let q = serde_json::json!({"t": "2026-12-19T18:10:00Z", "tool": "find_items", "query": "tracker", "status": "ok", "note": "3 of 3"});
+        assert!(
+            event_line(&q).contains("search for items: \u{201C}tracker\u{201D}"),
+            "{}",
+            event_line(&q)
+        );
+    }
+
+    #[test]
+    fn the_ref_of_an_entry_splits_into_item_and_field() {
+        let id = "1f6b009f-aaaa-4bbb-8ccc-000000000001";
+        assert_eq!(split_ref("Git:token"), ("Git", "token"));
+        assert_eq!(split_ref("Git"), ("Git", ""));
+        assert_eq!(split_ref("Git:field:API key"), ("Git", "field:API key"));
+        assert_eq!(
+            split_ref(&format!("id:{id}:totp")),
+            (format!("id:{id}").as_str(), "totp")
+        );
+        assert_eq!(split_ref("id:token"), ("id", "token"));
     }
 
     #[test]

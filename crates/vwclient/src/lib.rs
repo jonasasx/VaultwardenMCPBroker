@@ -54,4 +54,4 @@ pub use secret::Secret;
 pub use session::SyncStats;
 pub use state::SESSION_VERSION;
 pub use totp::totp;
-pub use vault::{ItemRef, ItemType};
+pub use vault::{ItemInfo, ItemRef, ItemType};

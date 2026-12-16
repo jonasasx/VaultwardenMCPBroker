@@ -125,11 +125,13 @@ async fn verified_client_gets_the_value_and_a_foreign_process_does_not() {
     let c2 = e2.client();
     let r = resolve(&c2, params("a", "test-item", "password", 1, "exec", "")).await;
     assert!(
-        matches!(&r, Err(CallError::Daemon(code)) if code == "forbidden"),
+        matches!(&r, Err(CallError::Daemon(code) | CallError::Detail { code, .. }) if code == "forbidden"),
         "{:?}",
         r.err()
     );
-    assert!(matches!(c2.status().await, Err(CallError::Daemon(code)) if code == "forbidden"));
+    assert!(
+        matches!(c2.status().await, Err(CallError::Daemon(code) | CallError::Detail { code, .. }) if code == "forbidden")
+    );
     let (_, a, _) = w2.req("GET", "/api/audit", None).await;
     assert!(a["events"].to_string().contains("peer image mismatch"));
     drop(e);
@@ -152,7 +154,9 @@ async fn nothing_leaves_without_the_pair_decision() {
     assert!(!t.is_finished(), "the value must wait for the user");
     decide(&w, p[0]["id"].as_str().unwrap(), "deny").await;
     let r = t.await.unwrap();
-    assert!(matches!(&r, Err(CallError::Daemon(c)) if c == "denied"));
+    assert!(
+        matches!(&r, Err(CallError::Daemon(c) | CallError::Detail { code: c, .. }) if c == "denied")
+    );
     assert_eq!(e.app().approvals.count(), 0);
 
     // a value never travels in an error or in the audit
@@ -177,7 +181,7 @@ async fn approval_times_out_as_a_refusal() {
     let t0 = Instant::now();
     let r = resolve(&c, params("a", "with-item-key", "password", 1, "exec", "")).await;
     assert!(
-        matches!(&r, Err(CallError::Daemon(code)) if code == "approval_timeout"),
+        matches!(&r, Err(CallError::Daemon(code) | CallError::Detail { code, .. }) if code == "approval_timeout"),
         "{:?}",
         r.err()
     );
@@ -348,7 +352,7 @@ async fn host_binding_comes_from_the_record_uris() {
     )
     .await;
     assert!(
-        matches!(&r, Err(CallError::Daemon(code)) if code == "host_denied"),
+        matches!(&r, Err(CallError::Daemon(code) | CallError::Detail { code, .. }) if code == "host_denied"),
         "{:?}",
         r.err()
     );
@@ -366,7 +370,9 @@ async fn host_binding_comes_from_the_record_uris() {
         ),
     )
     .await;
-    assert!(matches!(&r, Err(CallError::Daemon(code)) if code == "host_denied"));
+    assert!(
+        matches!(&r, Err(CallError::Daemon(code) | CallError::Detail { code, .. }) if code == "host_denied")
+    );
     // with the binding off the foreign host goes through the approval
     w.req("PUT", "/api/settings", Some(json!({"bind_host": false})))
         .await;
@@ -425,7 +431,7 @@ async fn not_found_and_ambiguous_names_are_reported_as_such() {
     ] {
         let r = resolve(&c, params("a", item, field, 1, "exec", "")).await;
         assert!(
-            matches!(&r, Err(CallError::Daemon(code)) if code == want),
+            matches!(&r, Err(CallError::Daemon(code) | CallError::Detail { code, .. }) if code == want),
             "{item}/{field}: {:?}",
             r.err()
         );
@@ -449,7 +455,7 @@ async fn locked_vault_opens_the_window_at_most_once_a_minute() {
     let c = e.client();
     let r = resolve(&c, params("a", "test-item", "password", 1, "exec", "")).await;
     assert!(
-        matches!(&r, Err(CallError::Daemon(code)) if code == "locked"),
+        matches!(&r, Err(CallError::Daemon(code) | CallError::Detail { code, .. }) if code == "locked"),
         "{:?}",
         r.err()
     );

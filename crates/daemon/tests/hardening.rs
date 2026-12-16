@@ -107,7 +107,7 @@ async fn window_access_open_window_is_refused_when_an_agent_is_a_parent() {
     let c = e.client();
     let r = c.open_window("status").await;
     assert!(
-        matches!(&r, Err(CallError::Daemon(code)) if code == "window_forbidden"),
+        matches!(&r, Err(CallError::Daemon(code) | CallError::Detail { code, .. }) if code == "window_forbidden"),
         "{r:?}"
     );
     #[cfg(windows)]
@@ -130,7 +130,7 @@ async fn window_access_open_window_is_refused_when_an_agent_is_a_parent() {
     // the development method that returns an address is bound by the same rule
     let r = c.login_url("status").await;
     assert!(
-        matches!(&r, Err(CallError::Daemon(code)) if code == "window_forbidden"),
+        matches!(&r, Err(CallError::Daemon(code) | CallError::Detail { code, .. }) if code == "window_forbidden"),
         "{r:?}"
     );
     // the refusal is journalled with the agent, and no token is in the journal
@@ -802,7 +802,7 @@ async fn host_binding_the_gate_compares_scheme_and_port_with_the_record_uris() {
         .await;
         match (ok, &r) {
             (true, Ok(r)) => assert_eq!(r.note, "uri_match", "{scheme}://{host}"),
-            (false, Err(CallError::Daemon(code))) => {
+            (false, Err(CallError::Daemon(code) | CallError::Detail { code, .. })) => {
                 assert_eq!(code, "host_denied", "{scheme}://{host}")
             }
             _ => panic!("{scheme}://{host}: {:?}", r.err()),

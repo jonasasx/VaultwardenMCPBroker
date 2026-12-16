@@ -1,11 +1,8 @@
 {
   "engine.nothingSent": "nothing was sent or run",
 
-  "engine.secret.unavailable": "secret unavailable: the item or field was not found, or the address is not allowed for this item: {nothing}. Check the spelling of the placeholder and the address; if both are right, do not repeat the call and ask the user to check the item and its addresses in the vault.",
-  "engine.secret.locked": "the vault is locked: {nothing}. Do not repeat the call; ask the user to unlock the vault in the broker window (it is open) and retry after they answer.",
   "engine.secret.lockedHeadless": "the vault is locked, and the broker cannot show a window itself (this machine has no display, or the broker does not run in the user's session): {nothing}. Do not repeat the call; ask the user to open the window with the \"Vaultwarden MCP Broker\" shortcut in the Start menu, or to run one of these commands in a terminal on this machine: `vaultwarden-mcp-broker unlock` (vault password) or `vaultwarden-mcp-broker watch` (requests), and retry after they answer.",
   "engine.secret.notLoggedIn": "not signed in to the vault: {nothing}. Do not repeat the call; ask the user to connect the vault.",
-  "engine.secret.ambiguous": "the secret in {place} is ambiguous (several items or fields have that name): {nothing}. Ask the user to rename the item or the field.",
   "engine.secret.sourceDown": "the secret source is unavailable (the broker is not running or does not answer): {nothing}. Do not repeat the call; ask the user to start the broker (vaultwarden-mcp-broker daemon).",
   "engine.secret.badResponse": "the secret source gave an invalid answer: {nothing}. Do not repeat the call in a loop; tell the user.",
 
@@ -92,7 +89,7 @@
   "engine.wrap.notSent": "vaultwarden-mcp-broker: {message} The call was not sent.",
   "engine.wrap.contentHidden": "[{kind} hidden by the broker: it may show a secret]",
 
-  "engine.mcp.instructions": "Use secrets only through these tools: the agent never sees a value. Never ask for or print a password, token or key; write the placeholder {{vw:item}} (password) or {{vw:item:field}} in an argument. Field: username, totp, notes, uri; any other name is a custom field ({{vw:item:name}}); field: is needed only for a custom field named like a built-in one (field:notes). http_request instead of curl: requests with a token (Basic: basic_auth). exec instead of Bash/PowerShell when a command needs a secret: the placeholder becomes an environment variable (in bash, double quotes). write_file instead of writing a file (.env, netrc, JSON) with a secret. Output is scrubbed of the value. Plain Bash runs a placeholder literally. On a refusal or a locked vault do not repeat the call, tell the user.",
+  "engine.mcp.instructions": "Use secrets only through these tools: the agent never sees a value. Never ask for or print a password, token or key; write {{vw:item}} (password) or {{vw:item:field}} in an argument. Field: username, totp, notes, uri; any other name is a custom field ({{vw:item:name}}); field: only for one named like a built-in (field:notes). Unsure of the name? find_items gives exact names and ids; {{vw:id:uuid}} names an item by id. http_request instead of curl (Basic: basic_auth). exec instead of Bash/PowerShell when a command needs a secret: the placeholder becomes an environment variable. write_file instead of writing a file (.env, netrc) with a secret. Output is scrubbed of the value. A refusal has a code and a hint; if the vault is locked or the user said no, do not repeat the call, tell the user.",
   "engine.mcp.httpRequest.description": "An HTTP request with a secret, instead of curl. Placeholders {{vw:item[:field]}} are allowed in url (except the host), headers, query, body, json, basic_auth. Basic: basic_auth {username, password}, the broker computes the base64. The answer: status, headers (Set-Cookie values are hidden), body, all scrubbed of the value. A redirect to another host is sent without authorization headers and substituted values. Field: username, totp, notes, uri or the name of a custom field (field:name, if it is named like a built-in one). destination_item: the item whose URI names the address, for a request with no placeholder of its own (for example with a token the server gave earlier); nothing of the item is sent.",
   "engine.mcp.httpRequest.url": "http(s) URL; the value of a placeholder is encoded as a URL component",
   "engine.mcp.httpRequest.destinationItem": "an item whose URI names the address of this request, for a call without a placeholder of that item (for example with a token the server gave earlier); nothing of the item is substituted. Without it a local or private address is closed",
@@ -105,5 +102,33 @@
   "engine.mcp.exec.timeoutMs": "default 60000, maximum 600000; on expiry the process tree is killed",
   "engine.mcp.exec.maxBytes": "limit of stdout and stderr in the response, default 100000",
   "engine.mcp.writeFile.description": "Writes a file from a template with a secret, instead of writing it by hand (.env, netrc, JSON). Placeholders {{vw:item[:field]}} are substituted as is. Returns the path, the size and the sha256, not the content. The path is absolute; a file in a git repository without .gitignore, in a sync folder, in an agent configuration or next to the broker is rejected. Field: username, totp, notes, uri or the name of a custom field (field:name, if it is named like a built-in one).",
-  "engine.mcp.writeFile.overwrite": "default false: an existing file is not overwritten"
+  "engine.mcp.writeFile.overwrite": "default false: an existing file is not overwritten",
+
+  "engine.lookup.itemNotFound": "no item named “{item}” in the vault: {nothing}.",
+  "engine.lookup.itemNotFoundShortId": "no item has the id “{item}”; it looks like a shortened id: {nothing}.",
+  "engine.lookup.idNotFound": "no item has the id “{item}”: {nothing}.",
+  "engine.lookup.fieldNotFound": "the item “{item}” has no field “{field}”: {nothing}.",
+  "engine.lookup.fieldEmpty": "the field “{field}” of the item “{item}” is empty: {nothing}.",
+  "engine.lookup.itemAmbiguous": "{count} items are named “{item}”: {nothing}.",
+  "engine.lookup.fieldAmbiguous": "the item “{item}” has several custom fields named “{field}”: {nothing}.",
+  "engine.lookup.hostNotAllowed": "the address {host} is not allowed for the item “{item}”: {nothing}.",
+  "engine.lookup.vaultLocked": "the vault is locked: {nothing}.",
+  "engine.hint.itemNotFoundNear": "Closest items: {list}. Write the exact name, or the id form such as {form}. find_items searches the vault and gives both.",
+  "engine.hint.itemNotFoundNone": "No item has a similar name. Call find_items with a word of the name to search the vault; if the item is not there, ask the user whether it exists.",
+  "engine.hint.shortIdOne": "That is the start of the id of {list}. Write the full id: {form}.",
+  "engine.hint.shortIdMany": "Items whose id starts that way: {list}. Write the full id of the one you mean, such as {form}.",
+  "engine.hint.shortIdNone": "No item has an id that starts that way. Call find_items to get the exact names and full ids.",
+  "engine.hint.idUnknown": "The vault has no item with this id (it may be deleted or in another vault). Call find_items to see the items you can use.",
+  "engine.hint.fieldNotFound": "The item has these fields: {fields}. Write {{vw:item:field}} with one of them; a custom field named like a built-in one needs the prefix field:.",
+  "engine.hint.fieldNotFoundNone": "The item has no field with a value. Ask the user to fill it in the vault.",
+  "engine.hint.fieldEmpty": "The field exists but holds no value: ask the user to fill it in the vault.",
+  "engine.hint.fieldEmptyOthers": "The field exists but holds no value: ask the user to fill it in the vault, or use a field that has one: {fields}.",
+  "engine.hint.itemAmbiguous": "Candidates: {list}. Write the id form of the one you mean, such as {form}, or ask the user to rename the items.",
+  "engine.hint.fieldAmbiguous": "Ask the user to rename one of these fields in the vault.",
+  "engine.hint.hostNotAllowed": "The item allows only these addresses: {hosts}. Send the request to one of them; if this address is the right one, ask the user to add it to the item in the vault. Do not repeat the call with this address.",
+  "engine.hint.hostNotAllowedNoUri": "The item has no http(s) URI that could match this address. Ask the user to add {host} to the item in the vault.",
+  "engine.hint.vaultLocked": "Do not repeat the call; ask the user to unlock the vault in the broker window (it is open) and retry after they answer.",
+  "engine.mcp.findItems.description": "Finds items in the vault by a word of the name, folder, address or field name. Returns exact names, ids, field names, addresses and the placeholders to copy ({{vw:name}}, {{vw:id:uuid}}). Never returns a value. Use it before writing a placeholder you are not sure about.",
+  "engine.mcp.findItems.query": "Words to look for; empty lists the items.",
+  "engine.mcp.findItems.limit": "How many items to return (default 20, at most 100)."
 }

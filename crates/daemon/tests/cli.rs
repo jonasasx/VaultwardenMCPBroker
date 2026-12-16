@@ -933,7 +933,7 @@ async fn the_agent_sees_the_words_for_the_machine_without_a_screen() {
         .await
         .err()
         .unwrap();
-    assert_eq!(err.0, ErrorKind::LockedHeadless);
+    assert_eq!(err.kind, ErrorKind::LockedHeadless);
     let (msg, _) = engine::agent_message(&engine::ToolErr::Placeholder {
         kind: ErrorKind::LockedHeadless,
         where_: "args.x".into(),
@@ -941,6 +941,7 @@ async fn the_agent_sees_the_words_for_the_machine_without_a_screen() {
             item: "a".into(),
             field: "password".into(),
         },
+        detail: None,
     });
     assert!(
         msg.contains("vaultwarden-mcp-broker unlock")
@@ -954,6 +955,7 @@ async fn the_agent_sees_the_words_for_the_machine_without_a_screen() {
             item: "a".into(),
             field: "password".into(),
         },
+        detail: None,
     });
     assert!(
         msg.contains("vaultwarden-mcp-broker watch")

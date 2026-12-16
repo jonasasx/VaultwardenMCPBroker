@@ -17,13 +17,13 @@ struct Spy {
 #[async_trait]
 impl Resolver for Spy {
     async fn resolve(&self, _r: &Ref) -> Result<Secret, SecretError> {
-        Err(SecretError(ErrorKind::Unavailable))
+        Err(SecretError::new(ErrorKind::Unavailable))
     }
 
     async fn resolve_in(&self, r: &Ref, ctx: &CallContext) -> Result<Secret, SecretError> {
         self.seen.lock().unwrap().push((r.to_string(), ctx.clone()));
         match self.fail {
-            Some(k) => Err(SecretError(k)),
+            Some(k) => Err(SecretError::new(k)),
             None => Ok(Secret::new(b"ctx-secret-value".to_vec())),
         }
     }
@@ -83,11 +83,7 @@ async fn refusal_kinds_become_denied_messages() {
             "did not allow the use of the secret",
             "denied",
         ),
-        (
-            ErrorKind::HostDenied,
-            "the address is not allowed for this item",
-            "denied",
-        ),
+        (ErrorKind::HostDenied, "host_not_allowed", "denied"),
         (
             ErrorKind::ApprovalTimeout,
             "the user did not answer the request",

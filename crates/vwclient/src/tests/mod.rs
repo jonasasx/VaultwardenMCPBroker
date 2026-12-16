@@ -5,6 +5,7 @@ mod bench;
 mod crypto;
 mod flow;
 use crate::testkit as kit;
+mod lookup;
 mod real;
 mod tls;
 mod vectors;

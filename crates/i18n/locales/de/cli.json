@@ -267,5 +267,17 @@
   "cli.unlock.needTerminal": "Es gibt kein Terminal, in dem sich das Passwort eingeben lässt. Übergeben Sie es mit --password-stdin über die Standardeingabe (fügen Sie --server und --email hinzu, wenn sie nicht gespeichert sind, und --code für eine Authenticator-App): vaultwarden-mcp-broker unlock --server URL --email E --password-stdin < Datei",
   "cli.watch.needTerminal": "`watch` ist interaktiv und braucht ein Terminal. Ohne Terminal listen Sie die Anfragen mit `vaultwarden-mcp-broker approvals` auf und antworten mit `vaultwarden-mcp-broker approve <Nummer> once|always|deny`.",
   "cli.settings.desc.user_verification": "off (Standard) oder ask (das Betriebssystem fragt Sie am Bildschirm, bevor die Anmeldung weggeschickt, ein Schutz abgeschwächt oder ein Agent zugelassen wird)",
-  "cli.unlock.emailCodeSent": "Ein Code wurde an die E-Mail-Adresse des Kontos gesendet. Führen Sie den Befehl innerhalb von zwei Minuten erneut mit --code <Code> aus (das Passwort kommt wieder über die Standardeingabe)."
+  "cli.unlock.emailCodeSent": "Ein Code wurde an die E-Mail-Adresse des Kontos gesendet. Führen Sie den Befehl innerhalb von zwei Minuten erneut mit --code <Code> aus (das Passwort kommt wieder über die Standardeingabe).",
+
+  "cli.log.findItems": "Suche nach Einträgen: „{query}“",
+  "cli.log.refused.itemNotFound": "Eintrag nicht gefunden: „{item}“",
+  "cli.log.refused.itemNotFoundNear": "Eintrag nicht gefunden: „{item}“; ähnlichste: {options}",
+  "cli.log.refused.fieldNotFound": "kein Feld „{field}“ in „{item}“; vorhanden: {options}",
+  "cli.log.refused.fieldNotFoundBare": "kein Feld „{field}“ in „{item}“",
+  "cli.log.refused.fieldEmpty": "das Feld „{field}“ von „{item}“ ist leer",
+  "cli.log.refused.itemAmbiguous": "mehrere Einträge heißen „{item}“: {options}",
+  "cli.log.refused.fieldAmbiguous": "mehrere Felder „{field}“ in „{item}“",
+  "cli.log.refused.hostNotAllowed": "Adresse für „{item}“ nicht erlaubt; erlaubt sind: {options}",
+  "cli.log.refused.hostNotAllowedBare": "Adresse für „{item}“ nicht erlaubt",
+  "cli.log.refused.vaultLocked": "der Tresor ist gesperrt"
 }

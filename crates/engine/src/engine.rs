@@ -11,13 +11,16 @@ use zeroize::Zeroizing;
 
 use crate::encode::{is_unreserved_component, pct_encode};
 use crate::json::{Json, map_strings, visit_strings};
-use crate::netguard::{uri_binding_matches, uri_binding_mismatch, uri_hosts, uri_names_endpoint};
+use crate::netguard::{
+    uri_binding_matches, uri_binding_mismatch, uri_hosts, uri_names_endpoint, uri_origins,
+};
 use crate::placeholder::{has_placeholder, parse_placeholders};
 use crate::scrub::Scrubber;
 use crate::types::{
     ACTION_HTTP, ACTION_MCP, ApprovalRequest, Approver, Auditor, CallContext, CallDetails,
-    DEFAULT_APPROVAL_TIMEOUT, Decision, DecisionStore, ErrorKind, Event, NopAuditor, Ref, Resolver,
-    Secret, Settings, SettingsSource, StaticSettings, now_string,
+    Candidate, DEFAULT_APPROVAL_TIMEOUT, Decision, DecisionStore, ErrorKind, Event, LookupDetail,
+    NopAuditor, Ref, Resolver, Secret, SecretError, Settings, SettingsSource, StaticSettings,
+    now_string,
 };
 
 /// Dependencies and options of an [`Engine`].
@@ -169,10 +172,16 @@ impl Engine {
             &mut ev.note,
             &mut ev.host,
             &mut ev.at,
+            &mut ev.reference,
+            &mut ev.hint,
+            &mut ev.query,
         ] {
             if !f.is_empty() {
                 *f = self.scrub.scrub_string(f);
             }
+        }
+        for o in &mut ev.options {
+            *o = self.scrub.scrub_string(o);
         }
         self.auditor.audit(ev);
     }
@@ -206,7 +215,8 @@ impl Engine {
     /// Runs a tool and returns the text for the agent and the error flag. Tool arguments are a JSON object.
     pub async fn call_tool(&self, name: &str, args: &[u8]) -> (String, bool) {
         let r = self.dispatch(name, args).await;
-        self.finish(name, r)
+        let reply = self.finish(name, r);
+        (reply.text, reply.is_error)
     }
 
     /// Like [`Engine::call_tool`], but ends early with a "call canceled" text when `cancel` fires. Dropping the work
@@ -217,6 +227,18 @@ impl Engine {
         args: &[u8],
         cancel: &CancellationToken,
     ) -> (String, bool) {
+        let reply = self.call_tool_reply(name, args, cancel).await;
+        (reply.text, reply.is_error)
+    }
+
+    /// [`Engine::call_tool_cancel`] with the structured form of an error too (the MCP server puts it into
+    /// `structuredContent`).
+    pub async fn call_tool_reply(
+        &self,
+        name: &str,
+        args: &[u8],
+        cancel: &CancellationToken,
+    ) -> ToolReply {
         let r = tokio::select! {
             r = self.dispatch(name, args) => r,
             () = cancel.cancelled() => Err(ToolErr::Canceled),
@@ -229,31 +251,77 @@ impl Engine {
             "http_request" => self.http_request(args).await,
             "exec" => self.exec_tool(args).await,
             "write_file" => self.write_file(args).await,
+            "find_items" => self.find_items(args).await,
             _ => Err(ToolErr::Unknown),
         }
     }
 
-    fn finish(&self, name: &str, r: Result<String, ToolErr>) -> (String, bool) {
+    fn finish(&self, name: &str, r: Result<String, ToolErr>) -> ToolReply {
         match r {
-            Ok(text) => (text, false),
-            Err(ToolErr::Unknown) => (i18n::t!("engine.err.unknownTool"), true),
+            Ok(text) => ToolReply {
+                text,
+                is_error: false,
+                structured: None,
+            },
+            Err(ToolErr::Unknown) => ToolReply {
+                text: i18n::t!("engine.err.unknownTool"),
+                is_error: true,
+                structured: None,
+            },
             Err(err) => {
-                let (msg, mut ev) = agent_message(&err);
+                let a = agent_error(&err);
+                let mut ev = a.event.clone();
                 ev.tool = name.to_string();
                 if ev.status.is_empty() {
                     ev.status = "error".into();
                 }
                 self.audit(ev);
-                (self.scrub.scrub_string(&msg), true)
+                if a.code.is_empty() {
+                    return ToolReply {
+                        text: self.scrub.scrub_string(&a.message),
+                        is_error: true,
+                        structured: None,
+                    };
+                }
+                // a failure that has a code is answered as a structure; the strings in it are scrubbed like
+                // any other text for the agent
+                let mut v = a.to_json();
+                scrub_value(&self.scrub, &mut v);
+                ToolReply {
+                    text: v.to_string(),
+                    is_error: true,
+                    structured: Some(v),
+                }
             }
         }
     }
 }
 
+/// Scrubs every string value of a JSON tree (the keys stay: a short value must not rewrite a key).
+fn scrub_value(scrub: &Scrubber, v: &mut serde_json::Value) {
+    match v {
+        serde_json::Value::String(s) => *s = scrub.scrub_string(s),
+        serde_json::Value::Array(a) => a.iter_mut().for_each(|x| scrub_value(scrub, x)),
+        serde_json::Value::Object(o) => o.values_mut().for_each(|x| scrub_value(scrub, x)),
+        _ => {}
+    }
+}
+
+/// The answer of a tool call.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ToolReply {
+    /// The text for the agent.
+    pub text: String,
+    /// The call failed.
+    pub is_error: bool,
+    /// The failure as a structure (`{"error": {"code", "message", "hint", ...}}`), when it has a code.
+    pub structured: Option<serde_json::Value>,
+}
+
 // ---------- errors ----------
 
-/// A failed tool call. The text for the agent is built by [`agent_message`] from the class and the place in the
-/// arguments, never from a record name or a value.
+/// A failed tool call. The text for the agent is built by [`agent_error`] from the class, the place in the
+/// arguments and, for a lookup failure, the names the source gave: never a value.
 #[derive(Debug)]
 pub enum ToolErr {
     /// A placeholder could not be resolved.
@@ -262,10 +330,23 @@ pub enum ToolErr {
         kind: ErrorKind,
         /// Place in the arguments (`headers.Authorization`).
         where_: String,
-        /// The reference as the agent wrote it (audit only).
+        /// The reference as the agent wrote it.
         reference: Ref,
+        /// What the source knows that helps the agent (names, ids, field names, addresses).
+        detail: Option<Box<LookupDetail>>,
     },
-    /// Policy or the user refused: `host`, `user` or `unavailable`.
+    /// The address of the call is not one of the item's URIs.
+    HostNotAllowed {
+        /// The item as the agent wrote it.
+        item: String,
+        /// The address that was refused, `scheme://host[:port]`.
+        host: String,
+        /// The origins of the item's URIs (empty: the item has none).
+        hosts: Vec<String>,
+        /// The item as the vault names it, when the source said.
+        found: Option<Box<Candidate>>,
+    },
+    /// Policy or the user refused: `user`, `unavailable`, `headless` or `no_answer`.
     Denied(&'static str),
     /// A ready message for the agent.
     Msg {
@@ -280,6 +361,40 @@ pub enum ToolErr {
     Unknown,
 }
 
+impl ToolErr {
+    /// For a refusal by policy or by the user: the reason that the audit record of the call names (`host`,
+    /// `user`, ...).
+    #[must_use]
+    pub fn denied_reason(&self) -> Option<&'static str> {
+        match self {
+            ToolErr::Denied(r) => Some(r),
+            ToolErr::HostNotAllowed { .. } => Some("host"),
+            _ => None,
+        }
+    }
+
+    /// The stable code of the failure, as the agent gets it; empty for a failure that has none.
+    #[must_use]
+    pub fn code(&self) -> &'static str {
+        match self {
+            ToolErr::Placeholder { kind, .. } => match kind {
+                ErrorKind::Denied => "denied",
+                ErrorKind::ApprovalTimeout => "approval_timeout",
+                other => other.as_str(),
+            },
+            ToolErr::HostNotAllowed { .. } => ErrorKind::HostDenied.as_str(),
+            ToolErr::Denied(reason) => match *reason {
+                "host" => ErrorKind::HostDenied.as_str(),
+                "unavailable" => "approval_unavailable",
+                "headless" => ErrorKind::ApprovalHeadless.as_str(),
+                "no_answer" => ErrorKind::ApprovalTimeout.as_str(),
+                _ => "denied",
+            },
+            ToolErr::Msg { .. } | ToolErr::Canceled | ToolErr::Unknown => "",
+        }
+    }
+}
+
 /// An agent-facing failure with a translated text. The audit record gets the English text, so the audit trail does
 /// not depend on the language of the broker.
 macro_rules! fail {
@@ -292,109 +407,473 @@ macro_rules! fail {
 }
 pub(crate) use fail;
 
-/// One text for "no such record or field" and "the address is not allowed for this record": the agent must not
-/// be able to tell the two apart and so list the records of the vault and their addresses by trial.
-fn unavailable_text() -> String {
-    i18n::t!(
-        "engine.secret.unavailable",
-        nothing = i18n::t!("engine.nothingSent")
+/// What the agent is told about a failure: a stable code, what happened, and what to do about it.
+#[derive(Debug)]
+pub struct AgentError {
+    /// Stable code (`item_not_found`, `field_not_found`, `item_ambiguous`, `host_not_allowed`, `vault_locked`,
+    /// ...); empty for a failure that has none.
+    pub code: &'static str,
+    /// What happened, in the language of the broker.
+    pub message: String,
+    /// What to do about it (names, ids, the form to write), in the language of the broker; may be empty.
+    pub hint: String,
+    /// Where in the arguments the placeholder is (`headers.Authorization`).
+    pub at: String,
+    /// The reference as the agent wrote it.
+    pub reference: String,
+    /// The explanation the source gave (candidates, fields, addresses).
+    pub detail: LookupDetail,
+    /// The audit record of the failure (the hint in it is English).
+    pub event: Event,
+}
+
+impl AgentError {
+    /// The message and the hint as one text.
+    #[must_use]
+    pub fn text(&self) -> String {
+        if self.hint.is_empty() {
+            self.message.clone()
+        } else {
+            format!("{} {}", self.message, self.hint)
+        }
+    }
+
+    /// The structured form of the error: `{"error": {"code", "message", "hint", ...}}`. It is the text of the
+    /// tool result and the `structuredContent` of the MCP answer, so that an agent can act on the code and the
+    /// lists instead of parsing a sentence.
+    #[must_use]
+    pub fn to_json(&self) -> serde_json::Value {
+        let mut e = serde_json::Map::new();
+        e.insert("code".into(), self.code.into());
+        e.insert("message".into(), self.message.clone().into());
+        if !self.hint.is_empty() {
+            e.insert("hint".into(), self.hint.clone().into());
+        }
+        if !self.at.is_empty() {
+            e.insert("at".into(), self.at.clone().into());
+        }
+        if !self.reference.is_empty() {
+            e.insert("reference".into(), self.reference.clone().into());
+        }
+        let d = &self.detail;
+        if let Some(item) = &d.item {
+            e.insert("item".into(), serde_json::json!(item));
+        }
+        if !d.candidates.is_empty() {
+            let key = if self.code == ErrorKind::ItemAmbiguous.as_str() {
+                "candidates"
+            } else {
+                "closest"
+            };
+            e.insert(key.into(), serde_json::json!(d.candidates));
+        }
+        if !d.fields.is_empty() {
+            e.insert("available_fields".into(), serde_json::json!(d.fields));
+        }
+        if !d.hosts.is_empty() {
+            e.insert("allowed_addresses".into(), serde_json::json!(d.hosts));
+        }
+        serde_json::json!({ "error": e })
+    }
+}
+
+/// A name as the hint shows it: control characters as spaces, at most 80 characters (the text of the hint is read
+/// like an instruction by the agent; the full name is in the structured `closest` / `candidates`).
+fn shown_name(name: &str) -> String {
+    let flat: String = name
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    if flat.chars().count() > 80 {
+        let head: String = flat.chars().take(80).collect();
+        format!("{head}\u{2026}")
+    } else {
+        flat
+    }
+}
+
+/// `“name” (id, folder)` for each candidate.
+fn candidate_list(c: &[Candidate]) -> String {
+    c.iter()
+        .map(|c| {
+            let place: Vec<&str> = [c.org.as_deref(), c.folder.as_deref()]
+                .into_iter()
+                .flatten()
+                .collect();
+            let name = shown_name(&c.name);
+            if place.is_empty() {
+                format!("\u{201C}{name}\u{201D} ({})", c.id)
+            } else {
+                format!("\u{201C}{name}\u{201D} ({}, {})", c.id, place.join(" / "))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// What the placeholder of the first candidate looks like, as an example of the id form.
+fn id_form_of(c: &[Candidate]) -> String {
+    c.first().map_or_else(
+        || crate::lookup::id_placeholder("<id>"),
+        |c| crate::lookup::id_placeholder(&c.id),
     )
 }
 
-/// Text for the agent and the audit record of a failure.
+/// The message and the hint of a lookup failure in a language.
+fn lookup_texts(
+    lang: i18n::Lang,
+    kind: ErrorKind,
+    item: &str,
+    field: &str,
+    d: &LookupDetail,
+) -> (String, String) {
+    let nothing = i18n::tl!(lang, "engine.nothingSent");
+    let shown = d.item.as_ref().map_or(item, |c| c.name.as_str());
+    match kind {
+        ErrorKind::ItemNotFound => {
+            let message = if d.unknown_id {
+                i18n::tl!(
+                    lang,
+                    "engine.lookup.idNotFound",
+                    item = item,
+                    nothing = nothing
+                )
+            } else if d.shortened_id {
+                i18n::tl!(
+                    lang,
+                    "engine.lookup.itemNotFoundShortId",
+                    item = item,
+                    nothing = nothing
+                )
+            } else {
+                i18n::tl!(
+                    lang,
+                    "engine.lookup.itemNotFound",
+                    item = item,
+                    nothing = nothing
+                )
+            };
+            let hint = match (d.shortened_id, d.unknown_id, d.candidates.len()) {
+                (true, _, 0) => i18n::tl!(lang, "engine.hint.shortIdNone"),
+                (true, _, 1) => i18n::tl!(
+                    lang,
+                    "engine.hint.shortIdOne",
+                    list = candidate_list(&d.candidates),
+                    form = id_form_of(&d.candidates)
+                ),
+                (true, _, _) => i18n::tl!(
+                    lang,
+                    "engine.hint.shortIdMany",
+                    list = candidate_list(&d.candidates),
+                    form = id_form_of(&d.candidates)
+                ),
+                (false, true, _) => i18n::tl!(lang, "engine.hint.idUnknown"),
+                (false, false, 0) => i18n::tl!(lang, "engine.hint.itemNotFoundNone"),
+                (false, false, _) => i18n::tl!(
+                    lang,
+                    "engine.hint.itemNotFoundNear",
+                    list = candidate_list(&d.candidates),
+                    form = id_form_of(&d.candidates)
+                ),
+            };
+            (message, hint)
+        }
+        ErrorKind::FieldNotFound => (
+            i18n::tl!(
+                lang,
+                "engine.lookup.fieldNotFound",
+                item = shown,
+                field = field,
+                nothing = nothing
+            ),
+            if d.fields.is_empty() {
+                i18n::tl!(lang, "engine.hint.fieldNotFoundNone")
+            } else {
+                i18n::tl!(
+                    lang,
+                    "engine.hint.fieldNotFound",
+                    fields = d.fields.join(", ")
+                )
+            },
+        ),
+        ErrorKind::FieldEmpty => (
+            i18n::tl!(
+                lang,
+                "engine.lookup.fieldEmpty",
+                item = shown,
+                field = field,
+                nothing = nothing
+            ),
+            if d.fields.is_empty() {
+                i18n::tl!(lang, "engine.hint.fieldEmpty")
+            } else {
+                i18n::tl!(
+                    lang,
+                    "engine.hint.fieldEmptyOthers",
+                    fields = d.fields.join(", ")
+                )
+            },
+        ),
+        ErrorKind::ItemAmbiguous => (
+            i18n::tl!(
+                lang,
+                "engine.lookup.itemAmbiguous",
+                item = item,
+                count = d.candidates.len(),
+                nothing = nothing
+            ),
+            i18n::tl!(
+                lang,
+                "engine.hint.itemAmbiguous",
+                list = candidate_list(&d.candidates),
+                form = id_form_of(&d.candidates)
+            ),
+        ),
+        ErrorKind::FieldAmbiguous => (
+            i18n::tl!(
+                lang,
+                "engine.lookup.fieldAmbiguous",
+                item = shown,
+                field = field,
+                nothing = nothing
+            ),
+            i18n::tl!(lang, "engine.hint.fieldAmbiguous"),
+        ),
+        ErrorKind::Locked => (
+            i18n::tl!(lang, "engine.lookup.vaultLocked", nothing = nothing),
+            i18n::tl!(lang, "engine.hint.vaultLocked"),
+        ),
+        ErrorKind::LockedHeadless => (
+            i18n::tl!(lang, "engine.secret.lockedHeadless", nothing = nothing),
+            String::new(),
+        ),
+        ErrorKind::NotLoggedIn => (
+            i18n::tl!(lang, "engine.secret.notLoggedIn", nothing = nothing),
+            String::new(),
+        ),
+        ErrorKind::Unavailable => (
+            i18n::tl!(lang, "engine.secret.sourceDown", nothing = nothing),
+            String::new(),
+        ),
+        ErrorKind::BadResponse => (
+            i18n::tl!(lang, "engine.secret.badResponse", nothing = nothing),
+            String::new(),
+        ),
+        // the refusals that come from a question to the user are texts of their own (`denied_texts`)
+        ErrorKind::Denied
+        | ErrorKind::ApprovalTimeout
+        | ErrorKind::ApprovalHeadless
+        | ErrorKind::HostDenied => (String::new(), String::new()),
+    }
+}
+
+fn host_texts(lang: i18n::Lang, item: &str, host: &str, hosts: &[String]) -> (String, String) {
+    let nothing = i18n::tl!(lang, "engine.nothingSent");
+    let message = i18n::tl!(
+        lang,
+        "engine.lookup.hostNotAllowed",
+        item = item,
+        host = host,
+        nothing = nothing
+    );
+    let hint = if hosts.is_empty() {
+        i18n::tl!(lang, "engine.hint.hostNotAllowedNoUri", host = host)
+    } else {
+        i18n::tl!(lang, "engine.hint.hostNotAllowed", hosts = hosts.join(", "))
+    };
+    (message, hint)
+}
+
+fn denied_text(lang: i18n::Lang, reason: &str) -> String {
+    let nothing = i18n::tl!(lang, "engine.nothingSent");
+    match reason {
+        "unavailable" => i18n::tl!(lang, "engine.denied.unavailable", nothing = nothing),
+        "headless" => i18n::tl!(lang, "engine.denied.headless", nothing = nothing),
+        "no_answer" => i18n::tl!(lang, "engine.denied.noAnswer", nothing = nothing),
+        _ => i18n::tl!(lang, "engine.denied.user", nothing = nothing),
+    }
+}
+
+/// The names that go into the audit record next to the code.
+fn options_of(d: &LookupDetail) -> Vec<String> {
+    if !d.candidates.is_empty() {
+        d.candidates.iter().map(|c| c.name.clone()).collect()
+    } else if !d.fields.is_empty() {
+        d.fields.clone()
+    } else {
+        d.hosts.clone()
+    }
+}
+
+/// What the agent is told about a failure, and the audit record of it.
 #[must_use]
-pub fn agent_message(err: &ToolErr) -> (String, Event) {
+pub fn agent_error(err: &ToolErr) -> AgentError {
+    let lang = i18n::language();
+    let code = err.code();
     match err {
         ToolErr::Placeholder {
-            kind: ErrorKind::Denied,
-            ..
-        } => agent_message(&ToolErr::Denied("user")),
-        ToolErr::Placeholder {
             kind: ErrorKind::HostDenied,
+            reference,
+            detail,
             ..
-        } => agent_message(&ToolErr::Denied("host")),
+        } => {
+            // the call builds `HostNotAllowed` with the address (`Lease::source_err`); this is a direct construction
+            let d = detail.as_deref().cloned().unwrap_or_default();
+            agent_error(&ToolErr::HostNotAllowed {
+                item: reference.item.clone(),
+                host: String::new(),
+                hosts: d.hosts.clone(),
+                found: d.item.map(Box::new),
+            })
+        }
         ToolErr::Placeholder {
-            kind: ErrorKind::ApprovalTimeout,
+            kind:
+                kind @ (ErrorKind::Denied | ErrorKind::ApprovalTimeout | ErrorKind::ApprovalHeadless),
             ..
-        } => agent_message(&ToolErr::Denied("no_answer")),
-        ToolErr::Placeholder {
-            kind: ErrorKind::ApprovalHeadless,
-            ..
-        } => agent_message(&ToolErr::Denied("headless")),
+        } => {
+            let reason = match kind {
+                ErrorKind::Denied => "user",
+                ErrorKind::ApprovalTimeout => "no_answer",
+                _ => "headless",
+            };
+            agent_error(&ToolErr::Denied(reason))
+        }
         ToolErr::Placeholder {
             kind,
             where_,
             reference,
+            detail,
         } => {
+            let d = detail.as_deref().cloned().unwrap_or_default();
+            let item = reference.item.as_str();
+            let (message, hint) = lookup_texts(lang, *kind, item, &reference.field, &d);
+            let (_, hint_en) = lookup_texts(i18n::Lang::En, *kind, item, &reference.field, &d);
+            let label = if item.is_empty() {
+                String::new()
+            } else {
+                reference.to_string()
+            };
             let ev = Event {
                 status: "error".into(),
                 error: format!("secret {}", kind.as_str()),
+                code: code.into(),
+                hint: hint_en,
+                options: options_of(&d),
                 at: where_.clone(),
-                reference: reference.to_string(),
+                reference: label.clone(),
                 ..Event::default()
             };
-            let nothing = i18n::t!("engine.nothingSent");
-            let msg = match kind {
-                ErrorKind::Locked => i18n::t!("engine.secret.locked", nothing = nothing),
-                ErrorKind::LockedHeadless => {
-                    i18n::t!("engine.secret.lockedHeadless", nothing = nothing)
-                }
-                ErrorKind::NotLoggedIn => i18n::t!("engine.secret.notLoggedIn", nothing = nothing),
-                ErrorKind::Ambiguous => {
-                    i18n::t!("engine.secret.ambiguous", nothing = nothing, place = where_)
-                }
-                ErrorKind::Unavailable => i18n::t!("engine.secret.sourceDown", nothing = nothing),
-                ErrorKind::BadResponse => i18n::t!("engine.secret.badResponse", nothing = nothing),
-                ErrorKind::NotFound
-                | ErrorKind::Denied
-                | ErrorKind::HostDenied
-                | ErrorKind::ApprovalHeadless
-                | ErrorKind::ApprovalTimeout => unavailable_text(),
+            AgentError {
+                code,
+                message,
+                hint,
+                at: where_.clone(),
+                reference: label,
+                detail: d,
+                event: ev,
+            }
+        }
+        ToolErr::HostNotAllowed {
+            item,
+            host,
+            hosts,
+            found,
+        } => {
+            let shown = found.as_deref().map_or(item.as_str(), |c| c.name.as_str());
+            let (message, hint) = host_texts(lang, shown, host, hosts);
+            let (_, hint_en) = host_texts(i18n::Lang::En, shown, host, hosts);
+            let d = LookupDetail {
+                item: found.as_deref().cloned(),
+                hosts: hosts.clone(),
+                ..LookupDetail::default()
             };
-            (msg, ev)
+            let ev = Event {
+                status: "denied".into(),
+                decision: "deny".into(),
+                error: "denied host".into(),
+                code: code.into(),
+                hint: hint_en,
+                options: hosts.clone(),
+                reference: item.clone(),
+                ..Event::default()
+            };
+            AgentError {
+                code,
+                message,
+                hint,
+                at: String::new(),
+                reference: item.clone(),
+                detail: d,
+                event: ev,
+            }
         }
         ToolErr::Denied(reason) => {
+            let reason = *reason;
             let ev = Event {
                 status: "denied".into(),
                 decision: "deny".into(),
                 error: format!("denied {reason}"),
+                code: code.into(),
                 ..Event::default()
             };
-            let nothing = i18n::t!("engine.nothingSent");
-            let msg = match *reason {
-                "host" => unavailable_text(),
-                "unavailable" => i18n::t!("engine.denied.unavailable", nothing = nothing),
-                "headless" => i18n::t!("engine.denied.headless", nothing = nothing),
-                "no_answer" => i18n::t!("engine.denied.noAnswer", nothing = nothing),
-                _ => i18n::t!("engine.denied.user", nothing = nothing),
-            };
-            (msg, ev)
+            AgentError {
+                code,
+                message: denied_text(lang, reason),
+                hint: String::new(),
+                at: String::new(),
+                reference: String::new(),
+                detail: LookupDetail::default(),
+                event: ev,
+            }
         }
-        ToolErr::Msg { text, audit } => (
-            text.clone(),
-            Event {
+        ToolErr::Msg { text, audit } => AgentError {
+            code: "",
+            message: text.clone(),
+            hint: String::new(),
+            at: String::new(),
+            reference: String::new(),
+            detail: LookupDetail::default(),
+            event: Event {
                 status: "error".into(),
                 error: audit.clone(),
                 ..Event::default()
             },
-        ),
-        ToolErr::Canceled => (
-            i18n::t!("engine.err.canceled"),
-            Event {
+        },
+        ToolErr::Canceled => AgentError {
+            code: "",
+            message: i18n::t!("engine.err.canceled"),
+            hint: String::new(),
+            at: String::new(),
+            reference: String::new(),
+            detail: LookupDetail::default(),
+            event: Event {
                 status: "error".into(),
                 error: "canceled".into(),
                 ..Event::default()
             },
-        ),
-        ToolErr::Unknown => (
-            i18n::t!("engine.err.unknownTool"),
-            Event {
+        },
+        ToolErr::Unknown => AgentError {
+            code: "",
+            message: i18n::t!("engine.err.unknownTool"),
+            hint: String::new(),
+            at: String::new(),
+            reference: String::new(),
+            detail: LookupDetail::default(),
+            event: Event {
                 status: "error".into(),
                 error: "unknown tool".into(),
                 ..Event::default()
             },
-        ),
+        },
     }
+}
+
+/// Text for the agent and the audit record of a failure, as one plain sentence (the wrap shell puts it into
+/// its own reply).
+#[must_use]
+pub fn agent_message(err: &ToolErr) -> (String, Event) {
+    let a = agent_error(err);
+    (a.text(), a.event)
 }
 
 // ---------- lease: values resolved for one call ----------
@@ -420,6 +899,11 @@ pub(crate) struct Lease<'a> {
 }
 
 impl Lease<'_> {
+    /// What the resolver is told about this call.
+    pub(crate) fn context(&self) -> &CallContext {
+        &self.ctx
+    }
+
     /// Tells the resolver what the values of this call are for (call before the first resolve).
     pub(crate) fn set_context(&mut self, action: &str, host: &str, scope_name: &str) {
         self.ctx.action = action.to_string();
@@ -481,18 +965,17 @@ impl Lease<'_> {
     /// call. Call after `set_context`.
     pub(crate) async fn resolve_destination(&mut self, item: &str) -> Result<(), ToolErr> {
         let r = Ref::new(item, "uri");
-        let err = |kind| ToolErr::Placeholder {
-            kind,
-            where_: "destination_item".to_string(),
-            reference: r.clone(),
-        };
         let Some(res) = &self.e.resolver else {
-            return Err(err(ErrorKind::Unavailable));
+            return Err(self.source_err(
+                SecretError::new(ErrorKind::Unavailable),
+                &r,
+                "destination_item",
+            ));
         };
         let uris = res
             .destination_uris(item, &self.ctx)
             .await
-            .map_err(|e| err(e.0))?;
+            .map_err(|e| self.source_err(e, &r, "destination_item"))?;
         if uris.iter().all(|u| u.trim().is_empty()) {
             return Err(fail!("engine.http.destinationNoUri"));
         }
@@ -538,21 +1021,45 @@ impl Lease<'_> {
             .map_or_else(|| "header".to_string(), ToString::to_string)
     }
 
+    /// The failure of the source for a reference, as the error of the call. A refusal of the address carries the
+    /// address of this call.
+    fn source_err(&self, e: SecretError, r: &Ref, where_: &str) -> ToolErr {
+        let detail = e.detail.map(|d| *d);
+        if e.kind == ErrorKind::HostDenied {
+            let scheme = if self.ctx.details.scheme.is_empty() {
+                "https"
+            } else {
+                self.ctx.details.scheme.as_str()
+            };
+            let d = detail.unwrap_or_default();
+            return ToolErr::HostNotAllowed {
+                item: r.item.clone(),
+                host: format!("{scheme}://{}", self.ctx.host),
+                hosts: d.hosts,
+                found: d.item.map(Box::new),
+            };
+        }
+        ToolErr::Placeholder {
+            kind: e.kind,
+            where_: where_.to_string(),
+            reference: r.clone(),
+            detail: detail.map(Box::new),
+        }
+    }
+
     pub(crate) async fn resolve(&mut self, r: &Ref, where_: &str) -> Result<(), ToolErr> {
         if self.cache.contains_key(r) {
             return Ok(());
         }
-        let err = |kind| ToolErr::Placeholder {
-            kind,
-            where_: where_.to_string(),
-            reference: r.clone(),
-        };
         let Some(res) = &self.e.resolver else {
-            return Err(err(ErrorKind::Unavailable));
+            return Err(self.source_err(SecretError::new(ErrorKind::Unavailable), r, where_));
         };
-        let s = res.resolve_in(r, &self.ctx).await.map_err(|e| err(e.0))?;
+        let s = res
+            .resolve_in(r, &self.ctx)
+            .await
+            .map_err(|e| self.source_err(e, r, where_))?;
         if s.value.is_empty() {
-            return Err(err(ErrorKind::NotFound));
+            return Err(self.source_err(SecretError::new(ErrorKind::FieldEmpty), r, where_));
         }
         let field_lc = r.field.trim().to_lowercase();
         let plain = self
@@ -696,7 +1203,7 @@ impl Lease<'_> {
             // address is all it gives); then the rules are those of a placeholder of the record
             if action == ACTION_HTTP && self.dest.contains(&item) {
                 if !uri_binding_matches(uris, scheme, host) {
-                    return Err(ToolErr::Denied("host"));
+                    return Err(host_refused(&item, scheme, host, uris));
                 }
                 if st.bind_host || st.allow_all {
                     set_note("uri_match");
@@ -710,7 +1217,7 @@ impl Lease<'_> {
                     set_note("uri_match");
                     continue;
                 }
-                return Err(ToolErr::Denied("host"));
+                return Err(host_refused(&item, scheme, host, uris));
             }
             if st.allow_all {
                 set_note("allowed_auto");
@@ -777,6 +1284,16 @@ impl Lease<'_> {
         } else {
             note
         })
+    }
+}
+
+/// The address of the call is not one of the URIs of the item.
+fn host_refused(item: &str, scheme: &str, host: &str, uris: &[String]) -> ToolErr {
+    ToolErr::HostNotAllowed {
+        item: item.to_string(),
+        host: format!("{scheme}://{host}"),
+        hosts: uri_origins(uris),
+        found: None,
     }
 }
 
@@ -880,14 +1397,15 @@ mod tests {
     }
 
     #[test]
-    fn messages_hold_no_names() {
+    fn the_audit_record_names_the_attempt_not_a_value() {
         let e = ToolErr::Placeholder {
-            kind: ErrorKind::NotFound,
+            kind: ErrorKind::ItemNotFound,
             where_: "headers.Authorization".into(),
             reference: Ref::new("секретная-запись", "password"),
+            detail: None,
         };
-        let (msg, ev) = agent_message(&e);
-        assert!(!msg.contains("секретная-запись"));
+        let (_, ev) = agent_message(&e);
         assert_eq!(ev.reference, "секретная-запись:password");
+        assert_eq!(ev.code, "item_not_found");
     }
 }

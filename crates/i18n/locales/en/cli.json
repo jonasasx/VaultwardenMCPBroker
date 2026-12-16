@@ -267,5 +267,17 @@
   "cli.unlock.needTerminal": "There is no terminal to type the password in. Pass it on the standard input with --password-stdin (add --server and --email unless they are saved, and --code for an authenticator app): vaultwarden-mcp-broker unlock --server URL --email E --password-stdin < file",
   "cli.watch.needTerminal": "`watch` is interactive and needs a terminal. Without one, list the requests with `vaultwarden-mcp-broker approvals` and answer with `vaultwarden-mcp-broker approve <number> once|always|deny`.",
   "cli.settings.desc.user_verification": "off (the default) or ask (the operating system asks you on the screen before the sign-in leaves, a protection is weakened or an agent is let in)",
-  "cli.unlock.emailCodeSent": "A code was sent to the e-mail of the account. Run the command again within two minutes with --code <code> (the password goes on the standard input again)."
+  "cli.unlock.emailCodeSent": "A code was sent to the e-mail of the account. Run the command again within two minutes with --code <code> (the password goes on the standard input again).",
+
+  "cli.log.findItems": "search for items: “{query}”",
+  "cli.log.refused.itemNotFound": "item not found: “{item}”",
+  "cli.log.refused.itemNotFoundNear": "item not found: “{item}”; closest: {options}",
+  "cli.log.refused.fieldNotFound": "no field “{field}” in “{item}”; it has: {options}",
+  "cli.log.refused.fieldNotFoundBare": "no field “{field}” in “{item}”",
+  "cli.log.refused.fieldEmpty": "the field “{field}” of “{item}” is empty",
+  "cli.log.refused.itemAmbiguous": "several items are named “{item}”: {options}",
+  "cli.log.refused.fieldAmbiguous": "several fields “{field}” in “{item}”",
+  "cli.log.refused.hostNotAllowed": "address not allowed for “{item}”; it allows: {options}",
+  "cli.log.refused.hostNotAllowedBare": "address not allowed for “{item}”",
+  "cli.log.refused.vaultLocked": "the vault is locked"
 }

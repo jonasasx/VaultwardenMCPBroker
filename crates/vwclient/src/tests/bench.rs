@@ -109,6 +109,7 @@ fn vault_with(n: usize) -> (Client, crate::ItemRef) {
             let ci = ApiCipher {
                 id: i.to_string(),
                 organization_id: None,
+                folder_id: None,
                 kind: 1,
                 name: sv(&m["name"]),
                 notes: None,

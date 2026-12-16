@@ -267,5 +267,17 @@
   "cli.unlock.needTerminal": "비밀번호를 입력할 터미널이 없습니다. --password-stdin으로 표준 입력에 전달하세요(서버와 이메일이 저장되어 있지 않으면 --server와 --email을, 인증 앱을 쓰면 --code를 추가): vaultwarden-mcp-broker unlock --server URL --email E --password-stdin < 파일",
   "cli.watch.needTerminal": "`watch`는 대화형이라 터미널이 필요합니다. 터미널이 없으면 `vaultwarden-mcp-broker approvals`로 요청을 나열하고 `vaultwarden-mcp-broker approve <번호> once|always|deny`로 답하세요.",
   "cli.settings.desc.user_verification": "off(기본값) 또는 ask(로그인을 보내거나, 보호를 낮추거나, 에이전트를 허용하기 전에 운영 체제가 화면에서 묻습니다)",
-  "cli.unlock.emailCodeSent": "계정 이메일로 코드를 보냈습니다. 2분 안에 --code <코드>를 붙여 명령을 다시 실행하세요(비밀번호는 표준 입력으로 다시 전달합니다)."
+  "cli.unlock.emailCodeSent": "계정 이메일로 코드를 보냈습니다. 2분 안에 --code <코드>를 붙여 명령을 다시 실행하세요(비밀번호는 표준 입력으로 다시 전달합니다).",
+
+  "cli.log.findItems": "항목 검색: “{query}”",
+  "cli.log.refused.itemNotFound": "항목을 찾지 못했습니다: “{item}”",
+  "cli.log.refused.itemNotFoundNear": "항목을 찾지 못했습니다: “{item}”. 비슷한 항목: {options}",
+  "cli.log.refused.fieldNotFound": "“{item}”에 “{field}” 필드가 없습니다. 있는 필드: {options}",
+  "cli.log.refused.fieldNotFoundBare": "“{item}”에 “{field}” 필드가 없습니다",
+  "cli.log.refused.fieldEmpty": "“{item}”의 “{field}” 필드가 비어 있습니다",
+  "cli.log.refused.itemAmbiguous": "이름이 “{item}”인 항목이 여러 개 있습니다: {options}",
+  "cli.log.refused.fieldAmbiguous": "“{item}”에 “{field}” 필드가 여러 개 있습니다",
+  "cli.log.refused.hostNotAllowed": "“{item}”에서 허용하지 않는 주소입니다. 허용: {options}",
+  "cli.log.refused.hostNotAllowedBare": "“{item}”에서 허용하지 않는 주소입니다",
+  "cli.log.refused.vaultLocked": "보관함이 잠겨 있습니다"
 }

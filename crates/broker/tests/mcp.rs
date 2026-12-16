@@ -38,7 +38,7 @@ fn initialize_and_list() {
     let raw = c.client.request("tools/list", &json!({}));
     let v: Value = serde_json::from_str(&raw).unwrap();
     let tools = v["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 3);
+    assert_eq!(tools.len(), 4);
     for t in tools {
         let name = t["name"].as_str().unwrap();
         let want: &[&str] = match name {
@@ -63,6 +63,7 @@ fn initialize_and_list() {
                 "max_bytes",
             ],
             "write_file" => &["path", "template", "overwrite"],
+            "find_items" => &["query", "limit"],
             other => panic!("unexpected tool {other}"),
         };
         let props = t["inputSchema"]["properties"].as_object().unwrap();
@@ -71,7 +72,7 @@ fn initialize_and_list() {
         }
         assert_eq!(props.len(), want.len(), "{name}: extra properties");
     }
-    assert!(raw.len() <= 6000, "tools/list too big: {}", raw.len());
+    assert!(raw.len() <= 7000, "tools/list too big: {}", raw.len());
     assert!(
         c.client
             .request("ping", &json!({}))
@@ -370,4 +371,48 @@ fn startup_errors() {
         .output()
         .unwrap();
     assert!(out.status.success() && !out.stdout.is_empty());
+}
+
+#[test]
+fn a_lookup_error_is_structured_and_find_items_lists_the_items() {
+    let srv = TestSrv::new();
+    let c = mcp_client(&srv, &["--approve", "once"]);
+    c.client.initialize();
+    // the error text is JSON with a code and a hint, and the answer carries it as structuredContent
+    let raw = c.client.request(
+        "tools/call",
+        &json!({"name": "exec", "arguments": {"shell": "bash", "command": "echo {{vw:sample-itm}}"}}),
+    );
+    let v: Value = serde_json::from_str(&raw).unwrap();
+    let res = &v["result"];
+    assert_eq!(res["isError"], true, "{raw}");
+    let text: Value = serde_json::from_str(res["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(text["error"]["code"], "item_not_found");
+    assert_eq!(res["structuredContent"], text, "{raw}");
+    assert_eq!(text["error"]["closest"][0]["name"], "sample-item");
+    assert!(
+        text["error"]["hint"]
+            .as_str()
+            .unwrap()
+            .contains("find_items")
+    );
+    // find_items over the same vault
+    let (text, is_err) = c
+        .client
+        .call_tool("find_items", &json!({"query": "sample"}));
+    assert!(!is_err, "{text}");
+    let f: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(f["items"][0]["name"], "sample-item");
+    assert_eq!(
+        f["items"][0]["placeholders"]["by_name"],
+        "{{vw:sample-item}}"
+    );
+    require_no_leak("find_items", &text);
+    let ab = std::fs::read_to_string(&c.audit).unwrap();
+    require_no_leak("audit file", &ab);
+    assert!(ab.contains(r#""code":"item_not_found""#), "{ab}");
+    assert!(
+        ab.contains(r#""tool":"find_items""#) && ab.contains(r#""query":"sample""#),
+        "{ab}"
+    );
 }

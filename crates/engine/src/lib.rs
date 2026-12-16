@@ -10,6 +10,7 @@
 
 pub mod encode;
 pub mod json;
+pub mod lookup;
 pub mod mcp;
 pub mod netguard;
 pub mod placeholder;
@@ -24,16 +25,19 @@ pub mod writefile;
 mod destination_tests;
 mod engine;
 mod exec;
+mod find;
 mod http;
 mod ownacl;
 
 #[cfg(feature = "testkit")]
 pub mod testkit;
 
-pub use engine::{Config, Engine, ToolErr, agent_message};
+pub use engine::{AgentError, Config, Engine, ToolErr, ToolReply, agent_error, agent_message};
+pub use find::{DEFAULT_LIMIT as FIND_DEFAULT_LIMIT, MAX_LIMIT as FIND_MAX_LIMIT, found_json};
 pub use mcp::Server;
 pub use netguard::{
     ip_blocked, uri_binding_matches, uri_binding_mismatch, uri_hosts, uri_names_endpoint,
+    uri_origins,
 };
 pub use scrub::{Scrubber, Stream};
 pub use support::{

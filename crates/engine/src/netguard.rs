@@ -141,6 +141,59 @@ pub fn uri_hosts(uris: &[String]) -> Vec<String> {
     out
 }
 
+/// The origins of the record's URIs as `scheme://host[:port]` (the port only when it is not the default of the
+/// scheme; `*.` kept for a wildcard), without duplicates, in the order of the URIs. For the explanation of a
+/// refused address and for `find_items`: no user name, path, query or fragment of a URI is in it. A URI that is
+/// not an http(s) address is shown as `scheme://authority` when it has one; one that has none is left out.
+#[must_use]
+pub fn uri_origins(uris: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for raw in uris {
+        let shown = if let Some(o) = parse_uri(raw) {
+            let wild = if o.wildcard { "*." } else { "" };
+            let host = if o.host.contains(':') {
+                format!("[{}]", o.host)
+            } else {
+                o.host.clone()
+            };
+            let port = if o.port == default_port(o.scheme) {
+                String::new()
+            } else {
+                format!(":{}", o.port)
+            };
+            format!("{}://{wild}{host}{port}", o.scheme)
+        } else if let Some((scheme, rest)) = raw.trim().split_once("://") {
+            // not an http(s) address: show `scheme://host[:port]` only when it is plainly that. Anything before
+            // the last `@` is user information (a password may hold `/`, `?` or `#`), so the host is what follows
+            // the last `@`, cut at the first delimiter; a text that is not a host name is left out
+            let after_user = rest.rsplit_once('@').map_or(rest, |(_, h)| h);
+            let authority = after_user.split(['/', '?', '#']).next().unwrap_or("");
+            let plain_scheme = scheme.bytes().enumerate().all(|(i, c)| {
+                c.is_ascii_alphabetic()
+                    || (i > 0 && (c.is_ascii_digit() || matches!(c, b'+' | b'-' | b'.')))
+            });
+            let plain_host = authority.bytes().all(|c| {
+                c.is_ascii_alphanumeric()
+                    || matches!(c, b'.' | b'-' | b'_' | b':' | b'[' | b']' | b'*')
+            });
+            if scheme.is_empty() || authority.is_empty() || !plain_scheme || !plain_host {
+                continue;
+            }
+            format!(
+                "{}://{}",
+                scheme.to_ascii_lowercase(),
+                authority.to_lowercase()
+            )
+        } else {
+            continue;
+        };
+        if !out.contains(&shown) {
+            out.push(shown);
+        }
+    }
+    out
+}
+
 /// The request origin (`scheme`, `host[:port]`) is one the record's URIs admit.
 #[must_use]
 pub fn uri_binding_matches(uris: &[String], scheme: &str, req_host: &str) -> bool {
@@ -312,6 +365,57 @@ pub(crate) mod scripted_dns {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn origins_show_scheme_host_and_port_and_never_user_information_a_path_or_a_query() {
+        let o = |u: &[&str]| uri_origins(&u.iter().map(|s| (*s).to_string()).collect::<Vec<_>>());
+        assert_eq!(
+            o(&[
+                "https://app.example.test:8443/login?x=SECRET-QUERY#frag",
+                "https://user:SECRET-PW@other.example.test/x",
+                "http://plain.example.test:80/",
+                "*.wild.example.test",
+                "https://app.example.test:8443/other",
+            ]),
+            [
+                "https://app.example.test:8443",
+                "https://other.example.test",
+                "http://plain.example.test",
+                "https://*.wild.example.test",
+            ]
+        );
+        // a URI that is not an http(s) address: the host after the last `@`, whatever the password holds
+        assert_eq!(
+            o(&["postgres://app:pa#ss@db.example.test/prod"]),
+            ["postgres://db.example.test"]
+        );
+        assert_eq!(
+            o(&["postgres://app:pa/ss?x@db.example.test:5432/prod"]),
+            ["postgres://db.example.test:5432"]
+        );
+        // what is not plainly a host name is left out, never cut and shown
+        assert!(
+            o(&[
+                "foo bar://x",
+                "ssh://us er@h ost/x",
+                "otpauth://totp/a?secret=ABC",
+                "ssh://@/x"
+            ])
+            .iter()
+            .all(|s| !s.contains("secret"))
+        );
+        assert!(o(&["not a uri", ""]).is_empty());
+        for shown in o(&[
+            "https://user:SECRET-PW@other.example.test/x",
+            "postgres://app:pa#ss@db.example.test/prod",
+            "otpauth://totp/Name?secret=SECRET-SEED",
+        ]) {
+            assert!(
+                !shown.contains("SECRET") && !shown.contains("pa#"),
+                "{shown}"
+            );
+        }
+    }
+
     use super::*;
 
     fn u(s: &str) -> Vec<String> {

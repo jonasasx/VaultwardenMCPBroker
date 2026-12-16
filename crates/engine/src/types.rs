@@ -8,6 +8,8 @@ use async_trait::async_trait;
 use serde::Serialize;
 use zeroize::Zeroizing;
 
+pub use crate::lookup::{Candidate, ItemMeta, LookupDetail};
+
 /// The field taken when a placeholder names none.
 pub const DEFAULT_FIELD: &str = "password";
 
@@ -109,14 +111,20 @@ impl Secret {
     }
 }
 
-/// Class of a secret-source failure. The agent sees the class and the place in the arguments, never the record
-/// name or the text of the vault.
+/// Class of a secret-source failure. The agent is told the class and what to do about it: the names that help it
+/// to find the item it meant (see [`LookupDetail`]), never a value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ErrorKind {
-    /// No such record or field.
-    NotFound,
-    /// Several records or fields match.
-    Ambiguous,
+    /// No item has this name or id.
+    ItemNotFound,
+    /// The item has no such field.
+    FieldNotFound,
+    /// The field exists and holds no value.
+    FieldEmpty,
+    /// Several items match the name.
+    ItemAmbiguous,
+    /// Several custom fields of the item have the name.
+    FieldAmbiguous,
     /// The vault is locked.
     Locked,
     /// Not logged in.
@@ -138,32 +146,97 @@ pub enum ErrorKind {
 }
 
 impl ErrorKind {
-    /// Stable name for audit.
+    /// Stable name: the `code` of an error shown to the agent and the reason in the audit trail. Never changes
+    /// with the language.
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
-            ErrorKind::NotFound => "not_found",
-            ErrorKind::Ambiguous => "ambiguous",
-            ErrorKind::Locked => "locked",
+            ErrorKind::ItemNotFound => "item_not_found",
+            ErrorKind::FieldNotFound => "field_not_found",
+            ErrorKind::FieldEmpty => "field_empty",
+            ErrorKind::ItemAmbiguous => "item_ambiguous",
+            ErrorKind::FieldAmbiguous => "field_ambiguous",
+            ErrorKind::Locked => "vault_locked",
             ErrorKind::NotLoggedIn => "not_logged_in",
             ErrorKind::Unavailable => "unavailable",
             ErrorKind::BadResponse => "bad_response",
             ErrorKind::Denied => "denied",
-            ErrorKind::HostDenied => "host_denied",
+            ErrorKind::HostDenied => "host_not_allowed",
             ErrorKind::ApprovalTimeout => "approval_timeout",
             ErrorKind::LockedHeadless => "locked_headless",
             ErrorKind::ApprovalHeadless => "approval_headless",
         }
     }
+
+    /// The kind with this code (`None` for a code that is not a source failure).
+    #[must_use]
+    pub fn from_code(code: &str) -> Option<ErrorKind> {
+        // no wildcard: a new kind does not compile until it is in `ALL` below and in `as_str`
+        let _exhaustive = |k: ErrorKind| match k {
+            ErrorKind::ItemNotFound
+            | ErrorKind::FieldNotFound
+            | ErrorKind::FieldEmpty
+            | ErrorKind::ItemAmbiguous
+            | ErrorKind::FieldAmbiguous
+            | ErrorKind::Locked
+            | ErrorKind::NotLoggedIn
+            | ErrorKind::Unavailable
+            | ErrorKind::BadResponse
+            | ErrorKind::Denied
+            | ErrorKind::HostDenied
+            | ErrorKind::ApprovalTimeout
+            | ErrorKind::LockedHeadless
+            | ErrorKind::ApprovalHeadless => (),
+        };
+        const ALL: [ErrorKind; 14] = [
+            ErrorKind::ItemNotFound,
+            ErrorKind::FieldNotFound,
+            ErrorKind::FieldEmpty,
+            ErrorKind::ItemAmbiguous,
+            ErrorKind::FieldAmbiguous,
+            ErrorKind::Locked,
+            ErrorKind::NotLoggedIn,
+            ErrorKind::Unavailable,
+            ErrorKind::BadResponse,
+            ErrorKind::Denied,
+            ErrorKind::HostDenied,
+            ErrorKind::ApprovalTimeout,
+            ErrorKind::LockedHeadless,
+            ErrorKind::ApprovalHeadless,
+        ];
+        ALL.into_iter().find(|k| k.as_str() == code)
+    }
 }
 
-/// Error of a [`Resolver`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SecretError(pub ErrorKind);
+/// Error of a [`Resolver`]: the class, and for a lookup failure the names that explain it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SecretError {
+    /// The class.
+    pub kind: ErrorKind,
+    /// What the source knows that helps the agent (names and ids, never a value).
+    pub detail: Option<Box<LookupDetail>>,
+}
+
+impl SecretError {
+    /// An error with no detail.
+    #[must_use]
+    pub fn new(kind: ErrorKind) -> Self {
+        SecretError { kind, detail: None }
+    }
+
+    /// An error with the explanation of the lookup.
+    #[must_use]
+    pub fn with_detail(kind: ErrorKind, detail: LookupDetail) -> Self {
+        SecretError {
+            kind,
+            detail: (!detail.is_empty()).then(|| Box::new(detail)),
+        }
+    }
+}
 
 impl fmt::Display for SecretError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.0.as_str())
+        f.write_str(self.kind.as_str())
     }
 }
 
@@ -171,7 +244,7 @@ impl std::error::Error for SecretError {}
 
 impl From<ErrorKind> for SecretError {
     fn from(k: ErrorKind) -> Self {
-        SecretError(k)
+        SecretError::new(k)
     }
 }
 
@@ -240,8 +313,10 @@ pub fn always_allowed_scope(scope: &str) -> bool {
     scope.starts_with("http:")
 }
 
-/// Returns a value by reference. There is deliberately no list or search method: the engine asks only for what
-/// the agent named. The secret is handed over to the caller, which drops (wipes) it.
+/// Returns a value by reference. The engine asks for a value only for what the agent named. A value is handed
+/// over to the caller, which drops (wipes) it. The metadata of the items (names, ids, field names, addresses) can
+/// be listed with [`Resolver::find_items`]: it is not a secret in the trusted same-user model
+/// (`docs/trusted-user.md`), and an agent that cannot see it guesses names.
 #[async_trait]
 pub trait Resolver: Send + Sync {
     /// Resolves one reference.
@@ -267,7 +342,22 @@ pub trait Resolver: Send + Sync {
         _item: &str,
         _ctx: &CallContext,
     ) -> Result<Vec<String>, SecretError> {
-        Err(SecretError(ErrorKind::Unavailable))
+        Err(SecretError::new(ErrorKind::Unavailable))
+    }
+
+    /// The metadata of the items that match a query (`find_items`): names, ids, folders, field names and
+    /// addresses, never a value. The first answer is the items to show (best first, at most `limit`), the
+    /// second how many matched in all. The default refuses, so a source that cannot list its items says so.
+    ///
+    /// # Errors
+    /// [`ErrorKind::Locked`] and the other states of the source.
+    async fn find_items(
+        &self,
+        _query: &str,
+        _limit: usize,
+        _ctx: &CallContext,
+    ) -> Result<(Vec<ItemMeta>, usize), SecretError> {
+        Err(SecretError::new(ErrorKind::Unavailable))
     }
 }
 
@@ -472,6 +562,20 @@ pub struct Event {
     /// Free-form note without values.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub note: String,
+    /// A refused call: the stable code of the reason (`item_not_found`, `field_not_found`, `item_ambiguous`,
+    /// `host_not_allowed`, `vault_locked`, ...). The same codes the agent got.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub code: String,
+    /// A refused call: the advice given to the agent, in English (names and ids, no values).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub hint: String,
+    /// A refused call: the names that go with the code (the closest items, the items that share a name, the
+    /// fields the item has, the addresses it allows).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<String>,
+    /// `find_items`: the query as the agent wrote it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub query: String,
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)]

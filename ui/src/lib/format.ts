@@ -208,9 +208,45 @@ export function outcomeLabel(o: Outcome): string {
   return t(OUTCOME_KEYS[o]);
 }
 
-/** A log event that is a refusal because the vault is locked (the agent stopped). */
+/** A log event that is a refusal because the vault is locked (the agent stopped). Older entries have only the error text. */
 export function isLockedRefusal(e: AuditEvent): boolean {
-  return e.error === 'secret locked';
+  return e.code === 'vault_locked' || e.error === 'secret locked' || e.error === 'secret vault_locked';
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The item and the field of the `ref` of an event: `item:field`, or `id:<uuid>:field` for the id form. */
+export function splitRef(ref: string): { item: string; field: string } {
+  const cut = ref.startsWith('id:') && UUID.test(ref.slice(3, 39)) ? ref.indexOf(':', 39) : ref.indexOf(':');
+  return cut < 0 ? { item: ref, field: '' } : { item: ref.slice(0, cut), field: ref.slice(cut + 1) };
+}
+
+/**
+ * A refused call in words: what was not found and what the agent was told to try instead ("Item not found: “X”; closest: A, B").
+ * Empty for an event that has no code of a lookup failure.
+ */
+export function refusalText(e: AuditEvent): string {
+  const { item, field } = splitRef(e.ref ?? '');
+  // the entry written where an address was refused has no item: the entry next to it has
+  if (!item) return '';
+  const options = (e.options ?? []).join(', ');
+  const p = { item, field, options };
+  switch (e.code) {
+    case 'item_not_found':
+      return options ? t('format.refused.itemNotFoundNear', p) : t('format.refused.itemNotFound', p);
+    case 'field_not_found':
+      return options ? t('format.refused.fieldNotFound', p) : t('format.refused.fieldNotFoundBare', p);
+    case 'field_empty':
+      return t('format.refused.fieldEmpty', p);
+    case 'item_ambiguous':
+      return t('format.refused.itemAmbiguous', p);
+    case 'field_ambiguous':
+      return t('format.refused.fieldAmbiguous', p);
+    case 'host_not_allowed':
+      return options ? t('format.refused.hostNotAllowed', p) : t('format.refused.hostNotAllowedBare', p);
+    default:
+      return '';
+  }
 }
 
 function vaultAction(note: string | undefined): string {
@@ -244,6 +280,7 @@ export function describeEvent(e: AuditEvent): EventView {
   if (e.tool === 'http_request') action = e.method ? t('format.action.networkMethod', { method: e.method }) : t('format.action.network');
   else if (e.tool === 'exec') action = t('format.action.exec');
   else if (e.tool === 'write_file') action = t('format.action.writeFile');
+  else if (e.tool === 'find_items') action = t('format.action.findItems');
   else if (e.tool === 'approval') action = t('format.action.approval');
   else if (e.tool === 'vault') action = vaultAction(e.note);
   else if (e.tool === 'settings') action = t('format.action.settings');
@@ -280,8 +317,12 @@ export function describeEvent(e: AuditEvent): EventView {
   const decisionText = e.decision ? decisionLabel(e.decision) : '';
   // an unknown decision code has no text for a person
   const decision = e.decision && decisionText !== e.decision ? decisionText : '';
+  // a refusal says why: what was not found and what the agent was offered; a search says what it looked for
+  const reason = refusalText(e) || (e.tool === 'find_items' ? (e.query ? t('format.findItems.query', { query: e.query }) : t('format.findItems.all')) : '');
   const httpStatus = typeof e.http_status === 'number' && e.http_status > 0 ? e.http_status : null;
-  const recordText = record || (isLockedRefusal(e) && e.ref ? placeholderLabel(e.ref) : '');
+  const refItem = e.ref ? splitRef(e.ref) : null;
+  const refLabel = refItem ? (refItem.field ? placeholderLabel(e.ref ?? '') : refItem.item) : '';
+  const recordText = record || (e.ref && (isLockedRefusal(e) || e.code) ? refLabel : '');
   return {
     time: formatStamp(e.t),
     fullTime: formatDateTime(e.t),
@@ -293,8 +334,8 @@ export function describeEvent(e: AuditEvent): EventView {
     tone,
     outcome,
     httpStatus,
-    detail: decision.toLowerCase() === result.toLowerCase() ? '' : decision,
-    haystack: [agent, recordText, address, action, result, decision, httpStatus ?? ''].join(' ').toLowerCase(),
+    detail: reason || (decision.toLowerCase() === result.toLowerCase() ? '' : decision),
+    haystack: [agent, recordText, address, action, result, decision, reason, httpStatus ?? ''].join(' ').toLowerCase(),
   };
 }
 

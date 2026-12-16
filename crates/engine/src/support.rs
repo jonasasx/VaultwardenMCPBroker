@@ -1,7 +1,7 @@
 //! Ready-made implementations of the engine contracts: in-memory ones for tests, a JSON-file secret source for
 //! debugging, a JSONL audit file.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -9,6 +9,7 @@ use std::sync::{Mutex, PoisonError};
 
 use async_trait::async_trait;
 
+use crate::lookup::{self, Candidate, ItemMeta, LookupDetail, Resolution};
 use crate::types::{
     ApprovalRequest, ApproveError, Approver, Auditor, CallContext, Decision, DecisionStore,
     ErrorKind, Event, Ref, Resolver, Secret, SecretBytes, SecretError,
@@ -121,13 +122,101 @@ impl DecisionStore for MemDecisions {
     }
 }
 
+// ---------- items in a table (the fake and the file source) ----------
+
+/// An item of a table source: the values of its fields and its metadata.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Row {
+    pub name: String,
+    pub id: String,
+    pub kind: String,
+    pub folder: Option<String>,
+    /// Field name and value, in the order they were given.
+    pub fields: Vec<(String, String)>,
+    pub uris: Vec<String>,
+}
+
+impl Row {
+    fn meta(&self) -> ItemMeta {
+        ItemMeta {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            kind: if self.kind.is_empty() {
+                "login".into()
+            } else {
+                self.kind.clone()
+            },
+            folder: self.folder.clone(),
+            org: None,
+            fields: self
+                .fields
+                .iter()
+                .filter(|(_, v)| !v.is_empty())
+                .map(|(k, _)| k.clone())
+                .collect(),
+            uris: self.uris.clone(),
+        }
+    }
+}
+
+/// The error for a reference that did not resolve to one item.
+fn item_error(metas: &[ItemMeta], res: Resolution) -> SecretError {
+    match res {
+        Resolution::NotFound(d) => SecretError::with_detail(ErrorKind::ItemNotFound, d),
+        Resolution::Ambiguous(ix) => SecretError::with_detail(
+            ErrorKind::ItemAmbiguous,
+            lookup::ambiguous_detail(metas, &ix),
+        ),
+        Resolution::Found(..) => SecretError::new(ErrorKind::Unavailable),
+    }
+}
+
+/// The row a reference names.
+pub(crate) fn find_row(rows: &[Row], reference: &str) -> Result<usize, SecretError> {
+    let metas: Vec<ItemMeta> = rows.iter().map(Row::meta).collect();
+    match lookup::resolve(&metas, reference) {
+        Resolution::Found(i, _) => Ok(i),
+        other => Err(item_error(&metas, other)),
+    }
+}
+
+/// The value of a field of a row, or the reason there is none.
+pub(crate) fn row_secret(row: &Row, field: &str) -> Result<Secret, SecretError> {
+    let want = field.trim();
+    let want = want.strip_prefix("field:").unwrap_or(want);
+    let found = row.fields.iter().find(|(k, _)| k == want);
+    let meta = row.meta();
+    let detail = || LookupDetail {
+        item: Some(Candidate::from(&meta)),
+        fields: meta.fields.clone(),
+        ..LookupDetail::default()
+    };
+    match found {
+        None => Err(SecretError::with_detail(ErrorKind::FieldNotFound, detail())),
+        Some((_, v)) if v.is_empty() => {
+            Err(SecretError::with_detail(ErrorKind::FieldEmpty, detail()))
+        }
+        Some((_, v)) => Ok(Secret {
+            value: SecretBytes::new(v.clone().into_bytes()),
+            uris: row.uris.clone(),
+        }),
+    }
+}
+
+/// `find_items` over rows.
+pub(crate) fn find_in_rows(rows: &[Row], query: &str, limit: usize) -> (Vec<ItemMeta>, usize) {
+    let metas: Vec<ItemMeta> = rows.iter().map(Row::meta).collect();
+    let (ix, total) = lookup::search(&metas, query, limit);
+    (ix.into_iter().map(|i| metas[i].clone()).collect(), total)
+}
+
 // ---------- test doubles ----------
 
 /// Values in memory: record to field to value.
 #[derive(Default)]
 pub struct FakeResolver {
-    items: Mutex<HashMap<String, HashMap<String, String>>>,
-    uris: Mutex<HashMap<String, Vec<String>>>,
+    rows: Mutex<Vec<Row>>,
+    ids: AtomicUsize,
     ambiguous: Mutex<HashSet<String>>,
     err: Mutex<Option<ErrorKind>>,
     calls: AtomicUsize,
@@ -141,40 +230,88 @@ impl FakeResolver {
         Self::default()
     }
 
-    /// Defines a record.
+    /// Defines a record. Its id is `00000000-0000-4000-8000-` and the number of the record (1, 2, ...).
     #[must_use]
     pub fn with_item(self, item: &str, fields: &[(&str, &str)]) -> Self {
-        lock(&self.items).insert(
-            item.to_string(),
-            fields
-                .iter()
-                .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
-                .collect(),
-        );
+        self.add_item(item, fields);
         self
+    }
+
+    /// Defines a record on a resolver that is already in use.
+    pub fn add_item(&self, item: &str, fields: &[(&str, &str)]) {
+        let mut rows = lock(&self.rows);
+        let n = self.ids.fetch_add(1, Ordering::SeqCst) + 1;
+        // the fields keep the order they were given in; a name given twice keeps its last value
+        let mut fs: Vec<(String, String)> = Vec::new();
+        for (k, v) in fields {
+            match fs.iter_mut().find(|(n, _)| n == k) {
+                Some(f) => f.1 = (*v).to_string(),
+                None => fs.push(((*k).to_string(), (*v).to_string())),
+            }
+        }
+        rows.retain(|r| r.name != item);
+        rows.push(Row {
+            name: item.to_string(),
+            id: format!("00000000-0000-4000-8000-{n:012}"),
+            kind: "login".into(),
+            folder: None,
+            fields: fs,
+            uris: Vec::new(),
+        });
+    }
+
+    /// Sets the id of a record.
+    #[must_use]
+    pub fn with_id(self, item: &str, id: &str) -> Self {
+        self.set_id(item, id);
+        self
+    }
+
+    /// Sets the id of a record on a resolver that is already in use.
+    pub fn set_id(&self, item: &str, id: &str) {
+        if let Some(r) = lock(&self.rows).iter_mut().find(|r| r.name == item) {
+            r.id = id.to_string();
+        }
+    }
+
+    /// Puts a record into a folder.
+    #[must_use]
+    pub fn with_folder(self, item: &str, folder: &str) -> Self {
+        if let Some(r) = lock(&self.rows).iter_mut().find(|r| r.name == item) {
+            r.folder = Some(folder.to_string());
+        }
+        self
+    }
+
+    /// The id of a record (empty for an unknown one).
+    #[must_use]
+    pub fn id_of(&self, item: &str) -> String {
+        lock(&self.rows)
+            .iter()
+            .find(|r| r.name == item)
+            .map(|r| r.id.clone())
+            .unwrap_or_default()
     }
 
     /// Sets the URIs of a record.
     #[must_use]
     pub fn with_uris(self, item: &str, uris: &[&str]) -> Self {
-        lock(&self.uris).insert(
-            item.to_string(),
-            uris.iter().map(|s| (*s).to_string()).collect(),
-        );
+        self.set_uris(item, uris);
         self
     }
 
     /// Replaces the URIs of a record on a resolver that is already in use.
     pub fn set_uris(&self, item: &str, uris: &[&str]) {
-        lock(&self.uris).insert(
-            item.to_string(),
-            uris.iter().map(|s| (*s).to_string()).collect(),
-        );
+        if let Some(r) = lock(&self.rows).iter_mut().find(|r| r.name == item) {
+            r.uris = uris.iter().map(|s| (*s).to_string()).collect();
+        }
     }
 
     /// Drops all URIs.
     pub fn clear_uris(&self) {
-        lock(&self.uris).clear();
+        for r in lock(&self.rows).iter_mut() {
+            r.uris.clear();
+        }
     }
 
     /// Marks a record as ambiguous.
@@ -211,22 +348,14 @@ impl Resolver for FakeResolver {
     async fn resolve(&self, r: &Ref) -> Result<Secret, SecretError> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         if let Some(k) = *lock(&self.err) {
-            return Err(SecretError(k));
+            return Err(SecretError::new(k));
         }
         if lock(&self.ambiguous).contains(&r.item) {
-            return Err(SecretError(ErrorKind::Ambiguous));
+            return Err(SecretError::new(ErrorKind::ItemAmbiguous));
         }
-        let v = lock(&self.items)
-            .get(&r.item)
-            .and_then(|m| m.get(&r.field))
-            .cloned();
-        match v {
-            Some(v) if !v.is_empty() => Ok(Secret {
-                value: SecretBytes::new(v.into_bytes()),
-                uris: lock(&self.uris).get(&r.item).cloned().unwrap_or_default(),
-            }),
-            _ => Err(SecretError(ErrorKind::NotFound)),
-        }
+        let rows = lock(&self.rows).clone();
+        let i = find_row(&rows, &r.item)?;
+        row_secret(&rows[i], &r.field)
     }
 
     async fn destination_uris(
@@ -236,15 +365,27 @@ impl Resolver for FakeResolver {
     ) -> Result<Vec<String>, SecretError> {
         self.dest_calls.fetch_add(1, Ordering::SeqCst);
         if let Some(k) = *lock(&self.err) {
-            return Err(SecretError(k));
+            return Err(SecretError::new(k));
         }
         if lock(&self.ambiguous).contains(item) {
-            return Err(SecretError(ErrorKind::Ambiguous));
+            return Err(SecretError::new(ErrorKind::ItemAmbiguous));
         }
-        if !lock(&self.items).contains_key(item) {
-            return Err(SecretError(ErrorKind::NotFound));
+        let rows = lock(&self.rows).clone();
+        let i = find_row(&rows, item)?;
+        Ok(rows[i].uris.clone())
+    }
+
+    async fn find_items(
+        &self,
+        query: &str,
+        limit: usize,
+        _ctx: &CallContext,
+    ) -> Result<(Vec<ItemMeta>, usize), SecretError> {
+        if let Some(k) = *lock(&self.err) {
+            return Err(SecretError::new(k));
         }
-        Ok(lock(&self.uris).get(item).cloned().unwrap_or_default())
+        let rows = lock(&self.rows).clone();
+        Ok(find_in_rows(&rows, query, limit))
     }
 }
 
@@ -338,8 +479,8 @@ impl Approver for StaticApprover {
 
 // ---------- secrets.json ----------
 
-/// Reads `{"record": {"field": "value", "_uris": [...] | "_hosts": [...]}}` from a file on every request. For
-/// debugging only: the agent could read that file itself.
+/// Reads `{"record": {"field": "value", "_uris": [...] | "_hosts": [...], "_id": "...", "_folder": "..."}}` from a
+/// file on every request. For debugging only: the agent could read that file itself.
 #[derive(Clone, Debug)]
 pub struct FileResolver {
     /// The JSON file.
@@ -352,32 +493,51 @@ impl FileResolver {
     pub fn new(path: impl Into<PathBuf>) -> Self {
         FileResolver { path: path.into() }
     }
+
+    async fn rows(&self) -> Result<Vec<Row>, SecretError> {
+        let raw = tokio::fs::read(&self.path)
+            .await
+            .map_err(|_| SecretError::new(ErrorKind::Unavailable))?;
+        let table: BTreeMap<String, serde_json::Map<String, serde_json::Value>> =
+            serde_json::from_slice(&raw).map_err(|_| SecretError::new(ErrorKind::BadResponse))?;
+        let mut rows = Vec::new();
+        for (i, (name, rec)) in table.into_iter().enumerate() {
+            let mut uris = Vec::new();
+            for key in ["_uris", "_hosts"] {
+                if let Some(arr) = rec.get(key).and_then(serde_json::Value::as_array) {
+                    uris.extend(arr.iter().filter_map(|x| x.as_str().map(str::to_string)));
+                }
+            }
+            let text = |k: &str| {
+                rec.get(k)
+                    .and_then(serde_json::Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+            };
+            let fields = rec
+                .iter()
+                .filter(|(k, _)| !k.starts_with('_'))
+                .filter_map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_string())))
+                .collect();
+            rows.push(Row {
+                id: text("_id").unwrap_or_else(|| format!("00000000-0000-4000-8000-{:012}", i + 1)),
+                kind: "login".into(),
+                folder: text("_folder"),
+                name,
+                fields,
+                uris,
+            });
+        }
+        Ok(rows)
+    }
 }
 
 #[async_trait]
 impl Resolver for FileResolver {
     async fn resolve(&self, r: &Ref) -> Result<Secret, SecretError> {
-        let raw = tokio::fs::read(&self.path)
-            .await
-            .map_err(|_| SecretError(ErrorKind::Unavailable))?;
-        let table: HashMap<String, HashMap<String, serde_json::Value>> =
-            serde_json::from_slice(&raw).map_err(|_| SecretError(ErrorKind::BadResponse))?;
-        let rec = table.get(&r.item).ok_or(SecretError(ErrorKind::NotFound))?;
-        let v = rec
-            .get(&r.field)
-            .and_then(serde_json::Value::as_str)
-            .filter(|s| !s.is_empty())
-            .ok_or(SecretError(ErrorKind::NotFound))?;
-        let mut uris = Vec::new();
-        for key in ["_uris", "_hosts"] {
-            if let Some(arr) = rec.get(key).and_then(serde_json::Value::as_array) {
-                uris.extend(arr.iter().filter_map(|x| x.as_str().map(str::to_string)));
-            }
-        }
-        Ok(Secret {
-            value: SecretBytes::from_slice(v.as_bytes()),
-            uris,
-        })
+        let rows = self.rows().await?;
+        let i = find_row(&rows, &r.item)?;
+        row_secret(&rows[i], &r.field)
     }
 
     async fn destination_uris(
@@ -385,18 +545,18 @@ impl Resolver for FileResolver {
         item: &str,
         _ctx: &CallContext,
     ) -> Result<Vec<String>, SecretError> {
-        let raw = tokio::fs::read(&self.path)
-            .await
-            .map_err(|_| SecretError(ErrorKind::Unavailable))?;
-        let table: HashMap<String, HashMap<String, serde_json::Value>> =
-            serde_json::from_slice(&raw).map_err(|_| SecretError(ErrorKind::BadResponse))?;
-        let rec = table.get(item).ok_or(SecretError(ErrorKind::NotFound))?;
-        let mut uris = Vec::new();
-        for key in ["_uris", "_hosts"] {
-            if let Some(arr) = rec.get(key).and_then(serde_json::Value::as_array) {
-                uris.extend(arr.iter().filter_map(|x| x.as_str().map(str::to_string)));
-            }
-        }
-        Ok(uris)
+        let rows = self.rows().await?;
+        let i = find_row(&rows, item)?;
+        Ok(rows[i].uris.clone())
+    }
+
+    async fn find_items(
+        &self,
+        query: &str,
+        limit: usize,
+        _ctx: &CallContext,
+    ) -> Result<(Vec<ItemMeta>, usize), SecretError> {
+        let rows = self.rows().await?;
+        Ok(find_in_rows(&rows, query, limit))
     }
 }

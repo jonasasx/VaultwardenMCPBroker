@@ -266,10 +266,7 @@ async fn mcp_over_the_daemon_end_to_end() {
         "http_request",
         json!({"method": "GET", "url": format!("http://localhost:{port}/bearer"), "headers": {"Authorization": "Bearer {{vw:sample-item:token}}"}}),
     );
-    assert!(
-        is_err && text.contains("address is not allowed for this item"),
-        "{text}"
-    );
+    assert!(is_err && text.contains("host_not_allowed"), "{text}");
     assert_eq!(w.srv.log().len(), before, "nothing was sent");
     assert!(
         d.app.approvals.list().is_empty(),

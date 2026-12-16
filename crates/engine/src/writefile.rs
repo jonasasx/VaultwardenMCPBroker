@@ -340,7 +340,7 @@ impl Engine {
         let decision = match l.authorize(ACTION_WRITE, "", "").await {
             Ok(d) => d,
             Err(err) => {
-                if let ToolErr::Denied(reason) = &err {
+                if let Some(reason) = err.denied_reason() {
                     self.audit(Event {
                         tool: ACTION_WRITE.into(),
                         path: path.clone(),
@@ -348,6 +348,7 @@ impl Engine {
                         status: "denied".into(),
                         decision: "deny".into(),
                         error: format!("denied {reason}"),
+                        code: err.code().to_string(),
                         ..Event::default()
                     });
                 }

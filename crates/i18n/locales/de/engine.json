@@ -1,11 +1,8 @@
 {
   "engine.nothingSent": "es wurde nichts gesendet oder ausgeführt",
 
-  "engine.secret.unavailable": "Geheimnis nicht verfügbar: Der Eintrag oder das Feld wurde nicht gefunden, oder die Adresse ist für diesen Eintrag nicht erlaubt: {nothing}. Prüfen Sie die Schreibweise des Platzhalters und die Adresse; wenn beides stimmt, wiederholen Sie den Aufruf nicht und bitten Sie den Benutzer, den Eintrag und seine Adressen im Tresor zu prüfen.",
-  "engine.secret.locked": "der Tresor ist gesperrt: {nothing}. Wiederholen Sie den Aufruf nicht; bitten Sie den Benutzer, den Tresor im Fenster des Brokers zu entsperren (es ist geöffnet), und versuchen Sie es nach seiner Antwort erneut.",
   "engine.secret.lockedHeadless": "der Tresor ist gesperrt, und der Broker kann von sich aus kein Fenster anzeigen (dieser Rechner hat keinen Bildschirm, oder der Broker läuft nicht in der Sitzung des Benutzers): {nothing}. Wiederholen Sie den Aufruf nicht; bitten Sie den Benutzer, das Fenster über die Verknüpfung „Vaultwarden MCP Broker“ im Startmenü zu öffnen oder in einem Terminal auf diesem Rechner einen dieser Befehle auszuführen: `vaultwarden-mcp-broker unlock` (Tresor-Passwort) oder `vaultwarden-mcp-broker watch` (Anfragen), und versuchen Sie es nach seiner Antwort erneut.",
   "engine.secret.notLoggedIn": "nicht am Tresor angemeldet: {nothing}. Wiederholen Sie den Aufruf nicht; bitten Sie den Benutzer, den Tresor zu verbinden.",
-  "engine.secret.ambiguous": "das Geheimnis in {place} ist mehrdeutig (mehrere Einträge oder Felder haben diesen Namen): {nothing}. Bitten Sie den Benutzer, den Eintrag oder das Feld umzubenennen.",
   "engine.secret.sourceDown": "die Quelle der Geheimnisse ist nicht verfügbar (der Broker läuft nicht oder antwortet nicht): {nothing}. Wiederholen Sie den Aufruf nicht; bitten Sie den Benutzer, den Broker zu starten (vaultwarden-mcp-broker daemon).",
   "engine.secret.badResponse": "die Quelle der Geheimnisse hat eine ungültige Antwort geliefert: {nothing}. Wiederholen Sie den Aufruf nicht in einer Schleife; informieren Sie den Benutzer.",
 
@@ -92,7 +89,7 @@
   "engine.wrap.notSent": "vaultwarden-mcp-broker: {message} Der Aufruf wurde nicht gesendet.",
   "engine.wrap.contentHidden": "[{kind} vom Broker verborgen: Es könnte ein Geheimnis zeigen]",
 
-  "engine.mcp.instructions": "Wenden Sie Geheimnisse nur mit diesen Tools an: Der Agent sieht den Wert nie. Fragen Sie nicht nach einem Passwort, Token oder Schlüssel und geben Sie keines aus; schreiben Sie den Platzhalter {{vw:item}} (Passwort) oder {{vw:item:field}} in eine Argument-Zeichenfolge. Feld: username, totp, notes, uri; jeder andere Name ist ein benutzerdefiniertes Feld ({{vw:item:name}}); das Präfix field: ist nur nötig, wenn das benutzerdefinierte Feld wie ein eingebautes heißt (field:notes). http_request statt curl: eine Anfrage mit Token, Basic über basic_auth. exec statt Bash/PowerShell, wenn ein Befehl ein Geheimnis braucht: Der Platzhalter wird zu einer Umgebungsvariablen (in bash doppelte Anführungszeichen verwenden). write_file statt des Schreibens einer Datei (.env, netrc, JSON) mit einem Geheimnis. Die Ausgabe wird vom Wert bereinigt. Gewöhnliches Bash führt einen Platzhalter wörtlich aus. Bei einer Ablehnung oder einem gesperrten Tresor: Wiederholen Sie den Aufruf nicht, informieren Sie den Benutzer.",
+  "engine.mcp.instructions": "Wenden Sie Geheimnisse nur mit diesen Tools an: Der Agent sieht den Wert nie. Fragen Sie nie nach einem Passwort, Token oder Schlüssel und geben Sie keines aus; schreiben Sie {{vw:item}} (Passwort) oder {{vw:item:field}} in ein Argument. Feld: username, totp, notes, uri; jeder andere Name ist ein benutzerdefiniertes Feld ({{vw:item:name}}); field: nur bei einem Feld, das wie ein eingebautes heißt (field:notes). Name unklar? find_items liefert genaue Namen und IDs; {{vw:id:uuid}} bezeichnet einen Eintrag über die ID. http_request statt curl (Basic: basic_auth). exec statt Bash/PowerShell, wenn ein Befehl ein Geheimnis braucht: Der Platzhalter wird zu einer Umgebungsvariablen. write_file statt des Schreibens einer Datei (.env, netrc) mit einem Geheimnis. Die Ausgabe wird vom Wert bereinigt. Eine Ablehnung hat einen Code und einen Hinweis; bei gesperrtem Tresor oder wenn der Benutzer abgelehnt hat, den Aufruf nicht wiederholen, sondern den Benutzer informieren.",
   "engine.mcp.httpRequest.description": "Eine HTTP-Anfrage mit einem Geheimnis, statt curl. Platzhalter {{vw:item[:field]}} sind in url (außer im Host), headers, query, body, json, basic_auth erlaubt. Basic: basic_auth {username, password}, der Broker berechnet das Base64. Die Antwort: status, headers (Werte von Set-Cookie sind verborgen), body, alles vom Wert bereinigt. Eine Weiterleitung an einen anderen Host wird ohne Autorisierungs-Header und eingesetzte Werte gesendet. Feld: username, totp, notes, uri oder der Name eines benutzerdefinierten Felds (field:name, wenn es wie ein eingebautes heißt). destination_item: der Eintrag, dessen URI die Adresse nennt, für eine Anfrage ohne eigenen Platzhalter (zum Beispiel mit einem Token, den der Server zuvor ausgegeben hat); vom Eintrag wird nichts gesendet.",
   "engine.mcp.httpRequest.url": "http(s)-URL; der Wert eines Platzhalters wird als URL-Bestandteil kodiert",
   "engine.mcp.httpRequest.destinationItem": "ein Eintrag, dessen URI die Adresse dieser Anfrage nennt, für einen Aufruf ohne Platzhalter dieses Eintrags (zum Beispiel mit einem Token, den der Server zuvor ausgegeben hat); vom Eintrag wird nichts eingesetzt. Ohne ihn ist eine lokale oder private Adresse gesperrt",
@@ -105,5 +102,33 @@
   "engine.mcp.exec.timeoutMs": "Standard 60000, Maximum 600000; bei Ablauf wird der Prozessbaum beendet",
   "engine.mcp.exec.maxBytes": "Begrenzung von stdout und stderr in der Antwort, Standard 100000",
   "engine.mcp.writeFile.description": "Schreibt eine Datei aus einer Vorlage mit einem Geheimnis, statt sie von Hand zu schreiben (.env, netrc, JSON). Platzhalter {{vw:item[:field]}} werden unverändert eingesetzt. Gibt den Pfad, die Größe und das sha256 zurück, nicht den Inhalt. Der Pfad ist absolut; eine Datei in einem Git-Repository ohne .gitignore, in einem Synchronisierungsordner, in einer Agent-Konfiguration oder neben dem Broker wird abgelehnt. Feld: username, totp, notes, uri oder der Name eines benutzerdefinierten Felds (field:name, wenn es wie ein eingebautes heißt).",
-  "engine.mcp.writeFile.overwrite": "Standard false: Eine vorhandene Datei wird nicht überschrieben"
+  "engine.mcp.writeFile.overwrite": "Standard false: Eine vorhandene Datei wird nicht überschrieben",
+
+  "engine.lookup.itemNotFound": "kein Eintrag mit dem Namen „{item}“ im Tresor: {nothing}.",
+  "engine.lookup.itemNotFoundShortId": "kein Eintrag hat die ID „{item}“; das sieht nach einer verkürzten ID aus: {nothing}.",
+  "engine.lookup.idNotFound": "kein Eintrag hat die ID „{item}“: {nothing}.",
+  "engine.lookup.fieldNotFound": "der Eintrag „{item}“ hat kein Feld „{field}“: {nothing}.",
+  "engine.lookup.fieldEmpty": "das Feld „{field}“ des Eintrags „{item}“ ist leer: {nothing}.",
+  "engine.lookup.itemAmbiguous": "{count} Einträge heißen „{item}“: {nothing}.",
+  "engine.lookup.fieldAmbiguous": "der Eintrag „{item}“ hat mehrere benutzerdefinierte Felder namens „{field}“: {nothing}.",
+  "engine.lookup.hostNotAllowed": "die Adresse {host} ist für den Eintrag „{item}“ nicht erlaubt: {nothing}.",
+  "engine.lookup.vaultLocked": "der Tresor ist gesperrt: {nothing}.",
+  "engine.hint.itemNotFoundNear": "Ähnlichste Einträge: {list}. Schreiben Sie den genauen Namen oder die ID-Form wie {form}. find_items durchsucht den Tresor und liefert beides.",
+  "engine.hint.itemNotFoundNone": "Kein Eintrag hat einen ähnlichen Namen. Rufen Sie find_items mit einem Wort des Namens auf, um den Tresor zu durchsuchen; ist der Eintrag nicht dabei, fragen Sie den Benutzer, ob er existiert.",
+  "engine.hint.shortIdOne": "Das ist der Anfang der ID von {list}. Schreiben Sie die vollständige ID: {form}.",
+  "engine.hint.shortIdMany": "Einträge, deren ID so beginnt: {list}. Schreiben Sie die vollständige ID des gemeinten Eintrags, etwa {form}.",
+  "engine.hint.shortIdNone": "Kein Eintrag hat eine ID, die so beginnt. Rufen Sie find_items auf, um die genauen Namen und vollständigen IDs zu erhalten.",
+  "engine.hint.idUnknown": "Der Tresor hat keinen Eintrag mit dieser ID (er wurde vielleicht gelöscht oder liegt in einem anderen Tresor). Rufen Sie find_items auf, um die verwendbaren Einträge zu sehen.",
+  "engine.hint.fieldNotFound": "Der Eintrag hat diese Felder: {fields}. Schreiben Sie {{vw:item:field}} mit einem davon; ein benutzerdefiniertes Feld, das wie ein eingebautes heißt, braucht das Präfix field:.",
+  "engine.hint.fieldNotFoundNone": "Der Eintrag hat kein Feld mit einem Wert. Bitten Sie den Benutzer, es im Tresor auszufüllen.",
+  "engine.hint.fieldEmpty": "Das Feld existiert, hat aber keinen Wert: Bitten Sie den Benutzer, es im Tresor auszufüllen.",
+  "engine.hint.fieldEmptyOthers": "Das Feld existiert, hat aber keinen Wert: Bitten Sie den Benutzer, es im Tresor auszufüllen, oder verwenden Sie ein Feld mit Wert: {fields}.",
+  "engine.hint.itemAmbiguous": "Kandidaten: {list}. Schreiben Sie die ID-Form des gemeinten Eintrags, etwa {form}, oder bitten Sie den Benutzer, die Einträge umzubenennen.",
+  "engine.hint.fieldAmbiguous": "Bitten Sie den Benutzer, eines dieser Felder im Tresor umzubenennen.",
+  "engine.hint.hostNotAllowed": "Der Eintrag erlaubt nur diese Adressen: {hosts}. Senden Sie die Anfrage an eine davon; ist diese Adresse die richtige, bitten Sie den Benutzer, sie im Tresor zum Eintrag hinzuzufügen. Wiederholen Sie den Aufruf nicht mit dieser Adresse.",
+  "engine.hint.hostNotAllowedNoUri": "Der Eintrag hat keine http(s)-URI, die zu dieser Adresse passen könnte. Bitten Sie den Benutzer, {host} im Tresor zum Eintrag hinzuzufügen.",
+  "engine.hint.vaultLocked": "Wiederholen Sie den Aufruf nicht; bitten Sie den Benutzer, den Tresor im Broker-Fenster (es ist geöffnet) zu entsperren, und versuchen Sie es nach seiner Antwort erneut.",
+  "engine.mcp.findItems.description": "Sucht Einträge im Tresor nach einem Wort aus Name, Ordner, Adresse oder Feldname. Liefert genaue Namen, IDs, Feldnamen, Adressen und die Platzhalter zum Kopieren ({{vw:name}}, {{vw:id:uuid}}). Liefert nie einen Wert. Verwenden Sie es, bevor Sie einen Platzhalter schreiben, bei dem Sie unsicher sind.",
+  "engine.mcp.findItems.query": "Suchwörter; leer listet die Einträge auf.",
+  "engine.mcp.findItems.limit": "Wie viele Einträge zurückgegeben werden (Standard 20, höchstens 100)."
 }

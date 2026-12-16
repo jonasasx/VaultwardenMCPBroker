@@ -92,6 +92,7 @@ async fn flow_and_fields() {
     // stale ref
     let stale = crate::ItemRef {
         id: "x".into(),
+        name: "x".into(),
         kind: ItemType::Login,
         org_id: None,
         uris: vec![],
@@ -160,6 +161,7 @@ async fn lock_wipes_everything() {
 fn c_ref() -> crate::ItemRef {
     crate::ItemRef {
         id: "1".into(),
+        name: "1".into(),
         kind: ItemType::Login,
         org_id: None,
         uris: vec![],

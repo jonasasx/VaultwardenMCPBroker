@@ -503,7 +503,7 @@ async fn network_guard_a_redirect_to_a_private_address_is_refused() {
 // ---------------------------------------------------------------- host oracle
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn host_oracle_a_missing_record_and_a_denied_host_look_the_same() {
+async fn a_missing_record_and_a_denied_host_have_their_own_codes_and_no_value() {
     let x = TEnv::new();
     let (missing, e1) = x
         .call(
@@ -518,7 +518,12 @@ async fn host_oracle_a_missing_record_and_a_denied_host_look_the_same() {
         )
         .await;
     assert!(e1 && e2);
-    assert_eq!(missing, denied, "the agent must not tell them apart");
+    // told apart on purpose (docs/trusted-user.md): the names are metadata; a value is never in either text
+    assert!(missing.contains("\"code\":\"item_not_found\""), "{missing}");
+    assert!(denied.contains("\"code\":\"host_not_allowed\""), "{denied}");
+    require_no_leak("missing", &missing);
+    require_no_leak("denied", &denied);
+    assert_eq!(x.srv.log().len(), 0, "nothing may be sent");
 }
 
 // ---------------------------------------------------------------- file permissions

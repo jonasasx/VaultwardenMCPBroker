@@ -267,5 +267,17 @@
   "cli.unlock.needTerminal": "Não há um terminal para digitar a senha. Passe-a pela entrada padrão com --password-stdin (adicione --server e --email se não estiverem salvos, e --code para um app autenticador): vaultwarden-mcp-broker unlock --server URL --email E --password-stdin < arquivo",
   "cli.watch.needTerminal": "`watch` é interativo e precisa de um terminal. Sem terminal, liste as solicitações com `vaultwarden-mcp-broker approvals` e responda com `vaultwarden-mcp-broker approve <número> once|always|deny`.",
   "cli.settings.desc.user_verification": "off (padrão) ou ask (o sistema operacional pergunta a você na tela antes de enviar o login, reduzir uma proteção ou liberar um agente)",
-  "cli.unlock.emailCodeSent": "Um código foi enviado ao e-mail da conta. Execute o comando de novo em até dois minutos com --code <código> (a senha vai de novo pela entrada padrão)."
+  "cli.unlock.emailCodeSent": "Um código foi enviado ao e-mail da conta. Execute o comando de novo em até dois minutos com --code <código> (a senha vai de novo pela entrada padrão).",
+
+  "cli.log.findItems": "busca de itens: “{query}”",
+  "cli.log.refused.itemNotFound": "item não encontrado: “{item}”",
+  "cli.log.refused.itemNotFoundNear": "item não encontrado: “{item}”; mais próximos: {options}",
+  "cli.log.refused.fieldNotFound": "sem campo “{field}” em “{item}”; ele tem: {options}",
+  "cli.log.refused.fieldNotFoundBare": "sem campo “{field}” em “{item}”",
+  "cli.log.refused.fieldEmpty": "o campo “{field}” de “{item}” está vazio",
+  "cli.log.refused.itemAmbiguous": "vários itens se chamam “{item}”: {options}",
+  "cli.log.refused.fieldAmbiguous": "vários campos “{field}” em “{item}”",
+  "cli.log.refused.hostNotAllowed": "endereço não permitido para “{item}”; ele permite: {options}",
+  "cli.log.refused.hostNotAllowedBare": "endereço não permitido para “{item}”",
+  "cli.log.refused.vaultLocked": "o cofre está bloqueado"
 }

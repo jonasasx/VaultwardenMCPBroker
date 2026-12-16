@@ -11,7 +11,7 @@ use zeroize::Zeroizing;
 pub struct Request {
     /// Echoed in the answer.
     pub id: u64,
-    /// `hello`, `resolve`, `destination`, `approve`, `audit`, `status`, `lock`, `open_window` (and `login_token` in a dev build).
+    /// `hello`, `resolve`, `destination`, `find_items`, `approve`, `audit`, `status`, `lock`, `open_window` (and `login_token` in a dev build).
     pub method: String,
     /// Method parameters.
     #[serde(default)]
@@ -322,6 +322,42 @@ pub struct ResolveResult {
     pub note: String,
     /// Settings now.
     pub settings: WireSettings,
+}
+
+/// The longest query of `find_items` the daemon reads, in characters.
+pub const MAX_QUERY_CHARS: usize = 500;
+/// The most items one `find_items` returns.
+pub const MAX_FIND_LIMIT: usize = 100;
+
+/// Parameters of `find_items`.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FindItemsParams {
+    /// Agent name.
+    pub client: String,
+    /// Words to look for; empty lists the items.
+    pub query: String,
+    /// The most items to return.
+    pub limit: usize,
+}
+
+impl Default for FindItemsParams {
+    fn default() -> Self {
+        FindItemsParams {
+            client: String::new(),
+            query: String::new(),
+            limit: 20,
+        }
+    }
+}
+
+/// Result of `find_items`: the metadata of the items, never a value.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct FindItemsResult {
+    /// The items, best match first.
+    pub items: Vec<engine::ItemMeta>,
+    /// How many items matched in all.
+    pub matched: usize,
 }
 
 /// Parameters of `approve`.

@@ -7,11 +7,13 @@ use std::time::{Duration, SystemTime};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use engine::ErrorKind;
+use engine::lookup::{self, Candidate, ItemMeta, LookupDetail};
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 use vwclient::{
-    Client, Config, Credentials, ItemRef, Secret, TwoFactorAnswer, TwoFactorChallenge,
-    TwoFactorPrompt, TwoFactorProvider,
+    Client, Config, Credentials, ItemInfo, ItemRef, ItemType, Secret, TwoFactorAnswer,
+    TwoFactorChallenge, TwoFactorPrompt, TwoFactorProvider,
 };
 use zeroize::Zeroizing;
 
@@ -97,6 +99,79 @@ pub enum VaultError {
     NoPending,
     /// Local failure (disk, OS).
     Internal(&'static str),
+}
+
+/// Why a lookup failed, with what helps the agent to do better: the closest items, the items that share a name,
+/// the fields the item has. Names and ids only, never a value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LookupFail {
+    /// The class.
+    pub error: VaultError,
+    /// The exact reason when the class is not enough (`FieldNotFound`, `FieldEmpty`, `FieldAmbiguous`).
+    pub reason: Option<ErrorKind>,
+    /// The explanation.
+    pub detail: Option<Box<LookupDetail>>,
+}
+
+impl From<VaultError> for LookupFail {
+    fn from(error: VaultError) -> Self {
+        LookupFail {
+            error,
+            reason: None,
+            detail: None,
+        }
+    }
+}
+
+impl LookupFail {
+    fn not_found(detail: LookupDetail) -> Self {
+        LookupFail {
+            error: VaultError::NotFound,
+            reason: Some(ErrorKind::ItemNotFound),
+            detail: Some(Box::new(detail)),
+        }
+    }
+
+    fn not_found_plain() -> Self {
+        LookupFail::from(VaultError::NotFound)
+    }
+
+    fn ambiguous(detail: LookupDetail) -> Self {
+        LookupFail {
+            error: VaultError::Ambiguous,
+            reason: Some(ErrorKind::ItemAmbiguous),
+            detail: Some(Box::new(detail)),
+        }
+    }
+}
+
+fn is_builtin(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "username" | "password" | "totp" | "notes" | "uri"
+    )
+}
+
+/// What the lookup keeps of an item of the vault.
+fn meta_of(i: &ItemInfo) -> ItemMeta {
+    ItemMeta {
+        id: i.id.clone(),
+        name: i.name.clone(),
+        kind: match i.kind {
+            ItemType::Login => "login",
+            ItemType::Note => "note",
+            ItemType::Card => "card",
+            ItemType::Identity => "identity",
+            ItemType::SshKey => "ssh_key",
+            ItemType::Other(_) => "other",
+        }
+        .into(),
+        folder: i.folder.clone(),
+        org: i.org_name.clone(),
+        fields: i.fields.clone(),
+        // origins only: the full URIs (user information, a query) never leave the daemon
+        uris: engine::uri_origins(&i.uris),
+    }
 }
 
 /// A second factor offered to the user.
@@ -1115,29 +1190,233 @@ impl Vault {
         map_err(e)
     }
 
-    /// The record with this exact name (no value yet).
+    /// The vault was last read from the server long enough ago to read it again for a miss; marks it read.
+    fn stale_for_miss(&self) -> bool {
+        let now = self.clock.now();
+        let stale = now
+            .duration_since(self.live_r().last_sync)
+            .unwrap_or_default()
+            >= RESYNC_ON_MISS;
+        if stale {
+            self.live_w().last_sync = now;
+        }
+        stale
+    }
+
+    /// The item an agent's reference names: `id:<uuid>`, an exact name, a name that is the same after case,
+    /// white space and dash folding when no other item is, or a bare id. No value yet. A miss reads the vault
+    /// again from the server when it was read long enough ago, because the item may have just been added.
+    ///
+    /// # Errors
+    /// [`LookupFail`] with [`VaultError::Locked`], `NotFound` (the detail names the closest items or says that
+    /// the reference looks like a shortened id), `Ambiguous` (the detail lists the items), `Unavailable`.
+    pub async fn lookup(&self, reference: &str) -> Result<ItemRef, LookupFail> {
+        self.lookup_how(reference).await.map(|(item, _)| item)
+    }
+
+    /// [`Vault::lookup`] that also says whether the reference named the item exactly: by its exact name or by
+    /// `id:<uuid>`. A folded name or a bare id is a convenience, and an "always" decision is not kept for it
+    /// (the item that the same text names may be another one tomorrow). A folded match reads the vault again
+    /// first when it was read long ago: an exact name that was added since has to win over it.
+    ///
+    /// # Errors
+    /// As [`Vault::lookup`].
+    pub async fn lookup_how(&self, reference: &str) -> Result<(ItemRef, bool), LookupFail> {
+        let c = self.client()?;
+        match self.lookup_in(&c, reference) {
+            Err(f) if f.error == VaultError::NotFound && self.stale_for_miss() => {
+                c.sync().await.map_err(|e| self.on_lookup_error(&e))?;
+                self.persist_if_dirty();
+                self.lookup_in(&c, reference)
+            }
+            Ok((_, false)) if self.stale_for_miss() => {
+                c.sync().await.map_err(|e| self.on_lookup_error(&e))?;
+                self.persist_if_dirty();
+                self.lookup_in(&c, reference)
+            }
+            other => other,
+        }
+    }
+
+    fn lookup_in(&self, c: &Client, reference: &str) -> Result<(ItemRef, bool), LookupFail> {
+        let fail = |e: &vwclient::Error| LookupFail::from(self.on_lookup_error(e));
+        let by_id = |id: &str| c.find_by_id(id).map_err(|e| fail(&e));
+        match lookup::reference(reference) {
+            lookup::Reference::Id(id) => by_id(id).map(|r| (r, true)).map_err(|f| {
+                if f.error == VaultError::NotFound {
+                    LookupFail::not_found(LookupDetail {
+                        unknown_id: true,
+                        ..LookupDetail::default()
+                    })
+                } else {
+                    f
+                }
+            }),
+            lookup::Reference::Name(name) => match c.find_exact(name) {
+                Ok(mut v) if v.len() == 1 => v
+                    .pop()
+                    .map(|r| (r, true))
+                    .ok_or_else(LookupFail::not_found_plain),
+                Ok(v) => {
+                    // several items have this exact name: list them
+                    let metas = self.metas(c)?;
+                    let ix: Vec<usize> = (0..metas.len())
+                        .filter(|i| v.iter().any(|r| r.id == metas[*i].id))
+                        .collect();
+                    Err(LookupFail::ambiguous(lookup::ambiguous_detail(&metas, &ix)))
+                }
+                Err(vwclient::Error::NotFound) => {
+                    let metas = self.metas(c)?;
+                    match lookup::resolve(&metas, name) {
+                        lookup::Resolution::Found(i, how) => {
+                            by_id(&metas[i].id).map(|r| (r, how == lookup::Found::Exact))
+                        }
+                        lookup::Resolution::Ambiguous(ix) => {
+                            Err(LookupFail::ambiguous(lookup::ambiguous_detail(&metas, &ix)))
+                        }
+                        lookup::Resolution::NotFound(d) => Err(LookupFail::not_found(d)),
+                    }
+                }
+                Err(e) => Err(fail(&e)),
+            },
+        }
+    }
+
+    /// The metadata of every item, for the lookup.
+    fn metas(&self, c: &Client) -> Result<Vec<ItemMeta>, LookupFail> {
+        c.list_items()
+            .map(|v| v.iter().map(meta_of).collect())
+            .map_err(|e| LookupFail::from(self.on_lookup_error(&e)))
+    }
+
+    /// The record with this exact name (no value yet). The lookup of [`Vault::lookup`] without the explanation.
     ///
     /// # Errors
     /// [`VaultError::Locked`], `NotFound`, `Ambiguous`, `Unavailable`.
     pub async fn find_item(&self, name: &str) -> Result<ItemRef, VaultError> {
+        self.lookup(name).await.map_err(|f| f.error)
+    }
+
+    /// Whether the item has the field (it is listed by [`ItemInfo`]), checked from the metadata before anything is
+    /// asked of the user: a typo in a field name is refused at once, not after a question. A field that is listed
+    /// but empty, or named twice, is told apart when the value is read.
+    ///
+    /// # Errors
+    /// [`LookupFail`] `field_not_found` (the detail lists the fields), or the state of the vault.
+    pub fn check_field(&self, item: &ItemRef, field: &str) -> Result<(), LookupFail> {
         let c = self.client()?;
-        match c.find_one(name) {
-            Err(vwclient::Error::NotFound) => {
-                let now = self.clock.now();
-                let stale = now
-                    .duration_since(self.live_r().last_sync)
-                    .unwrap_or_default()
-                    >= RESYNC_ON_MISS;
-                if stale {
-                    self.live_w().last_sync = now;
-                    c.sync().await.map_err(|e| self.on_lookup_error(&e))?;
-                    self.persist_if_dirty();
-                    return c.find_one(name).map_err(|e| self.on_lookup_error(&e));
-                }
-                Err(VaultError::NotFound)
-            }
-            other => other.map_err(|e| self.on_lookup_error(&e)),
+        let miss = self.field_miss(&c, item, field);
+        // `field_miss` classifies a field that is not readable; a listed field is fine here
+        match miss.reason {
+            Some(ErrorKind::FieldNotFound) => Err(miss),
+            _ => Ok(()),
         }
+    }
+
+    /// Decrypts one field of a record found by [`Vault::lookup`].
+    ///
+    /// # Errors
+    /// [`LookupFail`]: the vault is locked, the item or the field is gone, the field is missing, empty or
+    /// ambiguous (the detail lists the fields the item has), the value cannot be decrypted.
+    pub fn field_checked(&self, item: &ItemRef, field: &str) -> Result<Secret, LookupFail> {
+        let c = self.client()?;
+        match c.resolve(item, field) {
+            Ok(s) => Ok(s),
+            Err(vwclient::Error::NotFound) => Err(self.field_miss(&c, item, field)),
+            Err(vwclient::Error::Ambiguous) => {
+                let detail = self.item_detail(&c, item);
+                Err(LookupFail {
+                    error: VaultError::Ambiguous,
+                    reason: Some(ErrorKind::FieldAmbiguous),
+                    detail,
+                })
+            }
+            Err(e) => Err(self.on_lookup_error(&e).into()),
+        }
+    }
+
+    /// The item and its field names as the detail of a failed field lookup.
+    fn item_detail(&self, c: &Client, item: &ItemRef) -> Option<Box<LookupDetail>> {
+        let info = c.item_info(item).ok()?;
+        let meta = meta_of(&info);
+        Some(Box::new(LookupDetail {
+            item: Some(Candidate::from(&meta)),
+            fields: meta.fields,
+            ..LookupDetail::default()
+        }))
+    }
+
+    /// Why a field did not give a value: the item is gone, the field is not there, or it is there and empty.
+    fn field_miss(&self, c: &Client, item: &ItemRef, field: &str) -> LookupFail {
+        let Ok(info) = c.item_info(item) else {
+            // the item was removed between the lookup and the read
+            return LookupFail::not_found_plain();
+        };
+        let meta = meta_of(&info);
+        let wanted = field.trim();
+        let wanted = if wanted.len() >= 6
+            && wanted.is_char_boundary(6)
+            && wanted[..6].eq_ignore_ascii_case("field:")
+        {
+            wanted[6..].trim()
+        } else {
+            wanted
+        };
+        let wanted = if wanted.eq_ignore_ascii_case("login") {
+            "username"
+        } else {
+            wanted
+        };
+        // a field that is listed has a value in the item; one that resolves to nothing although it is listed is
+        // empty (a custom field with no text, a TOTP seed that is blank)
+        let listed = meta.fields.iter().any(|f| {
+            let bare = f.strip_prefix("field:").unwrap_or(f);
+            bare == wanted || (bare.eq_ignore_ascii_case(wanted) && is_builtin(bare))
+        });
+        let reason = if listed {
+            ErrorKind::FieldEmpty
+        } else {
+            ErrorKind::FieldNotFound
+        };
+        LookupFail {
+            error: VaultError::NotFound,
+            reason: Some(reason),
+            detail: Some(Box::new(LookupDetail {
+                item: Some(Candidate::from(&meta)),
+                fields: meta.fields,
+                ..LookupDetail::default()
+            })),
+        }
+    }
+
+    /// The items that match a query, best first (at most `limit`), and how many matched in all (`find_items`). No
+    /// value is read. When nothing matches and the vault was read long ago, it is read again once.
+    ///
+    /// # Errors
+    /// [`VaultError::Locked`], `Unavailable`.
+    pub async fn search_items(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<(Vec<ItemMeta>, usize), VaultError> {
+        let c = self.client()?;
+        let run = |c: &Client| -> Result<(Vec<ItemMeta>, usize), VaultError> {
+            let metas: Vec<ItemMeta> = c
+                .list_items()
+                .map_err(|e| self.on_lookup_error(&e))?
+                .iter()
+                .map(meta_of)
+                .collect();
+            let (ix, total) = lookup::search(&metas, query, limit);
+            Ok((ix.into_iter().map(|i| metas[i].clone()).collect(), total))
+        };
+        let first = run(&c)?;
+        if first.0.is_empty() && !query.trim().is_empty() && self.stale_for_miss() {
+            c.sync().await.map_err(|e| self.on_lookup_error(&e))?;
+            self.persist_if_dirty();
+            return run(&c);
+        }
+        Ok(first)
     }
 
     /// Decrypts one field of a record found by [`Vault::find_item`].
@@ -1145,8 +1424,7 @@ impl Vault {
     /// # Errors
     /// [`VaultError::Locked`], `NotFound`, `Ambiguous`, `BadResponse`.
     pub fn field(&self, item: &ItemRef, field: &str) -> Result<Secret, VaultError> {
-        let c = self.client()?;
-        c.resolve(item, field).map_err(|e| self.on_lookup_error(&e))
+        self.field_checked(item, field).map_err(|f| f.error)
     }
 
     // ------------------------------------------------------------ timer

@@ -1,11 +1,8 @@
 {
   "engine.nothingSent": "rien n’a été envoyé ni exécuté",
 
-  "engine.secret.unavailable": "secret indisponible : l’élément ou le champ est introuvable, ou l’adresse n’est pas autorisée pour cet élément : {nothing}. Vérifiez l’orthographe du placeholder et l’adresse ; si les deux sont corrects, ne répétez pas l’appel et demandez à l’utilisateur de vérifier l’élément et ses adresses dans le coffre.",
-  "engine.secret.locked": "le coffre est verrouillé : {nothing}. Ne répétez pas l’appel ; demandez à l’utilisateur de déverrouiller le coffre dans la fenêtre du broker (elle est ouverte) et réessayez après sa réponse.",
   "engine.secret.lockedHeadless": "le coffre est verrouillé, et le broker ne peut pas afficher de fenêtre de lui-même (cette machine n’a pas d’écran, ou le broker ne s’exécute pas dans la session de l’utilisateur) : {nothing}. Ne répétez pas l’appel ; demandez à l’utilisateur d’ouvrir la fenêtre avec le raccourci « Vaultwarden MCP Broker » du menu Démarrer, ou d’exécuter l’une de ces commandes dans un terminal sur cette machine : `vaultwarden-mcp-broker unlock` (mot de passe du coffre) ou `vaultwarden-mcp-broker watch` (demandes), puis réessayez après sa réponse.",
   "engine.secret.notLoggedIn": "non connecté au coffre : {nothing}. Ne répétez pas l’appel ; demandez à l’utilisateur de connecter le coffre.",
-  "engine.secret.ambiguous": "le secret dans {place} est ambigu (plusieurs éléments ou champs portent ce nom) : {nothing}. Demandez à l’utilisateur de renommer l’élément ou le champ.",
   "engine.secret.sourceDown": "la source des secrets est indisponible (le broker n’est pas en cours d’exécution ou ne répond pas) : {nothing}. Ne répétez pas l’appel ; demandez à l’utilisateur de démarrer le broker (vaultwarden-mcp-broker daemon).",
   "engine.secret.badResponse": "la source des secrets a donné une réponse invalide : {nothing}. Ne répétez pas l’appel en boucle ; informez l’utilisateur.",
 
@@ -92,7 +89,7 @@
   "engine.wrap.notSent": "vaultwarden-mcp-broker : {message} L’appel n’a pas été envoyé.",
   "engine.wrap.contentHidden": "[{kind} masqué par le broker : il peut révéler un secret]",
 
-  "engine.mcp.instructions": "N’appliquez les secrets qu’avec ces outils : l’agent ne voit jamais la valeur. Ne demandez ni n’affichez de mot de passe, de jeton ou de clé ; écrivez le placeholder {{vw:item}} (mot de passe) ou {{vw:item:field}} dans une chaîne d’argument. Champ : username, totp, notes, uri ; tout autre nom est un champ personnalisé ({{vw:item:name}}) ; le préfixe field: n’est nécessaire que si le champ personnalisé porte le nom d’un champ intégré (field:notes). http_request à la place de curl : une requête avec un jeton, Basic via basic_auth. exec à la place de Bash/PowerShell lorsqu’une commande a besoin d’un secret : le placeholder devient une variable d’environnement (en bash, utilisez des guillemets doubles). write_file à la place de l’écriture à la main d’un fichier (.env, netrc, JSON) contenant un secret. La sortie est nettoyée de la valeur. Un Bash ordinaire exécute un placeholder littéralement. En cas de refus ou de coffre verrouillé : ne répétez pas l’appel, informez l’utilisateur.",
+  "engine.mcp.instructions": "N’appliquez les secrets qu’avec ces outils : l’agent ne voit jamais la valeur. Ne demandez ni n’affichez jamais de mot de passe, de jeton ou de clé ; écrivez {{vw:item}} (mot de passe) ou {{vw:item:field}} dans un argument. Champ : username, totp, notes, uri ; tout autre nom est un champ personnalisé ({{vw:item:name}}) ; field: seulement pour un champ nommé comme un champ intégré (field:notes). Doute sur le nom ? find_items donne les noms et ids exacts ; {{vw:id:uuid}} désigne un élément par son id. http_request à la place de curl (Basic : basic_auth). exec à la place de Bash/PowerShell quand une commande a besoin d’un secret : le placeholder devient une variable d’environnement. write_file à la place de l’écriture d’un fichier (.env, netrc) contenant un secret. La sortie est nettoyée de la valeur. Un refus comporte un code et un conseil ; si le coffre est verrouillé ou si l’utilisateur a refusé, ne répétez pas l’appel, informez l’utilisateur.",
   "engine.mcp.httpRequest.description": "Une requête HTTP avec un secret, à la place de curl. Les placeholders {{vw:item[:field]}} sont autorisés dans url (sauf l’hôte), headers, query, body, json, basic_auth. Basic : basic_auth {username, password}, le broker calcule le base64. La réponse : status, headers (les valeurs de Set-Cookie sont masquées), body, le tout nettoyé de la valeur. Une redirection vers un autre hôte est envoyée sans en-têtes d’autorisation ni valeurs substituées. Champ : username, totp, notes, uri ou le nom d’un champ personnalisé (field:name, s’il porte le nom d’un champ intégré). destination_item : l’élément dont l’URI désigne l’adresse, pour une requête sans placeholder propre (par exemple avec un jeton remis plus tôt par le serveur) ; rien de l’élément n’est envoyé.",
   "engine.mcp.httpRequest.url": "URL http(s) ; la valeur d’un placeholder est encodée comme un composant d’URL",
   "engine.mcp.httpRequest.destinationItem": "un élément dont l’URI désigne l’adresse de cette requête, pour un appel sans placeholder de cet élément (par exemple avec un jeton remis plus tôt par le serveur) ; rien de l’élément n’est substitué. Sans lui, une adresse locale ou privée est fermée",
@@ -105,5 +102,33 @@
   "engine.mcp.exec.timeoutMs": "60000 par défaut, 600000 au maximum ; à l’expiration, l’arbre de processus est tué",
   "engine.mcp.exec.maxBytes": "limite de stdout et stderr dans la réponse, 100000 par défaut",
   "engine.mcp.writeFile.description": "Écrit un fichier à partir d’un modèle contenant un secret, à la place de l’écriture à la main (.env, netrc, JSON). Les placeholders {{vw:item[:field]}} sont substitués tels quels. Renvoie le chemin, la taille et le sha256, pas le contenu. Le chemin est absolu ; un fichier dans un dépôt git sans .gitignore, dans un dossier synchronisé, dans une configuration d’agent ou à côté du broker est rejeté. Champ : username, totp, notes, uri ou le nom d’un champ personnalisé (field:name, s’il porte le nom d’un champ intégré).",
-  "engine.mcp.writeFile.overwrite": "false par défaut : un fichier existant n’est pas écrasé"
+  "engine.mcp.writeFile.overwrite": "false par défaut : un fichier existant n’est pas écrasé",
+
+  "engine.lookup.itemNotFound": "aucun élément nommé « {item} » dans le coffre : {nothing}.",
+  "engine.lookup.itemNotFoundShortId": "aucun élément n’a l’id « {item} » ; cela ressemble à un id abrégé : {nothing}.",
+  "engine.lookup.idNotFound": "aucun élément n’a l’id « {item} » : {nothing}.",
+  "engine.lookup.fieldNotFound": "l’élément « {item} » n’a pas de champ « {field} » : {nothing}.",
+  "engine.lookup.fieldEmpty": "le champ « {field} » de l’élément « {item} » est vide : {nothing}.",
+  "engine.lookup.itemAmbiguous": "{count} éléments s’appellent « {item} » : {nothing}.",
+  "engine.lookup.fieldAmbiguous": "l’élément « {item} » a plusieurs champs personnalisés nommés « {field} » : {nothing}.",
+  "engine.lookup.hostNotAllowed": "l’adresse {host} n’est pas autorisée pour l’élément « {item} » : {nothing}.",
+  "engine.lookup.vaultLocked": "le coffre est verrouillé : {nothing}.",
+  "engine.hint.itemNotFoundNear": "Éléments les plus proches : {list}. Écrivez le nom exact ou la forme avec id, comme {form}. find_items cherche dans le coffre et donne les deux.",
+  "engine.hint.itemNotFoundNone": "Aucun élément n’a un nom proche. Appelez find_items avec un mot du nom pour chercher dans le coffre ; si l’élément n’y est pas, demandez à l’utilisateur s’il existe.",
+  "engine.hint.shortIdOne": "C’est le début de l’id de {list}. Écrivez l’id complet : {form}.",
+  "engine.hint.shortIdMany": "Éléments dont l’id commence ainsi : {list}. Écrivez l’id complet de celui que vous voulez, comme {form}.",
+  "engine.hint.shortIdNone": "Aucun élément n’a un id qui commence ainsi. Appelez find_items pour obtenir les noms exacts et les ids complets.",
+  "engine.hint.idUnknown": "Le coffre n’a aucun élément avec cet id (il a peut-être été supprimé ou se trouve dans un autre coffre). Appelez find_items pour voir les éléments utilisables.",
+  "engine.hint.fieldNotFound": "L’élément a ces champs : {fields}. Écrivez {{vw:item:field}} avec l’un d’eux ; un champ personnalisé nommé comme un champ intégré exige le préfixe field:.",
+  "engine.hint.fieldNotFoundNone": "L’élément n’a aucun champ avec une valeur. Demandez à l’utilisateur de le remplir dans le coffre.",
+  "engine.hint.fieldEmpty": "Le champ existe mais n’a pas de valeur : demandez à l’utilisateur de le remplir dans le coffre.",
+  "engine.hint.fieldEmptyOthers": "Le champ existe mais n’a pas de valeur : demandez à l’utilisateur de le remplir dans le coffre, ou utilisez un champ qui en a une : {fields}.",
+  "engine.hint.itemAmbiguous": "Candidats : {list}. Écrivez la forme avec id de celui que vous voulez, comme {form}, ou demandez à l’utilisateur de renommer les éléments.",
+  "engine.hint.fieldAmbiguous": "Demandez à l’utilisateur de renommer l’un de ces champs dans le coffre.",
+  "engine.hint.hostNotAllowed": "L’élément n’autorise que ces adresses : {hosts}. Envoyez la requête à l’une d’elles ; si cette adresse est la bonne, demandez à l’utilisateur de l’ajouter à l’élément dans le coffre. Ne répétez pas l’appel avec cette adresse.",
+  "engine.hint.hostNotAllowedNoUri": "L’élément n’a aucune URI http(s) pouvant correspondre à cette adresse. Demandez à l’utilisateur d’ajouter {host} à l’élément dans le coffre.",
+  "engine.hint.vaultLocked": "Ne répétez pas l’appel ; demandez à l’utilisateur de déverrouiller le coffre dans la fenêtre du broker (elle est ouverte) et réessayez après sa réponse.",
+  "engine.mcp.findItems.description": "Trouve des éléments dans le coffre par un mot du nom, du dossier, de l’adresse ou du nom d’un champ. Renvoie les noms exacts, les ids, les noms de champs, les adresses et les placeholders à copier ({{vw:name}}, {{vw:id:uuid}}). Ne renvoie jamais de valeur. À utiliser avant d’écrire un placeholder dont vous n’êtes pas sûr.",
+  "engine.mcp.findItems.query": "Mots à chercher ; vide : liste les éléments.",
+  "engine.mcp.findItems.limit": "Nombre d’éléments à renvoyer (20 par défaut, 100 au maximum)."
 }

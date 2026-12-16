@@ -312,7 +312,7 @@ impl Engine {
         let decision = match l.authorize(ACTION_HTTP, &start_host, "").await {
             Ok(d) => d,
             Err(err) => {
-                if let ToolErr::Denied(reason) = &err {
+                if let Some(reason) = err.denied_reason() {
                     let mut ev = Event {
                         tool: ACTION_HTTP.into(),
                         method: method.clone(),
@@ -321,6 +321,7 @@ impl Engine {
                         status: "denied".into(),
                         decision: "deny".into(),
                         error: format!("denied {reason}"),
+                        code: err.code().to_string(),
                         ..Event::default()
                     };
                     l.tag(&mut ev);

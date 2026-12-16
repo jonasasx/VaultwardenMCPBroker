@@ -1,4 +1,4 @@
-//! MCP server over stdio: JSON-RPC lines, tools `http_request`, `exec`, `write_file`.
+//! MCP server over stdio: JSON-RPC lines, tools `http_request`, `exec`, `write_file`, `find_items`.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -19,7 +19,7 @@ pub fn instructions() -> String {
 /// Protocol versions the server speaks, newest first. An unknown version gets the newest.
 pub const SUPPORTED_VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
-/// The `tools/list` answer: the three tools with their input schemas, described in the language of the broker.
+/// The `tools/list` answer: the four tools with their input schemas, described in the language of the broker.
 #[must_use]
 pub fn tools() -> serde_json::Value {
     let s = json!({"type": "string"});
@@ -59,6 +59,15 @@ pub fn tools() -> serde_json::Value {
                 "path": s,
                 "template": s,
                 "overwrite": {"type": "boolean", "description": i18n::t!("engine.mcp.writeFile.overwrite")}
+            }}
+        },
+        {
+            "name": "find_items",
+            "description": i18n::t!("engine.mcp.findItems.description"),
+            "annotations": {"readOnlyHint": true, "openWorldHint": false},
+            "inputSchema": {"type": "object", "properties": {
+                "query": {"type": "string", "description": i18n::t!("engine.mcp.findItems.query")},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": i18n::t!("engine.mcp.findItems.limit")}
             }}
         }
     ])
@@ -216,7 +225,7 @@ impl Server {
                     send(writer, rpc_error(&id, -32602, "invalid params")).await;
                     return;
                 };
-                if !matches!(name, "http_request" | "exec" | "write_file") {
+                if !matches!(name, "http_request" | "exec" | "write_file" | "find_items") {
                     send(writer, rpc_error(&id, -32602, "unknown tool")).await;
                     return;
                 }
@@ -237,14 +246,18 @@ impl Server {
                     Arc::clone(cancels),
                 );
                 tasks.spawn(async move {
-                    let (text, is_err) = engine.call_tool_cancel(&name, &args, &tok).await;
+                    let out = engine.call_tool_reply(&name, &args, &tok).await;
                     cancels
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner)
                         .remove(&key);
-                    let mut res = json!({"content": [{"type": "text", "text": text}]});
-                    if is_err {
+                    let mut res = json!({"content": [{"type": "text", "text": out.text}]});
+                    if out.is_error {
                         res["isError"] = json!(true);
+                    }
+                    // an error that has a code goes out as a structure too: the agent reads the code and the lists
+                    if let Some(v) = out.structured {
+                        res["structuredContent"] = v;
                     }
                     send(&writer, reply(&id, &res)).await;
                 });
@@ -278,6 +291,7 @@ mod tests {
             "uri",
             "{{vw:item:name}}",
             "field:",
+            "find_items",
         ] {
             assert!(ins.contains(w), "{w}");
         }
@@ -286,8 +300,45 @@ mod tests {
     #[test]
     fn tools_list_size() {
         let t = tools();
-        assert_eq!(t.as_array().unwrap().len(), 3);
-        assert!(t.to_string().len() <= 6000);
+        assert_eq!(t.as_array().unwrap().len(), 4);
+        assert!(t.to_string().len() <= 7000, "{}", t.to_string().len());
+    }
+
+    #[test]
+    fn find_items_is_read_only_and_described_in_every_language() {
+        let t = tools();
+        let f = &t[3];
+        assert_eq!(f["name"], "find_items");
+        assert_eq!(f["annotations"]["readOnlyHint"], true);
+        let props = f["inputSchema"]["properties"].as_object().unwrap();
+        assert_eq!(props.len(), 2);
+        assert_eq!(props["query"]["type"], "string");
+        assert_eq!(props["limit"]["type"], "integer");
+        assert_eq!(props["limit"]["maximum"], 100);
+        // nothing is required: no query lists the items
+        assert!(f["inputSchema"].get("required").is_none());
+        let en = i18n::tl!(i18n::Lang::En, "engine.mcp.findItems.description");
+        for lang in i18n::Lang::ALL {
+            for key in [
+                "engine.mcp.findItems.description",
+                "engine.mcp.findItems.query",
+                "engine.mcp.findItems.limit",
+            ] {
+                assert!(!i18n::tl!(lang, key).is_empty(), "{} {key}", lang.id());
+            }
+            let d = i18n::tl!(lang, "engine.mcp.findItems.description");
+            assert!(
+                d.contains("{{vw:"),
+                "{}: the placeholder forms are in the description",
+                lang.id()
+            );
+            if lang != i18n::Lang::En {
+                assert_ne!(d, en, "{} is not translated", lang.id());
+            }
+            // the agent is told, in every language, to look an item up before it writes a placeholder
+            let ins = i18n::tl!(lang, "engine.mcp.instructions");
+            assert!(ins.contains("find_items"), "{}: {ins}", lang.id());
+        }
     }
 
     #[test]
@@ -329,7 +380,7 @@ mod tests {
                 assert!(m.contains("destination_item"), "{} {key}: {m}", lang.id());
             }
         }
-        assert!(t.to_string().len() <= 6000);
+        assert!(t.to_string().len() <= 7000);
     }
 
     #[test]

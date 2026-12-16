@@ -16,6 +16,7 @@ import {
   lastUsed,
   OUTCOMES,
   outcomeLabel,
+  splitRef,
   startOfLocalDayUtc,
 } from './format';
 
@@ -190,6 +191,48 @@ describe('log', () => {
     try {
       expect(describeEvent({ t: '2026-12-12T09:00:00Z', tool: 'vault', note: 'lock' })).toMatchObject({ agent: 'Брокер', action: 'Хранилище заблокировано', result: 'Выполнено' });
       expect(outcomeLabel('locked')).toBe('Хранилище было заблокировано');
+    } finally {
+      await chooseLocale(null);
+    }
+  });
+});
+
+describe('log: refused lookups in words', () => {
+  const base = { t: '2026-12-12T18:10:09Z', tool: 'exec', client: 'claude-code', status: 'error' };
+  it('an item that was not found names the closest items', () => {
+    const v = describeEvent({ ...base, error: 'secret item_not_found', code: 'item_not_found', ref: 'ivolynkin sudo (Hetzner…:password', options: ['ivolynkin sudo (Hetzner/corp servers)'], hint: 'Closest items: ...' });
+    expect(v.detail).toBe('Item not found: "ivolynkin sudo (Hetzner…"; closest: ivolynkin sudo (Hetzner/corp servers)');
+    expect(v.outcome).toBe('error');
+    expect(v.record).toBe('ivolynkin sudo (Hetzner… (password)');
+    expect(v.haystack).toContain('closest');
+  });
+  it('without a close name, a wrong field, an empty one, ambiguity and an address', () => {
+    expect(describeEvent({ ...base, code: 'item_not_found', ref: 'zzz:password' }).detail).toBe('Item not found: "zzz"');
+    expect(describeEvent({ ...base, code: 'field_not_found', ref: 'Git:tokn', options: ['username', 'password'] }).detail).toBe('No field "tokn" in "Git"; it has: username, password');
+    expect(describeEvent({ ...base, code: 'field_empty', ref: 'Git:key' }).detail).toBe('The field "key" of "Git" is empty');
+    expect(describeEvent({ ...base, code: 'item_ambiguous', ref: 'Git:password', options: ['Git', 'Git'] }).detail).toBe('Several items are named "Git": Git, Git');
+    const h = describeEvent({ ...base, tool: 'http_request', status: 'denied', decision: 'deny', code: 'host_not_allowed', ref: 'Git', options: ['https://git.example.test'] });
+    expect(h.detail).toBe('Address not allowed for "Git"; it allows: https://git.example.test');
+    expect(h.outcome).toBe('denied');
+  });
+  it('the id form keeps its colon in the item', () => {
+    const id = '1f6b009f-aaaa-4bbb-8ccc-000000000001';
+    expect(splitRef(`id:${id}:totp`)).toEqual({ item: `id:${id}`, field: 'totp' });
+    expect(splitRef('Git:field:API key')).toEqual({ item: 'Git', field: 'field:API key' });
+    expect(splitRef('Git')).toEqual({ item: 'Git', field: '' });
+  });
+  it('a search shows its query, a lock refusal is recognised by its code or its old text', () => {
+    expect(describeEvent({ t: base.t, tool: 'find_items', client: 'codex', status: 'ok', query: 'tracker', note: '2 of 2' })).toMatchObject({ action: 'Item search', detail: 'Searched for "tracker"' });
+    expect(describeEvent({ t: base.t, tool: 'find_items', client: 'codex', status: 'ok' }).detail).toBe('Listed the items');
+    expect(isLockedRefusal({ ...base, code: 'vault_locked' })).toBe(true);
+    expect(isLockedRefusal({ ...base, error: 'secret vault_locked' })).toBe(true);
+    expect(isLockedRefusal({ ...base, error: 'secret locked' })).toBe(true);
+  });
+  it('is worded in the language of the window', async () => {
+    await chooseLocale('ru');
+    try {
+      expect(describeEvent({ ...base, code: 'item_not_found', ref: 'x:password', options: ['y'] }).detail).toMatch(/y/);
+      expect(describeEvent({ ...base, code: 'item_not_found', ref: 'x:password', options: ['y'] }).detail).not.toMatch(/^Item not found/);
     } finally {
       await chooseLocale(null);
     }

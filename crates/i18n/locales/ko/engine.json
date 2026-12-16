@@ -1,11 +1,8 @@
 {
   "engine.nothingSent": "아무것도 전송하거나 실행하지 않았습니다",
 
-  "engine.secret.unavailable": "비밀 값을 사용할 수 없습니다. 항목 또는 필드를 찾지 못했거나 이 항목에 허용되지 않은 주소입니다: {nothing}. 플레이스홀더의 철자와 주소를 확인하세요. 둘 다 맞다면 호출을 반복하지 말고 사용자에게 보관함의 항목과 그 주소를 확인해 달라고 요청하세요.",
-  "engine.secret.locked": "보관함이 잠겨 있습니다: {nothing}. 호출을 반복하지 마세요. 사용자에게 브로커 창(열려 있음)에서 보관함의 잠금을 해제해 달라고 요청하고, 사용자가 답한 후에 다시 시도하세요.",
   "engine.secret.lockedHeadless": "보관함이 잠겨 있으며 브로커가 창을 직접 표시할 수 없습니다 (이 컴퓨터에 디스플레이가 없거나 브로커가 사용자의 세션에서 실행되지 않음): {nothing}. 호출을 반복하지 마세요. 사용자에게 시작 메뉴의 \"Vaultwarden MCP Broker\" 바로 가기로 창을 열거나, 이 컴퓨터의 터미널에서 다음 명령 중 하나를 실행해 달라고 요청하세요: `vaultwarden-mcp-broker unlock` (보관함 비밀번호) 또는 `vaultwarden-mcp-broker watch` (요청). 사용자가 답한 후에 다시 시도하세요.",
   "engine.secret.notLoggedIn": "보관함에 로그인되어 있지 않습니다: {nothing}. 호출을 반복하지 마세요. 사용자에게 보관함을 연결해 달라고 요청하세요.",
-  "engine.secret.ambiguous": "{place}의 비밀 값이 모호합니다 (이 이름을 가진 항목 또는 필드가 여러 개): {nothing}. 사용자에게 항목 또는 필드의 이름을 바꿔 달라고 요청하세요.",
   "engine.secret.sourceDown": "비밀 값의 출처를 사용할 수 없습니다 (브로커가 실행 중이 아니거나 응답하지 않음): {nothing}. 호출을 반복하지 마세요. 사용자에게 브로커를 시작해 달라고 요청하세요 (vaultwarden-mcp-broker daemon).",
   "engine.secret.badResponse": "비밀 값의 출처가 올바르지 않은 응답을 보냈습니다: {nothing}. 호출을 반복하지 말고 사용자에게 알리세요.",
 
@@ -92,7 +89,7 @@
   "engine.wrap.notSent": "vaultwarden-mcp-broker: {message} 호출은 전송되지 않았습니다.",
   "engine.wrap.contentHidden": "[{kind}을(를) 브로커가 숨겼습니다: 비밀 값이 드러날 수 있습니다]",
 
-  "engine.mcp.instructions": "비밀 값은 이 도구로만 적용하세요. 에이전트는 값을 볼 수 없습니다. 비밀번호, 토큰, 키를 요구하거나 출력하지 말고 인수 문자열에 플레이스홀더 {{vw:item}} (비밀번호) 또는 {{vw:item:field}}를 쓰세요. 필드: username, totp, notes, uri. 그 외의 이름은 사용자 지정 필드입니다 ({{vw:item:name}}). 접두사 field:는 사용자 지정 필드의 이름이 기본 필드와 같을 때만 필요합니다 (field:notes). curl 대신 http_request: 토큰이 있는 요청, Basic은 basic_auth로. 명령에 비밀 값이 필요하면 Bash/PowerShell 대신 exec: 플레이스홀더는 환경 변수가 됩니다 (bash에서는 큰따옴표 사용). 비밀 값이 들어간 파일(.env, netrc, JSON)을 직접 쓰는 대신 write_file. 출력에서는 값이 제거됩니다. 일반 Bash는 플레이스홀더를 문자 그대로 실행합니다. 거부되거나 보관함이 잠긴 경우에는 호출을 반복하지 말고 사용자에게 알리세요.",
+  "engine.mcp.instructions": "비밀 값은 이 도구로만 적용하세요. 에이전트는 값을 볼 수 없습니다. 비밀번호, 토큰, 키를 요구하거나 출력하지 말고 인수에 {{vw:item}} (비밀번호) 또는 {{vw:item:field}}를 쓰세요. 필드: username, totp, notes, uri. 그 외의 이름은 사용자 지정 필드입니다 ({{vw:item:name}}). 접두사 field:는 기본 필드와 이름이 같은 사용자 지정 필드에만 필요합니다 (field:notes). 이름이 불확실하면 find_items로 정확한 이름과 id를 확인하세요. {{vw:id:uuid}}는 id로 항목을 지정합니다. curl 대신 http_request (Basic은 basic_auth). 명령에 비밀 값이 필요하면 Bash/PowerShell 대신 exec: 플레이스홀더는 환경 변수가 됩니다. 비밀 값이 들어간 파일(.env, netrc)은 write_file로 쓰세요. 출력에서는 값이 제거됩니다. 거부에는 코드와 힌트가 붙습니다. 보관함이 잠겼거나 사용자가 거부했다면 호출을 반복하지 말고 사용자에게 알리세요.",
   "engine.mcp.httpRequest.description": "curl 대신 비밀 값이 포함된 HTTP 요청. 플레이스홀더 {{vw:item[:field]}}는 url(호스트 제외), headers, query, body, json, basic_auth에 쓸 수 있습니다. Basic: basic_auth {username, password}, base64는 브로커가 계산합니다. 응답: status, headers (Set-Cookie 값은 숨김), body, 모두 값이 제거된 상태입니다. 다른 호스트로의 리디렉션은 인증 헤더와 대체된 값 없이 전송됩니다. 필드: username, totp, notes, uri 또는 사용자 지정 필드의 이름 (기본 필드와 이름이 같으면 field:name). destination_item: 자체 플레이스홀더가 없는 요청(예: 서버가 앞서 발급한 토큰을 쓰는 경우)에서 URI가 그 주소를 명시하는 항목. 항목의 내용은 전혀 전송되지 않습니다.",
   "engine.mcp.httpRequest.url": "http(s) URL. 플레이스홀더의 값은 URL 구성 요소로 인코딩됩니다",
   "engine.mcp.httpRequest.destinationItem": "이 요청의 주소를 URI가 명시하는 항목. 그 항목의 플레이스홀더가 없는 호출(예: 서버가 앞서 발급한 토큰을 쓰는 경우)에 사용합니다. 항목의 내용은 전혀 대체되지 않습니다. 이것이 없으면 로컬 또는 사설 주소는 차단됩니다",
@@ -105,5 +102,33 @@
   "engine.mcp.exec.timeoutMs": "기본값 60000, 최대 600000. 시간이 만료되면 프로세스 트리를 종료합니다",
   "engine.mcp.exec.maxBytes": "응답에 포함할 stdout과 stderr의 제한, 기본값 100000",
   "engine.mcp.writeFile.description": "직접 쓰는 대신 비밀 값이 포함된 템플릿으로 파일을 씁니다 (.env, netrc, JSON). 플레이스홀더 {{vw:item[:field]}}는 그대로 대체됩니다. 내용이 아니라 경로, 크기, sha256을 반환합니다. 경로는 절대 경로여야 하며, .gitignore가 없는 git 저장소, 동기화 폴더, 에이전트 설정 또는 브로커 옆의 파일은 거부됩니다. 필드: username, totp, notes, uri 또는 사용자 지정 필드의 이름 (기본 필드와 이름이 같으면 field:name).",
-  "engine.mcp.writeFile.overwrite": "기본값 false: 기존 파일을 덮어쓰지 않습니다"
+  "engine.mcp.writeFile.overwrite": "기본값 false: 기존 파일을 덮어쓰지 않습니다",
+
+  "engine.lookup.itemNotFound": "보관함에 “{item}”(이)라는 이름의 항목이 없습니다: {nothing}.",
+  "engine.lookup.itemNotFoundShortId": "id가 “{item}”인 항목이 없습니다. 줄여 쓴 id로 보입니다: {nothing}.",
+  "engine.lookup.idNotFound": "id가 “{item}”인 항목이 없습니다: {nothing}.",
+  "engine.lookup.fieldNotFound": "항목 “{item}”에 “{field}” 필드가 없습니다: {nothing}.",
+  "engine.lookup.fieldEmpty": "항목 “{item}”의 “{field}” 필드가 비어 있습니다: {nothing}.",
+  "engine.lookup.itemAmbiguous": "이름이 “{item}”인 항목이 {count}개 있습니다: {nothing}.",
+  "engine.lookup.fieldAmbiguous": "항목 “{item}”에 이름이 “{field}”인 사용자 지정 필드가 여러 개 있습니다: {nothing}.",
+  "engine.lookup.hostNotAllowed": "항목 “{item}”에서는 주소 {host}을(를) 허용하지 않습니다: {nothing}.",
+  "engine.lookup.vaultLocked": "보관함이 잠겨 있습니다: {nothing}.",
+  "engine.hint.itemNotFoundNear": "비슷한 항목: {list}. 정확한 이름이나 {form} 같은 id 형식으로 쓰세요. find_items로 보관함을 검색하면 둘 다 확인할 수 있습니다.",
+  "engine.hint.itemNotFoundNone": "이름이 비슷한 항목이 없습니다. 이름의 일부로 find_items를 호출해 보관함을 검색하세요. 항목이 없으면 그 항목이 실제로 있는지 사용자에게 물어보세요.",
+  "engine.hint.shortIdOne": "{list}의 id 앞부분입니다. 전체 id를 쓰세요: {form}.",
+  "engine.hint.shortIdMany": "id가 그 문자열로 시작하는 항목: {list}. 원하는 항목의 전체 id를 {form}처럼 쓰세요.",
+  "engine.hint.shortIdNone": "id가 그 문자열로 시작하는 항목이 없습니다. find_items를 호출해 정확한 이름과 전체 id를 확인하세요.",
+  "engine.hint.idUnknown": "이 id의 항목이 보관함에 없습니다 (삭제되었거나 다른 보관함에 있을 수 있습니다). find_items를 호출해 사용할 수 있는 항목을 확인하세요.",
+  "engine.hint.fieldNotFound": "항목에는 다음 필드가 있습니다: {fields}. 이 중 하나로 {{vw:item:field}}를 쓰세요. 기본 필드와 이름이 같은 사용자 지정 필드에는 접두사 field:가 필요합니다.",
+  "engine.hint.fieldNotFoundNone": "항목에 값이 있는 필드가 없습니다. 보관함에서 입력해 달라고 사용자에게 요청하세요.",
+  "engine.hint.fieldEmpty": "필드는 있지만 값이 없습니다. 보관함에서 입력해 달라고 사용자에게 요청하세요.",
+  "engine.hint.fieldEmptyOthers": "필드는 있지만 값이 없습니다. 보관함에서 입력해 달라고 사용자에게 요청하거나, 값이 있는 필드를 사용하세요: {fields}.",
+  "engine.hint.itemAmbiguous": "후보: {list}. 원하는 항목을 {form} 같은 id 형식으로 쓰거나, 항목 이름을 바꿔 달라고 사용자에게 요청하세요.",
+  "engine.hint.fieldAmbiguous": "보관함에서 이 필드 중 하나의 이름을 바꿔 달라고 사용자에게 요청하세요.",
+  "engine.hint.hostNotAllowed": "이 항목은 다음 주소만 허용합니다: {hosts}. 그중 하나로 요청을 보내세요. 이 주소가 맞다면 보관함의 항목에 추가해 달라고 사용자에게 요청하세요. 이 주소로 호출을 반복하지 마세요.",
+  "engine.hint.hostNotAllowedNoUri": "이 주소와 일치할 수 있는 http(s) URI가 항목에 없습니다. 보관함의 항목에 {host}을(를) 추가해 달라고 사용자에게 요청하세요.",
+  "engine.hint.vaultLocked": "호출을 반복하지 마세요. 브로커 창(열려 있습니다)에서 보관함 잠금을 해제해 달라고 사용자에게 요청하고, 답변이 있은 뒤 다시 시도하세요.",
+  "engine.mcp.findItems.description": "이름, 폴더, 주소, 필드 이름의 일부로 보관함의 항목을 찾습니다. 정확한 이름, id, 필드 이름, 주소, 복사해 쓸 플레이스홀더({{vw:name}}, {{vw:id:uuid}})를 반환합니다. 값은 반환하지 않습니다. 플레이스홀더가 확실하지 않을 때 쓰기 전에 사용하세요.",
+  "engine.mcp.findItems.query": "찾을 단어. 비워 두면 항목 목록을 반환합니다.",
+  "engine.mcp.findItems.limit": "반환할 항목 수 (기본값 20, 최대 100)."
 }

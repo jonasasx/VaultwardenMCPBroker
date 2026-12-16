@@ -267,5 +267,17 @@
   "cli.unlock.needTerminal": "Нет терминала, в котором можно ввести пароль. Передайте его на стандартный ввод с флагом --password-stdin (добавьте --server и --email, если они не сохранены, и --code для приложения-аутентификатора): vaultwarden-mcp-broker unlock --server URL --email E --password-stdin < файл",
   "cli.watch.needTerminal": "`watch` — интерактивная команда, ей нужен терминал. Без терминала посмотрите запросы командой `vaultwarden-mcp-broker approvals` и ответьте командой `vaultwarden-mcp-broker approve <номер> once|always|deny`.",
   "cli.settings.desc.user_verification": "off (по умолчанию) или ask (операционная система спрашивает вас на экране перед отправкой входа, ослаблением защиты и допуском агента)",
-  "cli.unlock.emailCodeSent": "Код отправлен на почту учётной записи. Запустите команду снова в течение двух минут с --code <код> (пароль снова передаётся на стандартный ввод)."
+  "cli.unlock.emailCodeSent": "Код отправлен на почту учётной записи. Запустите команду снова в течение двух минут с --code <код> (пароль снова передаётся на стандартный ввод).",
+
+  "cli.log.findItems": "поиск записей: «{query}»",
+  "cli.log.refused.itemNotFound": "запись не найдена: «{item}»",
+  "cli.log.refused.itemNotFoundNear": "запись не найдена: «{item}»; ближайшие: {options}",
+  "cli.log.refused.fieldNotFound": "у «{item}» нет поля «{field}»; есть: {options}",
+  "cli.log.refused.fieldNotFoundBare": "у «{item}» нет поля «{field}»",
+  "cli.log.refused.fieldEmpty": "поле «{field}» записи «{item}» пусто",
+  "cli.log.refused.itemAmbiguous": "несколько записей с именем «{item}»: {options}",
+  "cli.log.refused.fieldAmbiguous": "несколько полей «{field}» у «{item}»",
+  "cli.log.refused.hostNotAllowed": "адрес не разрешён для «{item}»; разрешены: {options}",
+  "cli.log.refused.hostNotAllowedBare": "адрес не разрешён для «{item}»",
+  "cli.log.refused.vaultLocked": "хранилище заблокировано"
 }

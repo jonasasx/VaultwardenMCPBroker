@@ -47,6 +47,8 @@ pub(crate) struct ApiCipher {
     pub id: String,
     #[serde(rename = "organizationId")]
     pub organization_id: Option<String>,
+    #[serde(default, rename = "folderId")]
+    pub folder_id: Option<String>,
     #[serde(default, rename = "type")]
     pub kind: i64,
     pub name: Option<String>,
@@ -62,6 +64,10 @@ pub(crate) struct VaultData {
     pub user_key: Option<Arc<KeyCell>>,
     pub enc_priv_key: String,
     pub org_keys: HashMap<String, Arc<KeyCell>>,
+    /// Organization names (plain text in the sync answer), by organization id.
+    pub org_names: HashMap<String, String>,
+    /// Folder names (encrypted with the user key), by folder id.
+    pub folders: HashMap<String, String>,
     pub ciphers: Vec<ApiCipher>,
     pub by_id: HashMap<String, usize>,
     pub synced: bool,
@@ -104,6 +110,8 @@ impl Session {
                 user_key: Some(Arc::new(KeyCell::new(user_key))),
                 enc_priv_key,
                 org_keys: HashMap::new(),
+                org_names: HashMap::new(),
+                folders: HashMap::new(),
                 ciphers: Vec::new(),
                 by_id: HashMap::new(),
                 synced: false,
@@ -152,6 +160,8 @@ impl Session {
         }
         d.ciphers.clear();
         d.by_id.clear();
+        d.org_names.clear();
+        d.folders.clear();
         d.synced = false;
         d.enc_priv_key.clear();
     }

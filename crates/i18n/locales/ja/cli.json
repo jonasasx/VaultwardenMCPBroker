@@ -267,5 +267,17 @@
   "cli.unlock.needTerminal": "パスワードを入力できるターミナルがありません。--password-stdin を付けて標準入力から渡してください（サーバーとメールが未保存なら --server と --email、認証アプリを使う場合は --code も追加）: vaultwarden-mcp-broker unlock --server URL --email E --password-stdin < ファイル",
   "cli.watch.needTerminal": "`watch` は対話型でターミナルが必要です。ターミナルがない場合は、`vaultwarden-mcp-broker approvals` でリクエストを一覧表示し、`vaultwarden-mcp-broker approve <番号> once|always|deny` で回答してください。",
   "cli.settings.desc.user_verification": "off（既定）または ask（サインインの送信、保護の低下、エージェントの許可の前に、オペレーティングシステムが画面で確認します）",
-  "cli.unlock.emailCodeSent": "アカウントのメールにコードを送信しました。2 分以内に --code <コード> を付けてコマンドを再実行してください（パスワードはもう一度標準入力から渡します）。"
+  "cli.unlock.emailCodeSent": "アカウントのメールにコードを送信しました。2 分以内に --code <コード> を付けてコマンドを再実行してください（パスワードはもう一度標準入力から渡します）。",
+
+  "cli.log.findItems": "アイテムを検索: 「{query}」",
+  "cli.log.refused.itemNotFound": "アイテムが見つかりません: 「{item}」",
+  "cli.log.refused.itemNotFoundNear": "アイテムが見つかりません: 「{item}」。近いもの: {options}",
+  "cli.log.refused.fieldNotFound": "「{item}」にフィールド「{field}」はありません。あるもの: {options}",
+  "cli.log.refused.fieldNotFoundBare": "「{item}」にフィールド「{field}」はありません",
+  "cli.log.refused.fieldEmpty": "「{item}」のフィールド「{field}」は空です",
+  "cli.log.refused.itemAmbiguous": "「{item}」という名前のアイテムが複数あります: {options}",
+  "cli.log.refused.fieldAmbiguous": "「{item}」に「{field}」というフィールドが複数あります",
+  "cli.log.refused.hostNotAllowed": "「{item}」ではこのアドレスは許可されていません。許可: {options}",
+  "cli.log.refused.hostNotAllowedBare": "「{item}」ではこのアドレスは許可されていません",
+  "cli.log.refused.vaultLocked": "保管庫がロックされています"
 }

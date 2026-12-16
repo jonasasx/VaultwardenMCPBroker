@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use engine::{
-    ACTION_HTTP, ACTION_MCP, Decision, DecisionStore, always_allowed, uri_binding_matches,
-    uri_binding_mismatch, uri_hosts,
+    ACTION_HTTP, ACTION_MCP, Candidate, Decision, DecisionStore, ErrorKind, ItemMeta, LookupDetail,
+    always_allowed, uri_binding_matches, uri_binding_mismatch, uri_hosts, uri_origins,
 };
 use serde_json::json;
 use vwclient::Secret;
@@ -19,7 +19,7 @@ use crate::audit::AuditLog;
 use crate::clock::Clock;
 use crate::proto::WireDetails;
 use crate::settings::{DecisionsFileStore, SettingsStore};
-use crate::vault::{Vault, VaultError};
+use crate::vault::{LookupFail, Vault, VaultError};
 use crate::window::Window;
 
 /// How long the permission of "allow once" stays valid for the remaining fields of the same call.
@@ -164,6 +164,77 @@ impl From<&VaultError> for GateError {
     }
 }
 
+/// A refusal of the gate with what helps the agent to do better: the exact reason where the class is not enough,
+/// and the names the lookup found (the closest items, the items that share a name, the fields, the addresses).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GateFail {
+    /// The class (the code of the IPC answer).
+    pub error: GateError,
+    /// The exact reason (`item_not_found`, `field_not_found`, `field_empty`, `item_ambiguous`,
+    /// `field_ambiguous`, `host_not_allowed`, `vault_locked`); `None` for the classes that need none.
+    pub reason: Option<&'static str>,
+    /// Names and ids that explain the refusal (never a value).
+    pub detail: Option<Box<LookupDetail>>,
+}
+
+impl From<GateError> for GateFail {
+    fn from(error: GateError) -> Self {
+        let reason = match error {
+            GateError::NotFound => Some(ErrorKind::ItemNotFound.as_str()),
+            GateError::Ambiguous => Some(ErrorKind::ItemAmbiguous.as_str()),
+            GateError::HostDenied => Some(ErrorKind::HostDenied.as_str()),
+            GateError::Locked => Some(ErrorKind::Locked.as_str()),
+            _ => None,
+        };
+        GateFail {
+            error,
+            reason,
+            detail: None,
+        }
+    }
+}
+
+impl From<LookupFail> for GateFail {
+    fn from(f: LookupFail) -> Self {
+        let mut g = GateFail::from(GateError::from(&f.error));
+        if let Some(k) = f.reason {
+            g.reason = Some(k.as_str());
+        }
+        g.detail = f.detail.filter(|d| !d.is_empty());
+        g
+    }
+}
+
+impl GateFail {
+    /// The address of the call is not one of the item's URIs; the answer names the item and the addresses it
+    /// allows.
+    fn host_denied(item: &vwclient::ItemRef) -> Self {
+        let mut g = GateFail::from(GateError::HostDenied);
+        g.detail = Some(Box::new(LookupDetail {
+            item: Some(Candidate {
+                id: item.id.clone(),
+                name: item.name.clone(),
+                folder: None,
+                org: None,
+            }),
+            hosts: uri_origins(&item.uris),
+            ..LookupDetail::default()
+        }));
+        g
+    }
+}
+
+/// A request for the items that match a query (`find_items`).
+#[derive(Clone, Debug, Default)]
+pub struct FindReq {
+    /// Agent name the client reports (may be empty).
+    pub client: String,
+    /// Words to look for; empty lists the items.
+    pub query: String,
+    /// The most items to return.
+    pub limit: usize,
+}
+
 /// What the gate asks the policy about.
 fn details_scheme(d: &WireDetails) -> &str {
     if d.scheme.is_empty() {
@@ -184,6 +255,12 @@ struct Question<'a> {
     details: &'a WireDetails,
     host_mismatch: bool,
     record_hosts: &'a [String],
+    /// What the card calls the record: its name in the vault (the agent may have written an id or an inexact
+    /// name). Empty: the reference as written. The decisions are kept under the reference.
+    label: &'a str,
+    /// The reference names the record exactly (its exact name or `id:<uuid>`): only then is an "always" decision
+    /// kept or read; for a folded name the same text may mean another record later, so the answer counts as once.
+    exact: bool,
 }
 
 /// The gate.
@@ -302,6 +379,8 @@ impl Gate {
             details,
             host_mismatch,
             record_hosts,
+            label,
+            exact,
         } = q;
         // unattended mode: nobody is asked. The host binding stays: a record that has URIs is not released to a host
         // that none of them admits (the same refusal as with the binding on, whatever its setting)
@@ -320,7 +399,7 @@ impl Gate {
         // wrapped MCP tool (left by an older version) is not honoured
         // a question with no field is a `destination_item` call (an address, no value): it is never remembered, so
         // an "always" answered for it cannot release a value of the same item to the same host
-        let may_remember = always_allowed(action) && !fields.is_empty();
+        let may_remember = always_allowed(action) && !fields.is_empty() && exact;
         let stored = || {
             may_remember && self.decisions.get(client, item, scope) == Some(Decision::AllowAlways)
         };
@@ -346,7 +425,7 @@ impl Gate {
             .ask(AskRequest {
                 client: client.to_string(),
                 agent: conn.agent.clone(),
-                item: item.to_string(),
+                item: if label.is_empty() { item } else { label }.to_string(),
                 fields: fields.to_vec(),
                 host: host.to_string(),
                 action: action.to_string(),
@@ -382,14 +461,12 @@ impl Gate {
     ///
     /// # Errors
     /// See [`GateError`].
-    pub async fn resolve(&self, conn: &ConnCtx, r: &ResolveReq) -> Result<ResolveOk, GateError> {
+    pub async fn resolve(&self, conn: &ConnCtx, r: &ResolveReq) -> Result<ResolveOk, GateFail> {
         self.require_unlocked()?;
         self.vault.touch();
-        let item = self
-            .vault
-            .find_item(&r.item)
-            .await
-            .map_err(|e| GateError::from(&e))?;
+        let (item, exact) = self.vault.lookup_how(&r.item).await?;
+        // a field that the item does not have is refused before the user is asked about it
+        self.vault.check_field(&item, &r.field)?;
         let client = if r.client.is_empty() {
             conn.agent.as_deref().unwrap_or("unknown")
         } else {
@@ -421,7 +498,7 @@ impl Gate {
                         ("error", json!("denied host")),
                     ],
                 );
-                return Err(GateError::HostDenied);
+                return Err(GateFail::host_denied(&item));
             }
         } else {
             self.admit(
@@ -438,14 +515,13 @@ impl Gate {
                     host_mismatch: r.action == ACTION_HTTP
                         && uri_binding_mismatch(&item.uris, details_scheme(&r.details), &r.host),
                     record_hosts: &uri_hosts(&item.uris),
+                    label: &item.name,
+                    exact,
                 },
             )
             .await?
         };
-        let secret = self
-            .vault
-            .field(&item, &r.field)
-            .map_err(|e| GateError::from(&e))?;
+        let secret = self.vault.field_checked(&item, &r.field)?;
         if note == "allowed_auto" {
             // only a call that gets a value is journalled as allowed
             self.audit_event(
@@ -478,14 +554,10 @@ impl Gate {
         &self,
         conn: &ConnCtx,
         r: &DestinationReq,
-    ) -> Result<DestinationOk, GateError> {
+    ) -> Result<DestinationOk, GateFail> {
         self.require_unlocked()?;
         self.vault.touch();
-        let item = self
-            .vault
-            .find_item(&r.item)
-            .await
-            .map_err(|e| GateError::from(&e))?;
+        let (item, exact) = self.vault.lookup_how(&r.item).await?;
         // a record without URIs has nothing to bind the address to: the engine refuses with its own text
         if item.uris.iter().all(|u| u.trim().is_empty()) {
             return Ok(DestinationOk {
@@ -514,7 +586,7 @@ impl Gate {
                     ("error", json!("denied host")),
                 ],
             );
-            return Err(GateError::HostDenied);
+            return Err(GateFail::host_denied(&item));
         }
         let note = if self.settings.get().bind_host || self.allow_all.is_on() {
             "uri_match"
@@ -533,6 +605,8 @@ impl Gate {
                     details: &r.details,
                     host_mismatch: false,
                     record_hosts: &uri_hosts(&item.uris),
+                    label: &item.name,
+                    exact,
                 },
             )
             .await?
@@ -543,11 +617,32 @@ impl Gate {
         })
     }
 
+    /// The items that match a query: names, ids, folders, field names and addresses, never a value. It is not
+    /// asked about: in the trusted same-user model (`docs/trusted-user.md`) the metadata of the vault is not a
+    /// secret, and an agent that cannot see it guesses names. It still needs the unlocked vault.
+    ///
+    /// # Errors
+    /// See [`GateError`]: locked, unreachable.
+    pub async fn find_items(
+        &self,
+        _conn: &ConnCtx,
+        r: &FindReq,
+    ) -> Result<(Vec<ItemMeta>, usize), GateFail> {
+        self.require_unlocked()?;
+        self.vault.touch();
+        let found = self
+            .vault
+            .search_items(&r.query, r.limit)
+            .await
+            .map_err(|e| GateFail::from(GateError::from(&e)))?;
+        Ok(found)
+    }
+
     /// The engine's own question. Answers from the stored decisions or asks the user.
     ///
     /// # Errors
     /// See [`GateError`].
-    pub async fn approve(&self, conn: &ConnCtx, r: &ApproveReq) -> Result<Decision, GateError> {
+    pub async fn approve(&self, conn: &ConnCtx, r: &ApproveReq) -> Result<Decision, GateFail> {
         self.require_unlocked()?;
         let client = if r.client.is_empty() {
             conn.agent.as_deref().unwrap_or("unknown")
@@ -563,6 +658,11 @@ impl Gate {
         {
             host_mismatch = uri_binding_mismatch(&item.uris, details_scheme(&r.details), &r.host);
         }
+        let (label, exact) = self
+            .vault
+            .lookup_how(&r.item)
+            .await
+            .map_or((String::new(), true), |(i, exact)| (i.name, exact));
         let note = self
             .admit(
                 conn,
@@ -577,6 +677,8 @@ impl Gate {
                     details: &r.details,
                     host_mismatch,
                     record_hosts: &r.record_hosts,
+                    label: &label,
+                    exact,
                 },
             )
             .await?;

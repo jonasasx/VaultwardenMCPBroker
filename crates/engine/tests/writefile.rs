@@ -88,7 +88,10 @@ async fn unknown_placeholder_writes_nothing() {
             json!({"path": p, "template": "A={{vw:нет-записи}}"}),
         )
         .await;
-    assert!(is_err && !text.contains("нет-записи"), "{text}");
+    assert!(
+        is_err && text.contains("\"code\":\"item_not_found\""),
+        "{text}"
+    );
     assert!(!p.exists(), "the file was created");
 }
 
