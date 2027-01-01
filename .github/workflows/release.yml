@@ -248,7 +248,7 @@ jobs:
       # AZURE_SUBSCRIPTION_ID (app registration with a federated credential for this repository and the
       # environment `release`); variables AZURE_SIGNING_ENDPOINT, AZURE_SIGNING_ACCOUNT, AZURE_SIGNING_PROFILE.
       # For SignPath or a certificate on a token, replace the two steps below (docs/releasing.md).
-      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+      - uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
